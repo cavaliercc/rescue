@@ -6,6 +6,7 @@ import com.rescue.dto.rescue.DispatchTechnicianRequest;
 import com.rescue.dto.rescue.TechnicianActionRequest;
 import com.rescue.entity.RescueCase;
 import com.rescue.service.RescueCaseService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -39,29 +40,33 @@ public class RescueCaseController {
 
     @PostMapping("/{caseId}/technician/sign")
     public ApiResponse<Void> technicianSign(@PathVariable String caseId,
-                                            @Valid @RequestBody TechnicianActionRequest req) {
-        rescueCaseService.technicianSign(caseId, req);
+                                            @Valid @RequestBody TechnicianActionRequest req,
+                                            HttpServletRequest httpRequest) {
+        rescueCaseService.technicianSign(caseId, req, httpRequest.getHeader("X-Esb-Token"));
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/{caseId}/technician/arrive")
     public ApiResponse<Void> technicianArrive(@PathVariable String caseId,
-                                              @Valid @RequestBody TechnicianActionRequest req) {
-        rescueCaseService.technicianArrive(caseId, req);
+                                              @Valid @RequestBody TechnicianActionRequest req,
+                                              HttpServletRequest httpRequest) {
+        rescueCaseService.technicianArrive(caseId, req, httpRequest.getHeader("X-Esb-Token"));
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/{caseId}/technician/start")
     public ApiResponse<Void> technicianStart(@PathVariable String caseId,
-                                             @Valid @RequestBody TechnicianActionRequest req) {
-        rescueCaseService.technicianStart(caseId, req);
+                                             @Valid @RequestBody TechnicianActionRequest req,
+                                             HttpServletRequest httpRequest) {
+        rescueCaseService.technicianStart(caseId, req, httpRequest.getHeader("X-Esb-Token"));
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/{caseId}/technician/complete")
     public ApiResponse<Void> technicianComplete(@PathVariable String caseId,
-                                                @Valid @RequestBody TechnicianActionRequest req) {
-        rescueCaseService.technicianComplete(caseId, req);
+                                                @Valid @RequestBody TechnicianActionRequest req,
+                                                HttpServletRequest httpRequest) {
+        rescueCaseService.technicianComplete(caseId, req, httpRequest.getHeader("X-Esb-Token"));
         return ApiResponse.ok(null);
     }
 }

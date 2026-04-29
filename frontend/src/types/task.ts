@@ -8,18 +8,19 @@ export type TaskState = 'idle' | 'running' | 'paused' | 'stopped' | 'completed'
 
 export interface TaskStartParams {
   caseId: string
-  workId: string
   origin: Coordinate
   destination: Coordinate
   speed: number
   interval: number
   routePoints?: Array<{ lon: string; lat: string }>
-  reportTaskId?: string
-  handleUserId?: string
-  handleOrgId?: string
-  handleUserName?: string
-  caseFromOrgId?: number
-  deviceToken?: string
+  jisId?: string
+  jisName?: string
+  vehId?: string
+  vehNo?: string
+  companyName?: string
+  companyId?: number
+  appVersion?: string
+  esbToken?: string
 }
 
 export interface TaskStartResult {
@@ -71,14 +72,15 @@ export interface OrderDetail {
   rescueType: number
   rescueCategoryName: string
   caseStatusName: string
+  rescueJsName?: string
   destAddress?: string
   destLon?: string
   destLat?: string
 }
 
 export interface TechnicianActionRequest {
-  taskId: string
-  handleUserId: string
+  taskId?: string
+  handleUserId?: string
   handleOrgId?: string
   handleUserName?: string
   deviceToken?: string

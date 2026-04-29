@@ -69,12 +69,14 @@ public class TaskService {
     private volatile String taskId;
     private volatile String caseId;
     private volatile String workId;
-    private volatile String reportTaskId;
-    private volatile String handleUserId;
-    private volatile String handleOrgId;
-    private volatile String handleUserName;
-    private volatile Integer caseFromOrgId;
-    private volatile String deviceToken;
+    private volatile String jisId;
+    private volatile String jisName;
+    private volatile String vehId;
+    private volatile String vehNo;
+    private volatile String companyName;
+    private volatile Integer companyId;
+    private volatile String appVersion;
+    private volatile String esbToken;
     private volatile List<RoutePoint> points = Collections.emptyList();
     private volatile int intervalSeconds;
     private final AtomicInteger cursor = new AtomicInteger(0);
@@ -94,12 +96,14 @@ public class TaskService {
         taskId = "TASK_" + System.currentTimeMillis();
         caseId = req.getCaseId();
         workId = req.getWorkId();
-        reportTaskId = req.getReportTaskId();
-        handleUserId = req.getHandleUserId();
-        handleOrgId = req.getHandleOrgId();
-        handleUserName = req.getHandleUserName();
-        caseFromOrgId = req.getCaseFromOrgId();
-        deviceToken = req.getDeviceToken();
+        jisId = req.getJisId();
+        jisName = req.getJisName();
+        vehId = req.getVehId();
+        vehNo = req.getVehNo();
+        companyName = req.getCompanyName();
+        companyId = req.getCompanyId();
+        appVersion = req.getAppVersion();
+        esbToken = req.getEsbToken();
         points = new ArrayList<>(routePoints);
         intervalSeconds = req.getInterval();
         cursor.set(0);
@@ -198,9 +202,8 @@ public class TaskService {
             double lon = Double.parseDouble(point.getLon());
             double lat = Double.parseDouble(point.getLat());
             Map<String, Object> resp = externalApi.reportLocation(
-                    caseId, reportTaskId, lon, lat,
-                    handleUserId, handleOrgId, handleUserName,
-                    caseFromOrgId, deviceToken);
+                    lon, lat, jisId, jisName, vehId, vehNo,
+                    companyName, companyId, appVersion, esbToken);
             log.info("上报位置 [{}/{}] lon={} lat={} resp={}", idx + 1, points.size(), point.getLon(), point.getLat(), resp);
             Object respCode = resp != null ? resp.get("code") : null;
             if (respCode != null && !respCode.toString().equals("200") && !respCode.toString().equals("0")) {

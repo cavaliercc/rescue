@@ -4,7 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Full-stack rescue management application with:
+Full-stack rescue case management application. Operators receive dispatch orders from the external SOS platform (`sos.jsecode.com`), manage the rescue lifecycle (sign → dispatch technician → technician sign/arrive/start/complete), and run simulated GPS location reporting along a route.
+
 - **Backend**: Spring Boot 3.2 + MyBatis-Plus + PostgreSQL + JWT auth (`backend/`)
 - **Frontend**: Vue 3 + TypeScript + Vite + Element Plus + Pinia + Tailwind (`frontend/`)
 
@@ -13,10 +14,10 @@ Full-stack rescue management application with:
 ### Backend
 ```bash
 cd backend
-./mvnw spring-boot:run          # Start dev server on :8080
-./mvnw test                     # Run all tests
-./mvnw test -Dtest=UserServiceTest  # Run single test class
-./mvnw package -DskipTests      # Build JAR
+mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
+mvn test                        # Run all tests
+mvn test -Dtest=UserServiceTest # Run single test class
+mvn package -DskipTests         # Build JAR
 ```
 
 ### Frontend
@@ -27,42 +28,108 @@ npm run build    # Type-check + build to dist/
 npm run preview  # Preview production build
 ```
 
+### Full stack (Docker)
+```bash
+docker compose up --build       # Postgres + backend :8080 + frontend :80
+```
+The `db/` SQL files are auto-applied by Postgres on first run via `docker-entrypoint-initdb.d`.
+
 ### Environment
-- Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET` from env (defaults to `postgres`/`postgres` and a dev secret)
-- Frontend reads `VITE_API_BASE_URL` from `.env` (defaults to `http://localhost:8080`)
+- Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`)
+- Frontend reads `VITE_API_BASE_URL` from `frontend/.env` (defaults to `http://localhost:8080`)
 - PostgreSQL database: `rescue` on port 5432
 
 ## Architecture
 
 ### Backend Layer Structure
 ```
-entity/      → JPA/MyBatis-Plus entities (Lombok @Data)
-mapper/      → MyBatis-Plus BaseMapper extensions (no XML needed for CRUD)
-service/     → Business logic
+entity/      → MyBatis-Plus entities with @TableName/@TableId (Lombok @Data)
+mapper/      → BaseMapper extensions; no XML needed for basic CRUD
+service/     → Business logic; TaskService is stateful (in-memory, single task slot)
 dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
-security/    → JwtUtil (token create/validate) + JwtAuthFilter (OncePerRequestFilter)
+              (code=200 success; fail() sets a non-200 code with msg)
+config/      → SecurityConfig, CorsConfig, MyBatisPlusConfig, RestTemplateConfig
+security/    → JwtUtil (JJWT, create/validate) + JwtAuthFilter (OncePerRequestFilter)
+controller/  → REST endpoints (see API Routes below)
 ```
 
-All API responses use `ApiResponse<T>` with `code` (200 = success), `msg`, and `data` fields.
+**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but all routes are currently open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests.
 
 ### Frontend Layer Structure
 ```
-src/api/     → http.ts (axios instance) + per-feature API modules (e.g. auth.ts)
+src/api/     → http.ts (axios instance) + per-feature modules (auth.ts, task.ts, routes.ts)
 src/stores/  → Pinia stores (auth.ts manages token + user state)
-src/router/  → Vue Router with auth guard (requiresAuth meta)
-src/layouts/ → MainLayout.vue wraps authenticated pages
-src/views/   → Feature views organized by domain (auth/, dashboard/, ...)
+src/router/  → Vue Router with requiresAuth meta guard
+src/layouts/ → MainLayout.vue wraps all authenticated pages
+src/views/   → auth/LoginView.vue, dashboard/DashboardView.vue, task/TaskView.vue
+src/components/ → MapPicker.vue (AMap address picker)
+src/types/   → Shared TypeScript types (task.ts)
+src/utils/   → amap.ts (AMap JS API loader)
 ```
 
-The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, unwraps `ApiResponse`, shows Element Plus error messages on failure, and redirects to `/login` on 401.
+The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, unwraps `ApiResponse.data`, shows Element Plus error messages on failure, and redirects to `/login` on 401.
 
-Router guard redirects unauthenticated users to `/login` and authenticated users away from `/login`.
+### API Routes
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/auth/login` | No | Login, returns JWT |
+| GET | `/api/cases` | JWT | List rescue cases (paginated, keyword search) |
+| GET | `/api/cases/{caseId}` | JWT | Case detail |
+| POST | `/api/cases/{caseId}/dispatch` | JWT | Dispatch technician (→ external supplierDispatch) |
+| POST | `/api/cases/{caseId}/technician/sign` | JWT | Technician sign (→ jisSign) |
+| POST | `/api/cases/{caseId}/technician/arrive` | JWT | Technician arrive (→ jisArrive) |
+| POST | `/api/cases/{caseId}/technician/start` | JWT | Technician start (→ jisStart) |
+| POST | `/api/cases/{caseId}/technician/complete` | JWT | Technician complete (→ jisComplete) |
+| POST | `/api/callback/order` | No | Inbound webhook from external SOS platform |
+| GET | `/api/external/order/{caseId}` | No | Proxy query to external SOS (passes `X-Sos-Token` → `esb-token` header) |
+| POST | `/api/task/start` | JWT | Start GPS location simulation task |
+| POST | `/api/task/pause` \| `/resume` \| `/stop` | JWT | Control simulation |
+| GET | `/api/task/status` | JWT | Current task state |
+| GET | `/api/task/logs` | JWT | Report history (paginated) |
+| GET | `/api/routes/list` | JWT | List saved routes (in-memory) |
+| POST | `/api/routes/save` | JWT | Save route |
+| DELETE | `/api/routes/{routeId}` | JWT | Delete route |
+| GET | `/actuator/health` | No | Health check |
+
+### External API Integration
+
+`ExternalRescueApiService` calls `sos.jsecode.com` using `RestTemplate`. All calls forward the `X-Esb-Token` request header as `esb-token` to the external service. Responses use `retCode`/`retMsg` (not `code`/`msg`) — `retCode < 0` = error; `retCode >= 0` (including `retCode=1`) = success.
+
+**`TaskController` note**: manually maps raw `Map<String, Object>` body → `TaskStartRequest` setters. When renaming/adding fields in `TaskStartRequest`, update `TaskController` setters too.
+
+### TaskService (GPS Simulation)
+
+`TaskService` is a singleton Spring bean that manages **one task at a time** using an in-memory `ScheduledExecutorService`. It walks through a list of route points, calling `ExternalRescueApiService.reportLocation()` at each configured interval. State: `idle → running ↔ paused → stopped/completed`. All state is lost on restart.
+
+### RescueCase Status Codes
+
+`caseStatus` values from the external platform:
+- `10` = 已派单 (dispatched, awaiting rescue)
+- `20` = 已签收 (signed by supplier)
+- `30` = 已调度技师 (technician dispatched)
+- `40` = 技师已签收 (technician signed)
+- `50` = 技师已到达 (technician arrived)
+- `60` = 技师已开始 (technician started work)
+- `70` = 已完成 (completed)
 
 ### Auth Flow
 1. `POST /api/auth/login` → returns JWT token
 2. Token stored in `localStorage` and Pinia `authStore`
 3. All subsequent requests attach token via axios request interceptor
 4. 401 response → `authStore.logout()` + redirect to `/login`
+
+### Two-Token Pattern (Frontend)
+
+`TaskView.vue` manages two separate tokens stored in `localStorage`:
+- **SOS Token** (`X-Sos-Token`): used for querying order details from the external platform
+- **ESB Token** (`X-Esb-Token`): used for technician lifecycle actions (sign/arrive/start/complete) AND GPS location uploads (passed as `esbToken` in task start params, stored in `TaskService`, forwarded to `uploadAppCurPosition`)
+
+These are passed as custom headers and forwarded by the backend to the external SOS API.
+
+**GPS upload notes**:
+- First point uploads after first `intervalSeconds` delay (not immediately on task start)
+- `uploadAppCurPosition` succeeds without esb-token (`retCode=1`)
 
 ## Skill & Workflow Reference
 
@@ -92,4 +159,4 @@ Router guard redirects unauthenticated users to `/login` and authenticated users
 | 场景 | 优先使用的 Skill |
 |------|----------------|
 | 医疗数据隐私（PHI/HIPAA） | `hipaa-compliance` |
-| DeFi / 链上金融合约安全 | `defi-amm-security` |
+| DeFi / 链上金融安全 | `defi-amm-security` |

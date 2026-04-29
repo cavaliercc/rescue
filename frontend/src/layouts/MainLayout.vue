@@ -2,8 +2,8 @@
   <el-container class="h-full">
     <el-aside :width="isCollapsed ? '64px' : '220px'" class="sidebar transition-all duration-300">
       <div class="flex items-center justify-center h-16 bg-blue-600 text-white font-bold text-lg overflow-hidden">
-        <span v-if="!isCollapsed">Rescue</span>
-        <span v-else>R</span>
+        <span v-if="!isCollapsed" class="text-sm px-2 text-center leading-tight">救援辅助管理系统</span>
+        <span v-else>救</span>
       </div>
       <el-menu
         :default-active="activeMenu"

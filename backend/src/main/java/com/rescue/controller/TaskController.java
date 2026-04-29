@@ -24,12 +24,14 @@ public class TaskController {
         req.setWorkId((String) body.get("workId"));
         req.setSpeed(body.get("speed") instanceof Number n ? n.doubleValue() : 60.0);
         req.setInterval(body.get("interval") instanceof Number n ? n.intValue() : 30);
-        req.setReportTaskId((String) body.get("reportTaskId"));
-        req.setHandleUserId((String) body.get("handleUserId"));
-        req.setHandleOrgId((String) body.get("handleOrgId"));
-        req.setHandleUserName((String) body.get("handleUserName"));
-        req.setCaseFromOrgId(body.get("caseFromOrgId") instanceof Number n ? n.intValue() : null);
-        req.setDeviceToken((String) body.get("deviceToken"));
+        req.setJisId((String) body.get("jisId"));
+        req.setJisName((String) body.get("jisName"));
+        req.setVehId((String) body.get("vehId"));
+        req.setVehNo((String) body.get("vehNo"));
+        req.setCompanyName((String) body.get("companyName"));
+        req.setCompanyId(body.get("companyId") instanceof Number n ? n.intValue() : null);
+        req.setAppVersion((String) body.get("appVersion"));
+        req.setEsbToken((String) body.get("esbToken"));
 
         @SuppressWarnings("unchecked")
         List<Map<String, String>> rawPoints = (List<Map<String, String>>) body.get("routePoints");

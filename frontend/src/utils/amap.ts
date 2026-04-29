@@ -19,7 +19,7 @@ export function loadAmap(): Promise<void> {
 
   window._amapLoadPromise = new Promise<void>((resolve, reject) => {
     const script = document.createElement('script')
-    script.src = `https://webapi.amap.com/maps?v=2.0&key=${key}`
+    script.src = `https://webapi.amap.com/maps?v=2.0&key=${key}&plugin=AMap.MoveAnimation`
     script.onload = () => resolve()
     script.onerror = () => {
       window._amapLoadPromise = undefined
@@ -50,6 +50,53 @@ export interface AmapRouteResult {
   points: Array<{ lon: string; lat: string }>
   distance: number
   duration: number
+}
+
+function haversineMeters(lon1: number, lat1: number, lon2: number, lat2: number): number {
+  const R = 6371000
+  const toRad = (d: number) => (d * Math.PI) / 180
+  const dLat = toRad(lat2 - lat1)
+  const dLon = toRad(lon2 - lon1)
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+}
+
+export function resampleRoute(
+  rawPoints: Array<{ lon: string; lat: string }>,
+  stepMeters: number,
+): Array<{ lon: string; lat: string }> {
+  if (rawPoints.length < 2 || stepMeters <= 0) return rawPoints
+
+  const sampled: Array<{ lon: string; lat: string }> = [rawPoints[0]]
+  let accumulated = 0
+
+  for (let i = 1; i < rawPoints.length; i++) {
+    const prev = rawPoints[i - 1]
+    const curr = rawPoints[i]
+    const segLen = haversineMeters(
+      parseFloat(prev.lon), parseFloat(prev.lat),
+      parseFloat(curr.lon), parseFloat(curr.lat),
+    )
+
+    let remaining = segLen
+    let t = 0
+
+    while (accumulated + remaining >= stepMeters) {
+      const need = stepMeters - accumulated
+      t += need / segLen
+      sampled.push({
+        lon: (parseFloat(prev.lon) + t * (parseFloat(curr.lon) - parseFloat(prev.lon))).toFixed(7),
+        lat: (parseFloat(prev.lat) + t * (parseFloat(curr.lat) - parseFloat(prev.lat))).toFixed(7),
+      })
+      remaining -= need
+      accumulated = 0
+    }
+    accumulated += remaining
+  }
+
+  return sampled
 }
 
 export async function planDrivingRoute(

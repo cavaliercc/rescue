@@ -13,13 +13,15 @@ public class TaskStartRequest {
     private double speed;
     private int interval;
 
-    // jisSign fields for GPS position reporting
-    private String reportTaskId;
-    private String handleUserId;
-    private String handleOrgId;
-    private String handleUserName;
-    private Integer caseFromOrgId;
-    private String deviceToken;
+    // GPS position reporting fields
+    private String jisId;
+    private String jisName;
+    private String vehId;
+    private String vehNo;
+    private String companyName;
+    private Integer companyId;
+    private String appVersion;
+    private String esbToken;
 
     @Data
     public static class CoordPoint {

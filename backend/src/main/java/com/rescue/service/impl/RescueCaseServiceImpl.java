@@ -84,27 +84,27 @@ public class RescueCaseServiceImpl implements RescueCaseService {
     }
 
     @Override
-    public void technicianSign(String caseId, TechnicianActionRequest req) {
+    public void technicianSign(String caseId, TechnicianActionRequest req, String esbToken) {
         updateStatusAfterExternalCall(caseId, req, 40, "技师已签收",
-                () -> externalApi.technicianSign(caseId, req));
+                () -> externalApi.technicianSign(caseId, req, esbToken));
     }
 
     @Override
-    public void technicianArrive(String caseId, TechnicianActionRequest req) {
+    public void technicianArrive(String caseId, TechnicianActionRequest req, String esbToken) {
         updateStatusAfterExternalCall(caseId, req, 50, "技师已到达",
-                () -> externalApi.technicianArrive(caseId, req));
+                () -> externalApi.technicianArrive(caseId, req, esbToken));
     }
 
     @Override
-    public void technicianStart(String caseId, TechnicianActionRequest req) {
+    public void technicianStart(String caseId, TechnicianActionRequest req, String esbToken) {
         updateStatusAfterExternalCall(caseId, req, 60, "技师已开始",
-                () -> externalApi.technicianStart(caseId, req));
+                () -> externalApi.technicianStart(caseId, req, esbToken));
     }
 
     @Override
-    public void technicianComplete(String caseId, TechnicianActionRequest req) {
+    public void technicianComplete(String caseId, TechnicianActionRequest req, String esbToken) {
         updateStatusAfterExternalCall(caseId, req, 70, "已完成",
-                () -> externalApi.technicianComplete(caseId, req));
+                () -> externalApi.technicianComplete(caseId, req, esbToken));
     }
 
     private void updateStatusAfterExternalCall(String caseId, TechnicianActionRequest req,

@@ -76,7 +76,6 @@
           :rules="rules"
           label-position="top"
           size="default"
-          :disabled="!isIdle"
         >
           <!-- 订单号 -->
           <el-form-item label="订单号 (caseId)" prop="caseId">
@@ -86,6 +85,9 @@
               </template>
             </el-input>
           </el-form-item>
+          <el-form-item label="任务号 (taskId)">
+            <el-input v-model="form.taskId" placeholder="如：12345" clearable />
+          </el-form-item>
 
           <!-- 订单摘要 -->
           <div v-if="orderSummary" class="flex flex-col gap-1 -mt-3 mb-3 p-2 bg-blue-50 rounded text-xs text-gray-600">
@@ -93,6 +95,7 @@
             <div><span class="font-medium">车主：</span>{{ orderSummary.userName }} {{ orderSummary.userPhone }}</div>
             <div><span class="font-medium">救援地址：</span>{{ orderSummary.rescueAddress }}</div>
             <div><span class="font-medium">类型：</span>{{ orderSummary.rescueCategoryName }} · {{ orderSummary.caseStatusName }}</div>
+            <div v-if="orderSummary.rescueJsName"><span class="font-medium">技师：</span>{{ orderSummary.rescueJsName }}</div>
           </div>
 
           <!-- 起点 -->
@@ -102,12 +105,14 @@
               v-model="form.originAddress"
               placeholder="输入地址（如：南京南站）或经纬度（118.77,31.97）"
               clearable
+              :disabled="!isIdle"
               @blur="handleGeocode('origin')"
             >
               <template #append>
                 <el-button
                   :loading="geocoding.origin"
                   :icon="Search"
+                  :disabled="!isIdle"
                   @click="handleGeocode('origin')"
                 />
               </template>
@@ -128,12 +133,14 @@
               v-model="form.destAddress"
               placeholder="输入地址或经纬度"
               clearable
+              :disabled="!isIdle"
               @blur="handleGeocode('dest')"
             >
               <template #append>
                 <el-button
                   :loading="geocoding.dest"
                   :icon="Search"
+                  :disabled="!isIdle"
                   @click="handleGeocode('dest')"
                 />
               </template>
@@ -149,7 +156,7 @@
 
           <!-- 速度 -->
           <el-form-item label="行驶速度 (km/h)" prop="speed">
-            <el-radio-group v-model="form.speedPreset" class="mb-2" @change="onSpeedPresetChange">
+            <el-radio-group v-model="form.speedPreset" class="mb-2" :disabled="!isIdle" @change="onSpeedPresetChange">
               <el-radio-button label="40">40</el-radio-button>
               <el-radio-button label="60">60</el-radio-button>
               <el-radio-button label="80">80</el-radio-button>
@@ -161,6 +168,7 @@
               :min="10"
               :max="200"
               :step="10"
+              :disabled="!isIdle"
               controls-position="right"
               style="width: 120px"
             />
@@ -168,47 +176,38 @@
 
           <!-- 上报频率 -->
           <el-form-item label="上报频率" prop="interval">
-            <el-radio-group v-model="form.interval">
+            <el-radio-group v-model="form.interval" :disabled="!isIdle">
               <el-radio-button :label="10">10秒（短途）</el-radio-button>
               <el-radio-button :label="20">20秒</el-radio-button>
               <el-radio-button :label="30">30秒（默认）</el-radio-button>
             </el-radio-group>
           </el-form-item>
 
-          <!-- 工单号 -->
-          <el-form-item label="工单号 (workId)" prop="workId">
-            <el-input
-              v-model="form.workId"
-              placeholder="如：DRTC_RO_20260410_QV0010"
-              clearable
-            />
-          </el-form-item>
-
           <!-- GPS 上报参数 -->
           <el-divider content-position="left"><span class="text-xs text-gray-400">GPS 上报参数</span></el-divider>
 
-          <el-form-item label="外部任务号 (taskId)">
-            <el-input v-model="form.reportTaskId" placeholder="如：26042885000019" clearable />
+          <el-form-item label="技师ID (jisId)">
+            <el-input v-model="form.jisId" placeholder="如：18092009172999000001" clearable />
           </el-form-item>
 
-          <el-form-item label="技师账号 (handleUserId)">
-            <el-input v-model="form.handleUserId" placeholder="如：18102999000003" clearable />
+          <el-form-item label="技师姓名 (jisName)">
+            <el-input v-model="form.jisName" placeholder="如：赵万锋" clearable />
           </el-form-item>
 
-          <el-form-item label="机构ID (handleOrgId)">
-            <el-input v-model="form.handleOrgId" placeholder="如：1057" clearable />
+          <el-form-item label="车辆ID (vehId)">
+            <el-input v-model="form.vehId" placeholder="如：3717" clearable />
           </el-form-item>
 
-          <el-form-item label="技师用户名 (handleUserName)">
-            <el-input v-model="form.handleUserName" placeholder="如：diaodu123@1057" clearable />
+          <el-form-item label="车牌号 (vehNo)">
+            <el-input v-model="form.vehNo" placeholder="如：京AB1234" clearable />
           </el-form-item>
 
-          <el-form-item label="案例来源机构 (caseFromOrgId)">
-            <el-input v-model="form.caseFromOrgId" placeholder="如：1069" clearable />
+          <el-form-item label="公司名称 (companyName)">
+            <el-input v-model="form.companyName" placeholder="如：南京三盟事故救援中心" clearable />
           </el-form-item>
 
-          <el-form-item label="设备Token (deviceToken)">
-            <el-input v-model="form.deviceToken" placeholder="如：54424e5f-912b-4aa3-80e0-48706bb82a88" clearable />
+          <el-form-item label="公司ID (companyId)">
+            <el-input v-model="form.companyId" placeholder="如：1030" clearable />
           </el-form-item>
         </el-form>
 
@@ -267,24 +266,28 @@
         </el-divider>
         <div class="grid grid-cols-2 gap-2">
           <el-button
+            class="w-full"
             :loading="rescueActioning === 'sign'"
             :disabled="!canRescueAction"
             size="small"
             @click="technicianAction('sign')"
           >技师签收</el-button>
           <el-button
+            class="w-full"
             :loading="rescueActioning === 'arrive'"
             :disabled="!canRescueAction"
             size="small"
             @click="technicianAction('arrive')"
           >技师到达</el-button>
           <el-button
+            class="w-full"
             :loading="rescueActioning === 'start'"
             :disabled="!canRescueAction"
             size="small"
             @click="technicianAction('start')"
           >技师开始</el-button>
           <el-button
+            class="w-full"
             type="success"
             :loading="rescueActioning === 'complete'"
             :disabled="!canRescueAction"
@@ -313,7 +316,7 @@
       <!-- 右侧：地图 + 状态 + 日志 -->
       <div class="flex-1 min-w-0 flex flex-col gap-4">
         <!-- 地图 -->
-        <el-card shadow="never" body-style="padding: 0; height: 420px;">
+        <el-card shadow="never" body-style="padding: 0; height: 580px;">
           <MapPicker
             :origin="mapOrigin"
             :destination="mapDest"
@@ -374,47 +377,33 @@
         <el-card shadow="never">
           <template #header>
             <span class="font-semibold text-gray-700">上报日志</span>
-            <span class="text-xs text-gray-400 ml-2">共 {{ logTotal }} 条</span>
+            <span class="text-xs text-gray-400 ml-2">最新5条，共 {{ logTotal }} 次</span>
           </template>
 
           <el-table
             :data="logs"
             size="small"
-            max-height="280"
             :row-class-name="logRowClass"
             empty-text="暂无日志"
           >
-            <el-table-column prop="seq" label="#" width="50" align="center" />
-            <el-table-column prop="timestamp" label="时间" width="160">
+            <el-table-column label="时间" width="90">
               <template #default="{ row }">
-                {{ row.timestamp?.slice(11) || row.timestamp }}
+                <span class="text-xs font-mono">{{ row.timestamp?.slice(11, 19) || '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="经纬度" min-width="160">
+            <el-table-column label="经纬度" min-width="140">
               <template #default="{ row }">
                 <span class="text-xs font-mono">{{ row.lon }}, {{ row.lat }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="80" align="center">
+            <el-table-column label="状态" width="60" align="center">
               <template #default="{ row }">
                 <el-tag :type="row.success ? 'success' : 'danger'" size="small">
                   {{ row.success ? '成功' : '失败' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="responseMsg" label="响应" min-width="80" />
           </el-table>
-
-          <div v-if="logTotal > logsPageSize" class="flex justify-center mt-3">
-            <el-pagination
-              v-model:current-page="logsPage"
-              :page-size="logsPageSize"
-              :total="logTotal"
-              layout="prev, pager, next"
-              small
-              @current-change="fetchLogs"
-            />
-          </div>
         </el-card>
       </div>
     </div>
@@ -465,7 +454,7 @@ import {
 import MapPicker from '@/components/MapPicker.vue'
 import { taskApi } from '@/api/task'
 import { routesApi } from '@/api/routes'
-import { geocodeAddress, planDrivingRoute } from '@/utils/amap'
+import { geocodeAddress, planDrivingRoute, resampleRoute } from '@/utils/amap'
 import type { TaskState, TaskStatus, ReportLog, SavedRoute, OrderDetail, TechnicianActionRequest } from '@/types/task'
 
 // ── SOS Token ─────────────────────────────────────────────────────────────────
@@ -491,8 +480,7 @@ async function queryOrder() {
     if (detail.rescueLon && detail.rescueLat) {
       form.originCoord = { lon: detail.rescueLon, lat: detail.rescueLat }
     }
-    if (detail.workId) form.workId = detail.workId
-    if (detail.caseFromOrgId) form.caseFromOrgId = String(detail.caseFromOrgId)
+    if (detail.caseFromOrgId) form.companyId = String(detail.caseFromOrgId)
     if (detail.destAddress) form.destAddress = detail.destAddress
     if (detail.destLon && detail.destLat) {
       form.destCoord = { lon: detail.destLon, lat: detail.destLat }
@@ -517,13 +505,13 @@ const form = reactive({
   speed: 60,
   interval: 30,
   caseId: '',
-  workId: '',
-  reportTaskId: '',
-  handleUserId: '',
-  handleOrgId: '',
-  handleUserName: '',
-  caseFromOrgId: '',
-  deviceToken: '',
+  taskId: '',
+  jisId: '',
+  jisName: '',
+  vehId: '',
+  vehNo: '',
+  companyName: '',
+  companyId: '',
 })
 
 const rules: FormRules = {
@@ -531,10 +519,6 @@ const rules: FormRules = {
   destAddress: [{ required: true, message: '请输入终点地址', trigger: 'blur' }],
   caseId: [
     { required: true, message: '请输入订单号', trigger: 'blur' },
-    { max: 50, message: '长度不能超过 50 个字符', trigger: 'blur' },
-  ],
-  workId: [
-    { required: true, message: '请输入工单号', trigger: 'blur' },
     { max: 50, message: '长度不能超过 50 个字符', trigger: 'blur' },
   ],
 }
@@ -616,7 +600,8 @@ async function previewRoute() {
   previewing.value = true
   try {
     const result = await planDrivingRoute(form.originCoord, form.destCoord)
-    routePoints.value = result.points
+    const stepMeters = (form.speed / 3.6) * form.interval
+    routePoints.value = resampleRoute(result.points, stepMeters)
     routeInfo.value = { distance: result.distance, duration: result.duration }
     ElMessage.success(
       `路线规划成功，全程 ${(result.distance / 1000).toFixed(1)} km`,
@@ -642,7 +627,6 @@ const canStart = computed(
     !!form.originCoord &&
     !!form.destCoord &&
     !!form.caseId.trim() &&
-    !!form.workId.trim() &&
     routePoints.value.length > 0,
 )
 
@@ -662,18 +646,18 @@ async function startTask() {
   try {
     const result = await taskApi.start({
       caseId: form.caseId,
-      workId: form.workId,
       origin: { address: form.originAddress, ...form.originCoord },
       destination: { address: form.destAddress, ...form.destCoord },
       speed: form.speed,
       interval: form.interval,
       routePoints: routePoints.value,
-      reportTaskId: form.reportTaskId || undefined,
-      handleUserId: form.handleUserId || undefined,
-      handleOrgId: form.handleOrgId || undefined,
-      handleUserName: form.handleUserName || undefined,
-      caseFromOrgId: form.caseFromOrgId ? parseInt(form.caseFromOrgId) : undefined,
-      deviceToken: form.deviceToken || undefined,
+      jisId: form.jisId || undefined,
+      jisName: form.jisName || undefined,
+      vehId: form.vehId || undefined,
+      vehNo: form.vehNo || undefined,
+      companyName: form.companyName || undefined,
+      companyId: form.companyId ? parseInt(form.companyId) : undefined,
+      esbToken: esbToken.value || undefined,
     })
     taskState.value = 'running'
     ElMessage.success(
@@ -736,6 +720,22 @@ async function stopTask() {
   }
 }
 
+function resetTaskState() {
+  taskState.value = 'idle'
+  taskStatus.value = null
+  logs.value = []
+  logTotal.value = 0
+  form.caseId = ''
+  form.taskId = ''
+  form.jisId = ''
+  form.jisName = ''
+  form.vehId = ''
+  form.vehNo = ''
+  form.companyName = ''
+  form.companyId = ''
+  orderSummary.value = null
+}
+
 // ── Status polling ─────────────────────────────────────────────────────────────
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -760,11 +760,13 @@ async function pollStatus() {
     taskStatus.value = status
     taskState.value = status.state
     backendErrorCount.value = 0
+    fetchLogs()
 
     if (status.state === 'completed') {
       stopPolling()
-      fetchLogs()
       saveRouteVisible.value = true
+      ElMessage.success('任务已完成，页面已重置')
+      setTimeout(resetTaskState, 1500)
     }
     if (status.state === 'stopped') {
       stopPolling()
@@ -779,7 +781,7 @@ async function pollStatus() {
 const logs = ref<ReportLog[]>([])
 const logTotal = ref(0)
 const logsPage = ref(1)
-const logsPageSize = 20
+const logsPageSize = 5
 
 async function fetchLogs() {
   try {
@@ -917,7 +919,7 @@ loadSavedRoutes()
 ;(async () => {
   try {
     const status = await taskApi.getStatus()
-    if (status.state !== 'idle' && status.state !== 'stopped') {
+    if (status.state === 'running' || status.state === 'paused') {
       taskStatus.value = status
       taskState.value = status.state
       if (status.state === 'running') startPolling()
@@ -934,9 +936,7 @@ onUnmounted(() => stopPolling())
 
 const rescueActioning = ref<string | null>(null)
 
-const canRescueAction = computed(
-  () => !!form.caseId.trim() && !!form.reportTaskId.trim() && !!form.handleUserId.trim(),
-)
+const canRescueAction = computed(() => !!form.caseId.trim())
 
 const technicianActionMap = {
   sign: taskApi.technicianSign,
@@ -947,16 +947,13 @@ const technicianActionMap = {
 
 async function technicianAction(action: keyof typeof technicianActionMap) {
   if (!canRescueAction.value) {
-    ElMessage.warning('请先填写订单号、外部任务号（taskId）和技师账号（handleUserId）')
+    ElMessage.warning('请先填写订单号')
     return
   }
   const body: TechnicianActionRequest = {
-    taskId: form.reportTaskId,
-    handleUserId: form.handleUserId,
-    ...(form.handleOrgId && { handleOrgId: form.handleOrgId }),
-    ...(form.handleUserName && { handleUserName: form.handleUserName }),
-    ...(form.deviceToken && { deviceToken: form.deviceToken }),
-    ...(form.caseFromOrgId && { caseFromOrgId: Number(form.caseFromOrgId) }),
+    ...(form.taskId && { taskId: form.taskId }),
+    ...(form.jisName && { handleUserName: form.jisName }),
+    ...(form.companyId && { caseFromOrgId: Number(form.companyId) }),
     ...(() => {
       const pos = taskStatus.value?.currentPosition ?? form.originCoord
       return pos ? {
@@ -965,18 +962,32 @@ async function technicianAction(action: keyof typeof technicianActionMap) {
       } : {}
     })(),
   }
+  const actionStatusMap: Record<string, string> = {
+    sign: '技师已签收',
+    arrive: '技师已到达',
+    start: '技师已开始',
+    complete: '已完成',
+  }
   rescueActioning.value = action
   try {
     await technicianActionMap[action](form.caseId, body, esbToken.value || undefined)
     ElMessage.success('操作成功')
-    if (form.caseId.trim()) {
-      try {
-        const detail = await taskApi.queryOrder(form.caseId.trim(), sosToken.value || undefined)
-        orderSummary.value = detail
-      } catch { /* 刷新失败不影响主流程 */ }
+    if (orderSummary.value && actionStatusMap[action]) {
+      orderSummary.value = { ...orderSummary.value, caseStatusName: actionStatusMap[action] }
     }
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+    if (action === 'complete' && !isIdle.value) {
+      try {
+        await taskApi.stop()
+        stopPolling()
+        taskState.value = 'idle'
+        taskStatus.value = null
+        ElMessage.info('任务已自动停止')
+      } catch {
+        // stop failure is non-critical
+      }
+    }
+  } catch {
+    // error already shown by axios interceptor
   } finally {
     rescueActioning.value = null
   }

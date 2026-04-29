@@ -148,6 +148,8 @@ function updateCurrentPosition() {
       zIndex: 200,
     })
     currentMarker.setMap(map)
+  } else if (typeof currentMarker.moveTo === 'function') {
+    currentMarker.moveTo(pos, { speed: 200, autoRotation: false })
   } else {
     currentMarker.setPosition(pos)
   }

@@ -16,11 +16,11 @@ public interface RescueCaseService {
 
     void dispatchTechnician(String caseId, DispatchTechnicianRequest req);
 
-    void technicianSign(String caseId, TechnicianActionRequest req);
+    void technicianSign(String caseId, TechnicianActionRequest req, String esbToken);
 
-    void technicianArrive(String caseId, TechnicianActionRequest req);
+    void technicianArrive(String caseId, TechnicianActionRequest req, String esbToken);
 
-    void technicianStart(String caseId, TechnicianActionRequest req);
+    void technicianStart(String caseId, TechnicianActionRequest req, String esbToken);
 
-    void technicianComplete(String caseId, TechnicianActionRequest req);
+    void technicianComplete(String caseId, TechnicianActionRequest req, String esbToken);
 }

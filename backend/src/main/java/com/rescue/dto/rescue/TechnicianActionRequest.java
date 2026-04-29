@@ -1,15 +1,12 @@
 package com.rescue.dto.rescue;
 
-import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 @Data
 public class TechnicianActionRequest {
 
-    @NotBlank
     private String taskId;
 
-    @NotBlank
     private String handleUserId;
 
     private String handleOrgId;

@@ -25,33 +25,38 @@ public class ExternalRescueApiService {
     @Value("${external.rescue.base-url:https://sos.jsecode.com}")
     private String baseUrl;
 
-    public Map<String, Object> reportLocation(String caseId, String reportTaskId,
-            double lon, double lat, String handleUserId, String handleOrgId,
-            String handleUserName, Integer caseFromOrgId, String deviceToken) {
+    public Map<String, Object> reportLocation(
+            double lon, double lat, String jisId, String jisName,
+            String vehId, String vehNo, String companyName, Integer companyId,
+            String appVersion, String esbToken) {
+        Map<String, Object> position = new HashMap<>();
+        position.put("lon", lon);
+        position.put("lat", lat);
+        position.put("angle", -1);
+        position.put("speed", -1);
+        position.put("time", java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        position.put("countyCode", "");
+        position.put("type", "wgs84");
+
         Map<String, Object> body = new HashMap<>();
-        body.put("caseId", caseId);
-        body.put("taskId", reportTaskId);
-        body.put("rescueRealAddressLon", lon);
-        body.put("rescueRealAddressLat", lat);
-        body.put("handleUserId", handleUserId);
-        body.put("handleOrgId", handleOrgId);
-        body.put("handleUserName", handleUserName);
-        body.put("caseFromOrgId", caseFromOrgId != null ? caseFromOrgId : 0);
-        body.put("deviceToken", deviceToken);
-        body.put("appVersion", "android app v3.9.9");
-        body.put("version", "3.9.9");
-        body.put("dataTransMethod", 1);
-        body.put("handleMethod", "32");
-        body.put("rescueType", "1");
-        body.put("rescueReason", 1);
-        body.put("rescueVehId", 0);
-        body.put("roadType", 0);
-        body.put("waitTimelenMin", 0);
-        body.put("dragFloorNum", 0);
-        body.put("wheelGroupNum", 0);
-        body.put("estArrDur", 0);
-        body.put("carOwnerObjection", 0);
-        return post("/api/rms/jis/jisSign", body);
+        body.put("jisId", jisId);
+        body.put("jisName", jisName);
+        body.put("vehId", vehId);
+        body.put("vehNo", vehNo);
+        body.put("companyName", companyName);
+        body.put("companyId", companyId != null ? companyId : 0);
+        body.put("appVersion", StringUtils.hasText(appVersion) ? appVersion : "3.9.10");
+        body.put("liveStatus", 0);
+        body.put("workStatus", 0);
+        body.put("mobileType", "iPhone18,3");
+        body.put("position", position);
+        try {
+            return post("/api/app-gw/didisosApp/uploadAppCurPosition", body, esbToken);
+        } catch (RuntimeException e) {
+            log.warn("reportLocation failed (ignored): {}", e.getMessage());
+            return null;
+        }
     }
 
     public Map<String, Object> dispatchTechnician(String caseId, DispatchTechnicianRequest req) {
@@ -65,24 +70,24 @@ public class ExternalRescueApiService {
         return post("/api/rms/supplierDispatch", body);
     }
 
-    public Map<String, Object> technicianSign(String caseId, TechnicianActionRequest req) {
+    public Map<String, Object> technicianSign(String caseId, TechnicianActionRequest req, String esbToken) {
         req.setHandleMethod("30");
-        return post("/api/rms/jis/jisSign", buildTechBody(caseId, req));
+        return post("/api/rms/jis/jisSign", buildTechBody(caseId, req), esbToken);
     }
 
-    public Map<String, Object> technicianArrive(String caseId, TechnicianActionRequest req) {
+    public Map<String, Object> technicianArrive(String caseId, TechnicianActionRequest req, String esbToken) {
         req.setHandleMethod("32");
-        return post("/api/rms/jis/jisArrive", buildTechBody(caseId, req));
+        return post("/api/rms/jis/jisArrive", buildTechBody(caseId, req), esbToken);
     }
 
-    public Map<String, Object> technicianStart(String caseId, TechnicianActionRequest req) {
+    public Map<String, Object> technicianStart(String caseId, TechnicianActionRequest req, String esbToken) {
         req.setHandleMethod("34");
-        return post("/api/rms/jis/jisStart", buildTechBody(caseId, req));
+        return post("/api/rms/jis/jisStart", buildTechBody(caseId, req), esbToken);
     }
 
-    public Map<String, Object> technicianComplete(String caseId, TechnicianActionRequest req) {
+    public Map<String, Object> technicianComplete(String caseId, TechnicianActionRequest req, String esbToken) {
         req.setHandleMethod("36");
-        return post("/api/rms/jis/jisComplete", buildTechBody(caseId, req));
+        return post("/api/rms/jis/jisComplete", buildTechBody(caseId, req), esbToken);
     }
 
     private Map<String, Object> buildTechBody(String caseId, TechnicianActionRequest req) {
@@ -125,9 +130,14 @@ public class ExternalRescueApiService {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> post(String path, Object body) {
+        return post(path, body, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> post(String path, Object body, String esbToken) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        String token = getEsbToken();
+        String token = (esbToken != null && !esbToken.isEmpty()) ? esbToken : getEsbToken();
         if (token != null) {
             headers.set("esb-token", token);
         }
@@ -140,7 +150,7 @@ public class ExternalRescueApiService {
             log.info("External API response [{}]: {}", url, result);
             if (result != null) {
                 Object retCode = result.get("retCode");
-                if (retCode instanceof Number && ((Number) retCode).intValue() != 0) {
+                if (retCode instanceof Number && ((Number) retCode).intValue() < 0) {
                     String retMsg = result.getOrDefault("retMsg", "未知错误").toString();
                     throw new RuntimeException("外部接口返回错误 [" + retCode + "]: " + retMsg);
                 }
