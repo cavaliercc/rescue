@@ -209,6 +209,16 @@
           <el-form-item label="公司ID (companyId)">
             <el-input v-model="form.companyId" placeholder="如：1030" clearable />
           </el-form-item>
+
+          <el-form-item label="自动执行技师流程">
+            <el-switch
+              v-model="form.autoTechnicianFlow"
+              :disabled="!isIdle"
+              active-text="开启"
+              inactive-text="关闭"
+            />
+            <span class="text-xs text-gray-400 ml-3">随 GPS 进度自动触发签收/到达/开始/完成</span>
+          </el-form-item>
         </el-form>
 
         <!-- 操作按钮 -->
@@ -371,6 +381,28 @@
               </span>
             </div>
           </div>
+
+          <div v-if="taskStatus.autoTechnicianFlow" class="mt-4 pt-3 border-t border-gray-100">
+            <div class="text-xs text-gray-500 mb-2">自动技师流程进度</div>
+            <div class="flex gap-2">
+              <el-tag :type="taskStatus.signed ? 'success' : 'info'" :effect="taskStatus.signed ? 'dark' : 'plain'" size="small">
+                <el-icon v-if="taskStatus.signed" class="mr-1"><CircleCheck /></el-icon>
+                签收
+              </el-tag>
+              <el-tag :type="taskStatus.arrived ? 'success' : 'info'" :effect="taskStatus.arrived ? 'dark' : 'plain'" size="small">
+                <el-icon v-if="taskStatus.arrived" class="mr-1"><CircleCheck /></el-icon>
+                到达
+              </el-tag>
+              <el-tag :type="taskStatus.started ? 'success' : 'info'" :effect="taskStatus.started ? 'dark' : 'plain'" size="small">
+                <el-icon v-if="taskStatus.started" class="mr-1"><CircleCheck /></el-icon>
+                开始
+              </el-tag>
+              <el-tag :type="taskStatus.completed ? 'success' : 'info'" :effect="taskStatus.completed ? 'dark' : 'plain'" size="small">
+                <el-icon v-if="taskStatus.completed" class="mr-1"><CircleCheck /></el-icon>
+                完成
+              </el-tag>
+            </div>
+          </div>
         </el-card>
 
         <!-- 上报日志 -->
@@ -512,6 +544,7 @@ const form = reactive({
   vehNo: '',
   companyName: '',
   companyId: '',
+  autoTechnicianFlow: false,
 })
 
 const rules: FormRules = {
@@ -651,6 +684,7 @@ async function startTask() {
       speed: form.speed,
       interval: form.interval,
       routePoints: routePoints.value,
+      workId: form.taskId || undefined,
       jisId: form.jisId || undefined,
       jisName: form.jisName || undefined,
       vehId: form.vehId || undefined,
@@ -658,6 +692,7 @@ async function startTask() {
       companyName: form.companyName || undefined,
       companyId: form.companyId ? parseInt(form.companyId) : undefined,
       esbToken: esbToken.value || undefined,
+      autoTechnicianFlow: form.autoTechnicianFlow,
     })
     taskState.value = 'running'
     ElMessage.success(

@@ -32,6 +32,7 @@ public class TaskController {
         req.setCompanyId(body.get("companyId") instanceof Number n ? n.intValue() : null);
         req.setAppVersion((String) body.get("appVersion"));
         req.setEsbToken((String) body.get("esbToken"));
+        req.setAutoTechnicianFlow(body.get("autoTechnicianFlow") instanceof Boolean b ? b : Boolean.FALSE);
 
         @SuppressWarnings("unchecked")
         List<Map<String, String>> rawPoints = (List<Map<String, String>>) body.get("routePoints");

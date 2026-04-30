@@ -25,36 +25,23 @@ public class ExternalRescueApiService {
     @Value("${external.rescue.base-url:https://sos.jsecode.com}")
     private String baseUrl;
 
-    public Map<String, Object> reportLocation(
-            double lon, double lat, String jisId, String jisName,
-            String vehId, String vehNo, String companyName, Integer companyId,
-            String appVersion, String esbToken) {
-        Map<String, Object> position = new HashMap<>();
-        position.put("lon", lon);
-        position.put("lat", lat);
-        position.put("angle", -1);
-        position.put("speed", -1);
-        position.put("time", java.time.LocalDateTime.now()
+    public Map<String, Object> reportLocation(double lon, double lat, String caseId, String esbToken) {
+        Map<String, Object> point = new HashMap<>();
+        point.put("lat", String.valueOf(lat));
+        point.put("lon", String.valueOf(lon));
+        point.put("speed", "-1");
+        point.put("ang", "-1");
+        point.put("time", java.time.LocalDateTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        position.put("countyCode", "");
-        position.put("type", "wgs84");
 
         Map<String, Object> body = new HashMap<>();
-        body.put("jisId", jisId);
-        body.put("jisName", jisName);
-        body.put("vehId", vehId);
-        body.put("vehNo", vehNo);
-        body.put("companyName", companyName);
-        body.put("companyId", companyId != null ? companyId : 0);
-        body.put("appVersion", StringUtils.hasText(appVersion) ? appVersion : "3.9.10");
-        body.put("liveStatus", 0);
-        body.put("workStatus", 0);
-        body.put("mobileType", "iPhone18,3");
-        body.put("position", position);
+        body.put("gpsList", java.util.Collections.singletonList(point));
+        body.put("caseId", caseId);
+        log.info("reportLocation caseId={} lon={} lat={}", caseId, lon, lat);
         try {
-            return post("/api/app-gw/didisosApp/uploadAppCurPosition", body, esbToken);
+            return post("/api/rms/addRescueProcessAppPosPoints", body, esbToken);
         } catch (RuntimeException e) {
-            log.warn("reportLocation failed (ignored): {}", e.getMessage());
+            log.warn("reportLocation failed caseId={} (ignored): {}", caseId, e.getMessage());
             return null;
         }
     }

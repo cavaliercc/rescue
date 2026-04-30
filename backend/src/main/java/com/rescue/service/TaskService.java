@@ -1,5 +1,6 @@
 package com.rescue.service;
 
+import com.rescue.dto.rescue.TechnicianActionRequest;
 import com.rescue.dto.task.TaskStartRequest;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,11 @@ public class TaskService {
         private RoutePoint currentPosition;
         private String lastReportTime;
         private boolean lastReportSuccess;
+        private boolean autoTechnicianFlow;
+        private boolean signed;
+        private boolean arrived;
+        private boolean started;
+        private boolean completed;
     }
 
     @Data
@@ -83,6 +89,12 @@ public class TaskService {
     private final List<ReportLog> logs = new CopyOnWriteArrayList<>();
     private volatile ReportLog lastLog;
 
+    private volatile boolean autoTechnicianFlow;
+    private volatile boolean signed;
+    private volatile boolean arrived;
+    private volatile boolean started;
+    private volatile boolean completed;
+
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private volatile ScheduledFuture<?> reportFuture;
 
@@ -109,7 +121,19 @@ public class TaskService {
         cursor.set(0);
         logs.clear();
         lastLog = null;
+        autoTechnicianFlow = Boolean.TRUE.equals(req.getAutoTechnicianFlow());
+        if (autoTechnicianFlow && (workId == null || workId.isEmpty())) {
+            throw new IllegalArgumentException("自动执行技师流程需要填写任务号(taskId/workId)");
+        }
+        signed = false;
+        arrived = false;
+        started = false;
+        completed = false;
         state = TaskState.running;
+
+        if (autoTechnicianFlow) {
+            triggerSign();
+        }
 
         scheduleNext();
 
@@ -164,6 +188,11 @@ public class TaskService {
             s.setLastReportTime(lastLog.getTimestamp());
             s.setLastReportSuccess(lastLog.isSuccess());
         }
+        s.setAutoTechnicianFlow(autoTechnicianFlow);
+        s.setSigned(signed);
+        s.setArrived(arrived);
+        s.setStarted(started);
+        s.setCompleted(completed);
         return s;
     }
 
@@ -201,9 +230,7 @@ public class TaskService {
         try {
             double lon = Double.parseDouble(point.getLon());
             double lat = Double.parseDouble(point.getLat());
-            Map<String, Object> resp = externalApi.reportLocation(
-                    lon, lat, jisId, jisName, vehId, vehNo,
-                    companyName, companyId, appVersion, esbToken);
+            Map<String, Object> resp = externalApi.reportLocation(lon, lat, caseId, esbToken);
             log.info("上报位置 [{}/{}] lon={} lat={} resp={}", idx + 1, points.size(), point.getLon(), point.getLat(), resp);
             Object respCode = resp != null ? resp.get("code") : null;
             if (respCode != null && !respCode.toString().equals("200") && !respCode.toString().equals("0")) {
@@ -226,11 +253,79 @@ public class TaskService {
         logs.add(entry);
         lastLog = entry;
 
+        if (autoTechnicianFlow && !points.isEmpty()) {
+            double progress = (idx + 1) * 1.0 / points.size();
+            if (progress >= 0.25 && !arrived) triggerArrive();
+            if (progress >= 0.50 && !started) triggerStart();
+            if (progress >= 1.00 && !completed) triggerComplete();
+        }
+
         if (state == TaskState.running && cursor.get() < points.size()) {
             scheduleNext();
         } else if (cursor.get() >= points.size()) {
             state = TaskState.completed;
         }
+    }
+
+    private void triggerSign() {
+        if (tryWithRetry("jisSign", () -> externalApi.technicianSign(caseId, buildAutoActionRequest(), esbToken))) {
+            signed = true;
+        }
+    }
+
+    private void triggerArrive() {
+        if (tryWithRetry("jisArrive", () -> externalApi.technicianArrive(caseId, buildAutoActionRequest(), esbToken))) {
+            arrived = true;
+        }
+    }
+
+    private void triggerStart() {
+        if (tryWithRetry("jisStart", () -> externalApi.technicianStart(caseId, buildAutoActionRequest(), esbToken))) {
+            started = true;
+        }
+    }
+
+    private void triggerComplete() {
+        if (tryWithRetry("jisComplete", () -> externalApi.technicianComplete(caseId, buildAutoActionRequest(), esbToken))) {
+            completed = true;
+        }
+    }
+
+    private boolean tryWithRetry(String name, Runnable action) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                action.run();
+                log.info("[auto] {} 成功 caseId={} attempt={}", name, caseId, attempt);
+                return true;
+            } catch (RuntimeException e) {
+                log.warn("[auto] {} 失败 caseId={} attempt={}: {}", name, caseId, attempt, e.getMessage());
+            }
+        }
+        log.error("[auto] {} 重试后仍失败 caseId={}", name, caseId);
+        return false;
+    }
+
+    private TechnicianActionRequest buildAutoActionRequest() {
+        TechnicianActionRequest r = new TechnicianActionRequest();
+        r.setTaskId(workId);
+        r.setHandleUserId(jisId);
+        r.setHandleUserName(jisName);
+        if (companyId != null) {
+            r.setHandleOrgId(String.valueOf(companyId));
+            r.setCaseFromOrgId(companyId);
+        }
+        if (appVersion != null && !appVersion.isEmpty()) {
+            r.setAppVersion(appVersion);
+        }
+        int idx = Math.max(0, cursor.get() - 1);
+        if (!points.isEmpty() && idx < points.size()) {
+            RoutePoint p = points.get(idx);
+            try {
+                r.setRescueRealAddressLon(Double.parseDouble(p.getLon()));
+                r.setRescueRealAddressLat(Double.parseDouble(p.getLat()));
+            } catch (NumberFormatException ignored) {}
+        }
+        return r;
     }
 
     private void cancelFuture() {

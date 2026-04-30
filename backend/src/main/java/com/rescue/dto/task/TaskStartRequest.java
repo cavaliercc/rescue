@@ -23,6 +23,8 @@ public class TaskStartRequest {
     private String appVersion;
     private String esbToken;
 
+    private Boolean autoTechnicianFlow;
+
     @Data
     public static class CoordPoint {
         private String address;

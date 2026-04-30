@@ -13,6 +13,7 @@ export interface TaskStartParams {
   speed: number
   interval: number
   routePoints?: Array<{ lon: string; lat: string }>
+  workId?: string
   jisId?: string
   jisName?: string
   vehId?: string
@@ -21,6 +22,7 @@ export interface TaskStartParams {
   companyId?: number
   appVersion?: string
   esbToken?: string
+  autoTechnicianFlow?: boolean
 }
 
 export interface TaskStartResult {
@@ -40,6 +42,11 @@ export interface TaskStatus {
   currentPosition: { lon: string; lat: string }
   lastReportTime: string
   lastReportSuccess: boolean
+  autoTechnicianFlow?: boolean
+  signed?: boolean
+  arrived?: boolean
+  started?: boolean
+  completed?: boolean
 }
 
 export interface ReportLog {
