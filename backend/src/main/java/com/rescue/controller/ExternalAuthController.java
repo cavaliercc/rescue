@@ -15,6 +15,7 @@ import org.springframework.web.client.RestTemplate;
 import java.net.SocketTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 /**
@@ -44,18 +45,61 @@ public class ExternalAuthController {
     @Value("${external.rescue.auth.verify-code:1234}")
     private String verifyCode;
 
+    /** token 缓存有效期（分钟）；token 为不透明字符串、响应无过期信息，故用保守 TTL，过期后自动重登。 */
+    @Value("${external.rescue.auth.token-ttl-minutes:60}")
+    private long tokenTtlMinutes;
+
     /** 网络抖动时每个外部调用的最大重试次数（外部主机出站不稳定，单次易超时）。 */
     private static final int MAX_RETRIES = 2;
     /** 重试退避基数（毫秒），第 n 次重试退避 RETRY_BACKOFF_MS * n。 */
     private static final long RETRY_BACKOFF_MS = 500;
 
-    @SuppressWarnings("unchecked")
+    /** 按 loginName 缓存登录结果，命中且未过期时直接返回，避免每次走 3 步登录（慢且易因大响应体截断）。 */
+    private final Map<String, CachedLogin> tokenCache = new ConcurrentHashMap<>();
+
+    /** 单个账号的缓存项：登录结果（token + user）及写入时刻。 */
+    private static final class CachedLogin {
+        final Map<String, Object> result;
+        final long cachedAtMillis;
+
+        CachedLogin(Map<String, Object> result, long cachedAtMillis) {
+            this.result = result;
+            this.cachedAtMillis = cachedAtMillis;
+        }
+    }
+
+    /**
+     * 自动登录（缓存优先）。请求体可选字段：{@code loginName}、{@code password}、
+     * {@code forceRefresh}（true 时跳过缓存强制重登）。命中未过期缓存时直接返回，不走外部 3 步登录。
+     */
     @PostMapping("/login")
     public ApiResponse<Map<String, Object>> login(
             @RequestBody(required = false) Map<String, Object> body) {
         String loginName = strOr(body, "loginName", defaultLoginName);
         String password = strOr(body, "password", defaultPassword);
+        boolean forceRefresh = body != null && Boolean.parseBoolean(String.valueOf(body.get("forceRefresh")));
 
+        if (!forceRefresh) {
+            CachedLogin cached = tokenCache.get(loginName);
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMillis < tokenTtlMinutes * 60_000L) {
+                return ApiResponse.ok(cached.result);
+            }
+        }
+        return doLogin(loginName, password);
+    }
+
+    /** 强制重新获取 token（等价于 {@code /login} 带 forceRefresh=true），供前端"重新获取"按钮调用。 */
+    @PostMapping("/refresh")
+    public ApiResponse<Map<String, Object>> refresh(
+            @RequestBody(required = false) Map<String, Object> body) {
+        String loginName = strOr(body, "loginName", defaultLoginName);
+        String password = strOr(body, "password", defaultPassword);
+        return doLogin(loginName, password);
+    }
+
+    /** 执行外部 3 步登录，成功后写入缓存。 */
+    @SuppressWarnings("unchecked")
+    private ApiResponse<Map<String, Object>> doLogin(String loginName, String password) {
         try {
             // 1) 取验证码 requestId
             Map<String, Object> codeResp = getForMap(baseUrl + "/api/auth/fetchVerifyCode");
@@ -99,6 +143,7 @@ public class ExternalAuthController {
             result.put("token", token);
             Object user = extract(respBody, "user");
             if (user != null) result.put("user", user);
+            tokenCache.put(loginName, new CachedLogin(result, System.currentTimeMillis()));
             return ApiResponse.ok(result);
         } catch (ResourceAccessException e) {
             log.error("Auto login network error: {}", e.getMessage());
