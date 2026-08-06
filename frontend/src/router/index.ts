@@ -4,12 +4,17 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     {
+      path: '/welcome',
+      name: 'Welcome',
+      component: () => import('@/views/welcome/WelcomeView.vue'),
+    },
+    {
       path: '/',
       component: () => import('@/layouts/MainLayout.vue'),
       children: [
         {
           path: '',
-          redirect: '/dashboard',
+          redirect: '/welcome',
         },
         {
           path: 'dashboard',
