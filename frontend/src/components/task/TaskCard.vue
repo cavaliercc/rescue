@@ -15,7 +15,7 @@
       </div>
     </template>
     
-    <div class="text-sm text-gray-600 grid grid-cols-2 gap-2 mb-3">
+    <div class="text-sm text-gray-600 dark:text-gray-300 grid grid-cols-2 gap-2 mb-3">
       <div><strong>任务编号:</strong> <span class="text-xs">{{ task.taskId }}</span></div>
       <div v-if="task.autoTechnicianFlow"><strong>自动流程:</strong> <el-tag size="small" type="success">已开启</el-tag></div>
     </div>
@@ -27,12 +27,12 @@
           :status="task.state === 'completed' ? 'success' : task.state === ('error' as any) ? 'exception' : ''"
         />
       </div>
-      <div class="text-xs text-gray-500 w-24 text-right">
+      <div class="text-xs text-gray-500 dark:text-gray-400 w-24 text-right">
         {{ task.reportedCount || 0 }} / {{ task.totalPoints || 0 }} 坐标
       </div>
     </div>
     
-    <div class="flex justify-between items-center text-xs text-gray-500 mt-2 border-t pt-2 border-gray-100">
+    <div class="flex justify-between items-center text-xs text-gray-500 dark:text-gray-400 mt-2 border-t pt-2 border-gray-100 dark:border-slate-800">
       <div>预计剩余: {{ formatTime(task.remainingTime || 0) }}</div>
       <div class="flex gap-2" v-if="task.autoTechnicianFlow">
         <el-tag size="small" :type="task.signed ? 'success' : 'info'">签收</el-tag>
@@ -43,7 +43,7 @@
       <div v-else>最后一次上报时间: {{ task.lastReportTime || '无' }}</div>
     </div>
   
-    <div class="mt-3 pt-3 border-t border-gray-100 flex justify-end">
+    <div class="mt-3 pt-3 border-t border-gray-100 dark:border-slate-800 flex justify-end">
       <el-button 
         size="small" 
         type="primary" 

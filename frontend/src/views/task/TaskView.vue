@@ -4,7 +4,7 @@
     <el-card class="mb-4" shadow="never" body-style="padding: 10px 16px;">
       <div class="flex flex-col gap-3">
         <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24">ESB Token：</span>
+          <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">ESB Token：</span>
           <div class="flex items-center gap-2 flex-1">
             <el-tag v-if="esbToken" type="success" class="shrink-0">
               <el-icon class="align-middle"><CircleCheck /></el-icon>
@@ -12,13 +12,13 @@
             </el-tag>
             <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
             <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
-            <span class="text-xs text-gray-400 truncate flex-1">{{ tokenHint }}</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ tokenHint }}</span>
             <el-button size="small" :disabled="!esbToken" @click="copyAutoToken">复制</el-button>
             <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
           </div>
         </div>
         <div class="flex items-start gap-3">
-          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24 pt-1">技师 Token：</span>
+          <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24 pt-1">技师 Token：</span>
           <div class="flex flex-col gap-2 flex-1">
             <div class="flex items-center gap-2 w-full">
               <el-tag v-if="techToken" type="success" class="shrink-0">
@@ -27,7 +27,7 @@
               </el-tag>
               <el-tag v-else-if="techLoading" type="info" class="shrink-0">获取中…</el-tag>
               <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 truncate flex-1">{{ techHint }}</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ techHint }}</span>
               <el-button size="small" :disabled="!techToken" @click="copyTechToken">复制</el-button>
               <el-button size="small" :loading="techLoading" @click="fetchTechToken">获取胡伟技师token</el-button>
             </div>
@@ -38,20 +38,20 @@
               </el-tag>
               <el-tag v-else-if="chenLoading" type="info" class="shrink-0">获取中…</el-tag>
               <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 truncate flex-1">{{ chenHint }}</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ chenHint }}</span>
               <el-button size="small" :disabled="!chenToken" @click="copyChenToken">复制</el-button>
               <el-button size="small" :loading="chenLoading" @click="fetchChenToken">获取陈123456技师token</el-button>
             </div>
           </div>
         </div>
         <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24">调用身份：</span>
+          <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">调用身份：</span>
           <el-radio-group v-model="tokenSource" @change="saveTokenSource">
             <el-radio value="auto">自动 ESB</el-radio>
             <el-radio value="hu">胡伟技师</el-radio>
             <el-radio value="chen">陈123456技师</el-radio>
           </el-radio-group>
-          <span class="text-xs text-gray-400">自动任务、技师生命周期、派单/调度都使用此 token</span>
+          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">自动任务、技师生命周期、派单/调度都使用此 token</span>
         </div>
       </div>
     </el-card>
@@ -59,7 +59,7 @@
     <!-- 历史路线 -->
     <el-card class="mb-4" shadow="never" body-style="padding: 12px 16px;">
       <div class="flex items-center gap-3">
-        <span class="text-sm text-gray-600 font-medium whitespace-nowrap">历史路线：</span>
+        <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap">历史路线：</span>
         <el-select
           v-model="selectedRouteId"
           placeholder="从历史路线选择（可跳过）"
@@ -75,7 +75,7 @@
             :value="r.routeId"
           >
             <span>{{ r.name }}</span>
-            <span class="text-xs text-gray-400 ml-2">使用 {{ r.usedCount }} 次</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-2">使用 {{ r.usedCount }} 次</span>
           </el-option>
         </el-select>
         <el-button
@@ -85,7 +85,7 @@
           size="small"
           @click="deleteHistoryRoute(selectedRouteId)"
         >删除</el-button>
-        <span class="text-xs text-gray-400 ml-auto">共 {{ savedRoutes.length }} 条历史路线</span>
+        <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-auto">共 {{ savedRoutes.length }} 条历史路线</span>
       </div>
     </el-card>
 
@@ -94,7 +94,7 @@
       <!-- 左侧：配置表单 -->
       <el-card class="w-[380px] flex-shrink-0" shadow="never">
         <template #header>
-          <span class="font-semibold text-gray-700">任务配置</span>
+          <span class="font-semibold text-gray-700 dark:text-gray-200">任务配置</span>
           <el-tag class="ml-2" :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
         </template>
 
@@ -122,7 +122,7 @@
           </el-form-item>
 
           <!-- 订单摘要 -->
-          <div v-if="orderSummary" class="flex flex-col gap-1 -mt-3 mb-3 p-2 bg-blue-50 rounded text-xs text-gray-600">
+          <div v-if="orderSummary" class="flex flex-col gap-1 -mt-3 mb-3 p-2 bg-blue-50 dark:bg-slate-800 rounded text-xs text-gray-600 dark:text-gray-300">
             <div><span class="font-medium">车牌：</span>{{ orderSummary.vehNo }}</div>
             <div><span class="font-medium">车主：</span>{{ orderSummary.userName }} {{ orderSummary.userPhone }}</div>
             <div><span class="font-medium">救援地址：</span>{{ orderSummary.rescueAddress }}</div>
@@ -131,7 +131,7 @@
           </div>
 
           <!-- 起点 -->
-          <div class="mb-1 font-medium text-sm text-gray-600">起点</div>
+          <div class="mb-1 font-medium text-sm text-gray-600 dark:text-gray-300">起点</div>
           <el-form-item prop="originAddress">
             <el-input
               v-model="form.originAddress"
@@ -152,14 +152,14 @@
           </el-form-item>
           <div v-if="form.originCoord" class="flex items-center gap-1 -mt-3 mb-3">
             <el-icon class="text-green-500"><CircleCheck /></el-icon>
-            <span class="text-xs text-gray-500">
+            <span class="text-xs text-gray-500 dark:text-gray-400">
               {{ form.originCoord.lon }}, {{ form.originCoord.lat }}
             </span>
             <el-button link size="small" @click="clearCoord('origin')">清除</el-button>
           </div>
 
           <!-- 终点 -->
-          <div class="mb-1 font-medium text-sm text-gray-600">终点</div>
+          <div class="mb-1 font-medium text-sm text-gray-600 dark:text-gray-300">终点</div>
           <el-form-item prop="destAddress">
             <el-input
               v-model="form.destAddress"
@@ -180,7 +180,7 @@
           </el-form-item>
           <div v-if="form.destCoord" class="flex items-center gap-1 -mt-3 mb-3">
             <el-icon class="text-green-500"><CircleCheck /></el-icon>
-            <span class="text-xs text-gray-500">
+            <span class="text-xs text-gray-500 dark:text-gray-400">
               {{ form.destCoord.lon }}, {{ form.destCoord.lat }}
             </span>
             <el-button link size="small" @click="clearCoord('dest')">清除</el-button>
@@ -216,7 +216,7 @@
           </el-form-item>
 
           <!-- GPS 上报参数 -->
-          <el-divider content-position="left"><span class="text-xs text-gray-400">GPS 上报参数</span></el-divider>
+          <el-divider content-position="left"><span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">GPS 上报参数</span></el-divider>
 
           <el-form-item label="技师ID (jisId)">
             <el-input v-model="form.jisId" placeholder="如：18092009172999000001" clearable />
@@ -242,7 +242,7 @@
             <el-input v-model="form.companyId" placeholder="如：1030" clearable />
           </el-form-item>
 
-          <el-divider content-position="left"><span class="text-xs text-gray-400">派单参数</span></el-divider>
+          <el-divider content-position="left"><span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">派单参数</span></el-divider>
 
           <el-form-item label="救援机构ID">
             <el-input v-model="form.rescueOrgId" placeholder="如：1057" clearable />
@@ -259,7 +259,7 @@
               active-text="开启"
               inactive-text="关闭"
             />
-            <span class="text-xs text-gray-400 ml-3">随 GPS 进度自动触发签收/到达/开始/完成</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-3">随 GPS 进度自动触发签收/到达/开始/完成</span>
           </el-form-item>
         </el-form>
 
@@ -321,7 +321,7 @@
 
         <!-- 派单操作 -->
         <el-divider content-position="left" class="mt-3">
-          <span class="text-xs text-gray-400">派单操作</span>
+          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">派单操作</span>
         </el-divider>
         <div class="grid grid-cols-2 gap-2">
           <el-button
@@ -342,7 +342,7 @@
 
         <!-- 救援节点 -->
         <el-divider content-position="left" class="mt-3">
-          <span class="text-xs text-gray-400">救援节点</span>
+          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">救援节点</span>
         </el-divider>
         <div class="grid grid-cols-2 gap-2">
           <el-button
@@ -377,17 +377,17 @@
         </div>
 
         <!-- 路线信息 -->
-        <div v-if="routeInfo" class="mt-4 p-3 bg-blue-50 rounded-md text-sm">
+        <div v-if="routeInfo" class="mt-4 p-3 bg-blue-50 dark:bg-slate-800 rounded-md text-sm">
           <div class="flex justify-between mb-1">
-            <span class="text-gray-600">总里程</span>
+            <span class="text-gray-600 dark:text-gray-300">总里程</span>
             <span class="font-medium">{{ (routeInfo.distance / 1000).toFixed(1) }} km</span>
           </div>
           <div class="flex justify-between mb-1">
-            <span class="text-gray-600">预计时长</span>
+            <span class="text-gray-600 dark:text-gray-300">预计时长</span>
             <span class="font-medium">{{ formatDuration(routeInfo.duration) }}</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-gray-600">采样点数</span>
+            <span class="text-gray-600 dark:text-gray-300">采样点数</span>
             <span class="font-medium">{{ routePoints.length }} 个</span>
           </div>
         </div>
@@ -417,8 +417,8 @@
         <!-- 任务状态卡片 -->
         <el-card v-if="taskStatus && !isIdle" shadow="never">
           <template #header>
-            <span class="font-semibold text-gray-700">任务进度</span>
-            <span class="text-xs text-gray-400 ml-2">{{ taskStatus.taskId }}</span>
+            <span class="font-semibold text-gray-700 dark:text-gray-200">任务进度</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-2">{{ taskStatus.taskId }}</span>
           </template>
 
           <CanvasProgress
@@ -452,8 +452,8 @@
             </div>
           </div>
 
-          <div v-if="taskStatus.autoTechnicianFlow" class="mt-4 pt-3 border-t border-gray-100">
-            <div class="text-xs text-gray-500 mb-2">自动技师流程进度</div>
+          <div v-if="taskStatus.autoTechnicianFlow" class="mt-4 pt-3 border-t border-gray-100 dark:border-slate-800">
+            <div class="text-xs text-gray-500 dark:text-gray-400 mb-2">自动技师流程进度</div>
             <div class="flex gap-2">
               <el-tag :type="taskStatus.signed ? 'success' : 'info'" :effect="taskStatus.signed ? 'dark' : 'plain'" size="small">
                 <el-icon v-if="taskStatus.signed" class="mr-1"><CircleCheck /></el-icon>
@@ -478,8 +478,8 @@
         <!-- 上报日志 -->
         <el-card shadow="never">
           <template #header>
-            <span class="font-semibold text-gray-700">上报日志</span>
-            <span class="text-xs text-gray-400 ml-2">最新5条，共 {{ logTotal }} 次</span>
+            <span class="font-semibold text-gray-700 dark:text-gray-200">上报日志</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-2">最新5条，共 {{ logTotal }} 次</span>
           </template>
 
           <el-table
@@ -522,7 +522,7 @@
             autofocus
           />
         </el-form-item>
-        <div class="text-sm text-gray-500">
+        <div class="text-sm text-gray-500 dark:text-gray-400">
           <div>起点：{{ form.originAddress }}</div>
           <div>终点：{{ form.destAddress }}</div>
         </div>

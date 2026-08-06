@@ -26,7 +26,7 @@
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">账号列表</span>
-          <span v-if="total > 0" class="text-sm text-gray-500">共 {{ total }} 条</span>
+          <span v-if="total > 0" class="text-sm text-gray-500 dark:text-gray-400">共 {{ total }} 条</span>
         </div>
       </template>
 
@@ -49,7 +49,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="flex justify-end p-3 border-t border-gray-100">
+      <div class="flex justify-end p-3 border-t border-gray-100 dark:border-slate-800">
         <el-pagination
           v-model:current-page="currentPage"
           :page-size="filter.maxSize"
@@ -63,7 +63,7 @@
 
     <!-- Detail Dialog -->
     <el-dialog v-model="detailVisible" title="账号详情" width="700px" destroy-on-close>
-      <pre class="text-xs bg-gray-50 p-3 rounded overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">{{ JSON.stringify(detailRow, null, 2) }}</pre>
+      <pre class="text-xs bg-gray-50 dark:bg-slate-950 p-3 rounded overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">{{ JSON.stringify(detailRow, null, 2) }}</pre>
     </el-dialog>
   </div>
 </template>

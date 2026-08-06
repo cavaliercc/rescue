@@ -1,6 +1,6 @@
 <template>
   <div ref="mapEl" class="w-full h-full min-h-[400px] rounded-md overflow-hidden">
-    <div v-if="loadError" class="flex items-center justify-center h-full bg-gray-100 text-gray-500 text-sm">
+    <div v-if="loadError" class="flex items-center justify-center h-full bg-gray-100 dark:bg-slate-800 text-gray-500 dark:text-gray-400 text-sm">
       {{ loadError }}
     </div>
   </div>

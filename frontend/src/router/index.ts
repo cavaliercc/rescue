@@ -19,36 +19,43 @@ const router = createRouter({
         {
           path: 'dashboard',
           name: 'Dashboard',
+          meta: { title: '仪表盘' },
           component: () => import('@/views/dashboard/DashboardView.vue'),
         },
         {
           path: 'task',
           name: 'Task',
+          meta: { title: '任务管理' },
           component: () => import('@/views/task/MultiTaskDashboard.vue'),
         },
         {
           path: 'task-single',
           name: 'TaskSingle',
+          meta: { title: '单任务模拟' },
           component: () => import('@/views/task/TaskView.vue'),
         },
         {
           path: 'order',
           name: 'Order',
+          meta: { title: '订单发起' },
           component: () => import('@/views/order/OrderView.vue'),
         },
         {
           path: 'order-query',
           name: 'OrderQuery',
+          meta: { title: '订单查询' },
           component: () => import('@/views/order/OrderQueryView.vue'),
         },
         {
           path: 'task-create',
           name: 'TaskCreate',
+          meta: { title: '任务发起' },
           component: () => import('@/views/order/TaskCreateView.vue'),
         },
         {
           path: 'supplier-account',
           name: 'SupplierAccount',
+          meta: { title: '供应商账号' },
           component: () => import('@/views/order/SupplierAccountView.vue'),
         },
       ],

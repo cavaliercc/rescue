@@ -1,6 +1,6 @@
 <template>
   <div>
-    <h2 class="text-2xl font-bold text-gray-700 mb-6">仪表盘</h2>
+    <h2 class="text-2xl font-bold text-gray-700 dark:text-gray-200 mb-6">仪表盘</h2>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
       <el-card v-for="stat in stats" :key="stat.label" shadow="hover">
         <div class="flex items-center gap-4">
@@ -8,8 +8,8 @@
             <el-icon :size="24" :class="stat.textColor"><component :is="stat.icon" /></el-icon>
           </div>
           <div>
-            <p class="text-gray-500 text-sm">{{ stat.label }}</p>
-            <p class="text-2xl font-bold text-gray-800">{{ stat.value }}</p>
+            <p class="text-gray-500 dark:text-gray-400 text-sm">{{ stat.label }}</p>
+            <p class="text-2xl font-bold text-gray-800 dark:text-gray-100">{{ stat.value }}</p>
           </div>
         </div>
       </el-card>

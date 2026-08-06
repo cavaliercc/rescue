@@ -22,7 +22,7 @@
             </el-tag>
             <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
             <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
-            <span class="text-xs text-gray-400 truncate flex-1">{{ tokenHint }}</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ tokenHint }}</span>
             <el-button size="small" :disabled="!autoToken" @click="copyAutoToken">复制</el-button>
             <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
           </div>
@@ -37,7 +37,7 @@
               </el-tag>
               <el-tag v-else-if="techLoading" type="info" class="shrink-0">获取中…</el-tag>
               <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 truncate flex-1">{{ techHint }}</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ techHint }}</span>
               <el-button size="small" :disabled="!techToken" @click="copyTechToken">复制</el-button>
               <el-button size="small" :loading="techLoading" @click="fetchTechToken">获取胡伟技师token</el-button>
             </div>
@@ -48,7 +48,7 @@
               </el-tag>
               <el-tag v-else-if="chenLoading" type="info" class="shrink-0">获取中…</el-tag>
               <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 truncate flex-1">{{ chenHint }}</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ chenHint }}</span>
               <el-button size="small" :disabled="!chenToken" @click="copyChenToken">复制</el-button>
               <el-button size="small" :loading="chenLoading" @click="fetchChenToken">获取陈123456技师token</el-button>
             </div>
@@ -212,7 +212,7 @@
             </el-form-item>
             <div v-if="form.rescueLon && form.rescueLat" :class="['flex items-center gap-1 -mt-3 mb-3', isMobile ? '' : 'ml-36']">
               <el-icon class="text-green-500"><CircleCheck /></el-icon>
-              <span class="text-xs text-gray-500">{{ form.rescueLon }}, {{ form.rescueLat }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ form.rescueLon }}, {{ form.rescueLat }}</span>
               <el-button link size="small" @click="form.rescueLon = ''; form.rescueLat = ''">清除</el-button>
             </div>
           </el-col>
@@ -250,7 +250,7 @@
             </el-form-item>
             <div v-if="form.expdestLon && form.expdestLat" :class="['flex items-center gap-1 -mt-3 mb-3', isMobile ? '' : 'ml-36']">
               <el-icon class="text-green-500"><CircleCheck /></el-icon>
-              <span class="text-xs text-gray-500">{{ form.expdestLon }}, {{ form.expdestLat }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ form.expdestLon }}, {{ form.expdestLat }}</span>
               <el-button link size="small" @click="form.expdestLon = ''; form.expdestLat = ''">清除</el-button>
             </div>
           </el-col>
@@ -296,19 +296,19 @@
 
       <!-- History -->
       <div v-if="history.length" class="mb-3">
-        <div class="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-2">最近 {{ history.length }} 条记录（点击带入）</div>
+        <div class="text-xs font-semibold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">最近 {{ history.length }} 条记录（点击带入）</div>
         <div
           v-for="(h, i) in history"
           :key="i"
-          class="cursor-pointer hover:bg-blue-50 active:bg-blue-100 border border-gray-200 rounded-md p-2 mb-2 transition-colors select-none"
+          class="cursor-pointer hover:bg-blue-50 dark:bg-slate-800 active:bg-blue-100 border border-gray-200 dark:border-slate-700 rounded-md p-2 mb-2 transition-colors select-none"
           @click="applyHistory(h)"
         >
           <div class="flex justify-between items-center gap-1">
-            <span class="font-medium text-sm text-gray-800 truncate">{{ (h.data.vehNo as string) || '(无车牌)' }}</span>
-            <span class="text-xs text-gray-400 shrink-0">{{ formatTime(h.time) }}</span>
+            <span class="font-medium text-sm text-gray-800 dark:text-gray-100 truncate">{{ (h.data.vehNo as string) || '(无车牌)' }}</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 shrink-0">{{ formatTime(h.time) }}</span>
           </div>
-          <div class="text-xs text-gray-600 truncate">{{ h.data.userName }} · {{ h.data.userPhone }}</div>
-          <div class="text-xs text-gray-400 truncate mt-0.5">{{ h.data.rescueAddress }}</div>
+          <div class="text-xs text-gray-600 dark:text-gray-300 truncate">{{ h.data.userName }} · {{ h.data.userPhone }}</div>
+          <div class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate mt-0.5">{{ h.data.rescueAddress }}</div>
         </div>
         <el-divider class="my-3" />
       </div>
@@ -318,7 +318,7 @@
         <el-tag :type="resultOk ? 'success' : 'danger'" class="mb-3">
           {{ resultOk ? '成功' : '失败' }}
         </el-tag>
-        <pre class="text-xs bg-gray-50 p-2 rounded overflow-auto max-h-80 whitespace-pre-wrap break-all">{{ JSON.stringify(result, null, 2) }}</pre>
+        <pre class="text-xs bg-gray-50 dark:bg-slate-950 p-2 rounded overflow-auto max-h-80 whitespace-pre-wrap break-all">{{ JSON.stringify(result, null, 2) }}</pre>
       </div>
       <el-empty v-else description="暂无结果" :image-size="60" />
     </el-card>

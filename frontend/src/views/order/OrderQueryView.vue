@@ -40,7 +40,7 @@
       <template #header>
         <div class="flex items-center justify-between">
           <span class="font-semibold">查询结果</span>
-          <span v-if="total > 0" class="text-sm text-gray-500">共 {{ total }} 条</span>
+          <span v-if="total > 0" class="text-sm text-gray-500 dark:text-gray-400">共 {{ total }} 条</span>
         </div>
       </template>
 
@@ -77,7 +77,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="flex justify-end p-3 border-t border-gray-100">
+      <div class="flex justify-end p-3 border-t border-gray-100 dark:border-slate-800">
         <el-pagination
           v-model:current-page="currentPage"
           :page-size="filter.maxSize"
@@ -91,12 +91,12 @@
 
     <!-- Detail Dialog -->
     <el-dialog v-model="detailVisible" title="案例详情" width="700px" destroy-on-close>
-      <pre class="text-xs bg-gray-50 p-3 rounded overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">{{ JSON.stringify(detailRow, null, 2) }}</pre>
+      <pre class="text-xs bg-gray-50 dark:bg-slate-950 p-3 rounded overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">{{ JSON.stringify(detailRow, null, 2) }}</pre>
     </el-dialog>
 
     <!-- Upload Dialog -->
     <el-dialog v-model="uploadVisible" title="附件上传 - 照片模板" width="820px" destroy-on-close>
-      <div v-if="uploadRow" class="mb-3 text-xs text-gray-500">
+      <div v-if="uploadRow" class="mb-3 text-xs text-gray-500 dark:text-gray-400">
         案例: {{ uploadRow.caseId }} | companyId: {{ uploadRow.companyId ?? '-' }} |
         rescueCategory: {{ uploadRow.rescueCategory ?? '-' }} |
         rescueResult: {{ uploadRow.rescueResult ?? '-' }}
@@ -113,16 +113,16 @@
               fit="cover"
               style="width:80px;height:60px;border-radius:4px"
             />
-            <span v-else class="text-gray-400 text-xs">无</span>
+            <span v-else class="text-gray-400 dark:text-gray-500 dark:text-gray-400 text-xs">无</span>
           </template>
         </el-table-column>
         <el-table-column label="URL" min-width="280" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="text-xs text-gray-500">{{ row.sampleImageUrl || row.imageUrl || row.url || '-' }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ row.sampleImageUrl || row.imageUrl || row.url || '-' }}</span>
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!sampleLoading && sampleImages.length === 0" class="text-center text-gray-400 text-sm py-6">
+      <div v-if="!sampleLoading && sampleImages.length === 0" class="text-center text-gray-400 dark:text-gray-500 dark:text-gray-400 text-sm py-6">
         暂无模板
       </div>
     </el-dialog>

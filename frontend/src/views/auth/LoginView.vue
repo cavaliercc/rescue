@@ -3,7 +3,7 @@
     <el-card class="w-96 shadow-xl" :body-style="{ padding: '40px' }">
       <div class="text-center mb-8">
         <h1 class="text-3xl font-bold text-blue-600">Rescue</h1>
-        <p class="text-gray-500 mt-2 text-sm">请登录您的账号</p>
+        <p class="text-gray-500 dark:text-gray-400 mt-2 text-sm">请登录您的账号</p>
       </div>
 
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleLogin">
