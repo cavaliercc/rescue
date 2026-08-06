@@ -15,10 +15,27 @@
       <h1 class="title">救援辅助管理系统</h1>
       <p class="subtitle">RESCUE ASSIST PLATFORM</p>
 
-      <button class="enter-btn" @click="enter">
-        进入系统
-        <span class="arrow">→</span>
-      </button>
+      <form class="login-box" @submit.prevent="onLogin">
+        <input
+          v-model="username"
+          class="field"
+          type="text"
+          placeholder="用户名"
+          autocomplete="username"
+        />
+        <input
+          v-model="password"
+          class="field"
+          type="password"
+          placeholder="密码"
+          autocomplete="current-password"
+          @keyup.enter="onLogin"
+        />
+        <button class="enter-btn" type="submit" :disabled="loading">
+          <span v-if="loading">登录中…</span>
+          <template v-else>进入系统 <span class="arrow">→</span></template>
+        </button>
+      </form>
     </div>
 
     <footer class="cover-footer">Rescue Assist Platform · v1.0</footer>
@@ -26,12 +43,34 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { login } from '@/api/auth'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const auth = useAuthStore()
 
-function enter() {
-  router.push('/dashboard')
+const username = ref('')
+const password = ref('')
+const loading = ref(false)
+
+async function onLogin() {
+  if (!username.value || !password.value) {
+    ElMessage.warning('请输入用户名和密码')
+    return
+  }
+  loading.value = true
+  try {
+    const res = await login({ username: username.value, password: password.value })
+    auth.setAuth(res.data.token, res.data.username)
+    router.push('/dashboard')
+  } catch {
+    // 错误信息由 axios 响应拦截器统一弹出（如“用户名或密码错误”）
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
@@ -134,14 +173,45 @@ function enter() {
   font-weight: 500;
   letter-spacing: 0.42em;
   color: #7dd3fc;
-  margin-bottom: 44px;
+  margin-bottom: 40px;
   padding-left: 0.42em; /* 补偿末尾字距，使其视觉居中 */
+}
+
+/* 登录表单 */
+.login-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 300px;
+  max-width: 82vw;
+  margin: 0 auto;
+}
+.field {
+  width: 100%;
+  padding: 12px 16px;
+  font-size: 0.95rem;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 10px;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.field::placeholder {
+  color: #64748b;
+}
+.field:focus {
+  border-color: #22d3ee;
+  background: rgba(15, 23, 42, 0.8);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15);
 }
 
 .enter-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
+  margin-top: 6px;
   padding: 13px 42px;
   font-size: 1.02rem;
   font-weight: 600;
@@ -153,18 +223,22 @@ function enter() {
   box-shadow: 0 8px 28px rgba(34, 211, 238, 0.35);
   transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
 }
-.enter-btn:hover {
+.enter-btn:hover:not(:disabled) {
   transform: translateY(-3px);
   filter: brightness(1.08);
   box-shadow: 0 14px 36px rgba(34, 211, 238, 0.5);
 }
-.enter-btn:active {
+.enter-btn:active:not(:disabled) {
   transform: translateY(-1px);
+}
+.enter-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
 }
 .enter-btn .arrow {
   transition: transform 0.2s ease;
 }
-.enter-btn:hover .arrow {
+.enter-btn:hover:not(:disabled) .arrow {
   transform: translateX(4px);
 }
 

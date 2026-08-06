@@ -60,4 +60,15 @@ const router = createRouter({
   ],
 })
 
+// 登录守卫：未登录只能停留在封面 /welcome；已登录访问封面则直接进系统。
+router.beforeEach((to) => {
+  const isLoggedIn = !!localStorage.getItem('token')
+  if (to.path !== '/welcome' && !isLoggedIn) {
+    return '/welcome'
+  }
+  if (to.path === '/welcome' && isLoggedIn) {
+    return '/dashboard'
+  }
+})
+
 export default router

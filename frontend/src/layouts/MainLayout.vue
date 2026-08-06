@@ -52,7 +52,8 @@
           <Expand v-else />
         </el-icon>
         <div class="flex items-center gap-4">
-          <span class="text-gray-600 text-sm">救援管理系统</span>
+          <span v-if="authStore.username" class="text-gray-600 text-sm">{{ authStore.username }}</span>
+          <el-button link type="primary" size="small" @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
       <el-main class="bg-gray-50">
@@ -64,12 +65,20 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const authStore = useAuthStore()
 const isCollapsed = ref(false)
 
 const activeMenu = computed(() => route.path)
+
+function handleLogout() {
+  authStore.logout()
+  router.push('/welcome')
+}
 </script>
 
 <style scoped>
