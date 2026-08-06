@@ -422,37 +422,31 @@ public class ExternalOrderController {
         return ApiResponse.ok(respBody);
     }
 
-    @SuppressWarnings("unchecked")
     @PostMapping("/oms/acct/list")
-    public ApiResponse<Object> queryAcctList(
-            @RequestBody Map<String, Object> body,
-            @RequestHeader(value = "X-Esb-Token", required = false) String token) {
+    public ApiResponse<Object> queryAcctList(@RequestBody Map<String, Object> body) {
         String url = baseUrl + "/api/oms/acct/list";
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        if (token != null && !token.isBlank()) {
-            headers.set("esb-token", token);
+        String token = externalAuthController.getCachedToken();
+        if (token == null || token.isBlank()) {
+            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
         }
         try {
-            ResponseEntity<Object> resp = restTemplate.exchange(
-                url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
-            Object respBody = resp.getBody();
-            if (respBody == null) return ApiResponse.fail("外部接口无响应");
-            // Array response → direct list data
-            if (respBody instanceof java.util.List) {
-                return ApiResponse.ok(respBody);
-            }
-            // Object response → check retCode
-            if (respBody instanceof Map) {
-                Map<String, Object> respMap = (Map<String, Object>) respBody;
-                Object retCode = respMap.get("retCode");
-                if (!isRetCodeSuccess(retCode)) {
-                    return ApiResponse.fail(respMap.getOrDefault("retMsg", "查询失败").toString());
+            return handleQueryOrderManageResponse(doQueryAcctList(url, body, token));
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode().value() == 401) {
+                log.warn("Query acct list 401, refreshing token and retrying");
+                String fresh = externalAuthController.getCachedToken(true);
+                if (fresh == null || fresh.isBlank()) {
+                    return ApiResponse.fail("刷新外部认证 token 失败");
                 }
-                Object detail = respMap.get("detail");
-                return ApiResponse.ok(detail != null ? detail : respMap);
+                try {
+                    return handleQueryOrderManageResponse(doQueryAcctList(url, body, fresh));
+                } catch (Exception ex) {
+                    log.error("Query acct list retry failed: {}", ex.getMessage());
+                    return ApiResponse.fail("查询失败: " + ex.getMessage());
+                }
             }
-            return ApiResponse.ok(respBody);
+            log.error("Query acct list HTTP error status={}: {}", e.getStatusCode(), e.getMessage());
+            return ApiResponse.fail("查询失败: " + e.getMessage());
         } catch (ResourceAccessException e) {
             log.error("Query acct list network error: {}", e.getMessage());
             Throwable cause = e.getCause();
@@ -464,6 +458,13 @@ public class ExternalOrderController {
             log.error("Query acct list failed: {}", e.getMessage());
             return ApiResponse.fail("查询失败: " + e.getMessage());
         }
+    }
+
+    private ResponseEntity<Object> doQueryAcctList(String url, Map<String, Object> body, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("esb-token", token);
+        return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
     }
 
     @SuppressWarnings("unchecked")

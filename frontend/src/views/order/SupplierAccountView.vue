@@ -3,9 +3,6 @@
     <!-- Filter -->
     <el-card body-style="padding: 16px 20px;">
       <el-form :model="filter" inline label-width="90px" size="default" @submit.prevent="doQuery">
-        <el-form-item label="ESB Token">
-          <el-input v-model="filter.esbToken" placeholder="esb-token" show-password style="width:200px" />
-        </el-form-item>
         <el-form-item label="供应商ID">
           <el-input v-model="filter.companyId" placeholder="例：1030" style="width:140px" />
         </el-form-item>
@@ -72,11 +69,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
-
-const ESB_TOKEN_KEY = 'esbToken'
 
 const loading = ref(false)
 const rows = ref<Record<string, unknown>[]>([])
@@ -86,7 +81,6 @@ const detailVisible = ref(false)
 const detailRow = ref<unknown>(null)
 
 const filter = reactive({
-  esbToken: '',
   companyId: '',
   maxSize: 20,
 })
@@ -96,18 +90,10 @@ const indexOffset = computed(() => (currentPage.value - 1) * filter.maxSize + 1)
 // Columns derived from the first row's keys (exact account fields unknown until first query)
 const columns = computed(() => (rows.value.length ? Object.keys(rows.value[0]) : []))
 
-onMounted(() => {
-  const saved = localStorage.getItem(ESB_TOKEN_KEY)
-  if (saved) filter.esbToken = saved
-})
-
 async function doQuery() {
   if (!filter.companyId) {
     ElMessage.warning('请输入供应商ID')
     return
-  }
-  if (filter.esbToken) {
-    localStorage.setItem(ESB_TOKEN_KEY, filter.esbToken)
   }
   loading.value = true
   try {
@@ -117,7 +103,7 @@ async function doQuery() {
       maxSize: filter.maxSize,
       companyId: Number(filter.companyId),
     }
-    const data = await taskApi.queryAcctList(body, filter.esbToken || undefined) as any
+    const data = await taskApi.queryAcctList(body) as any
     if (Array.isArray(data)) {
       rows.value = data
       total.value = data.length < filter.maxSize

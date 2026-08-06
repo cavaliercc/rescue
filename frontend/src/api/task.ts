@@ -55,9 +55,8 @@ export const taskApi = {
       esbToken ? { 'X-Esb-Token': esbToken } : undefined),
   queryOrderManage: (body: Record<string, unknown>) =>
     req<unknown>('post', '/api/external/order/query', body),
-  queryAcctList: (body: Record<string, unknown>, token?: string) =>
-    req<unknown>('post', '/api/external/oms/acct/list', body,
-      token ? { 'X-Esb-Token': token } : undefined),
+  queryAcctList: (body: Record<string, unknown>) =>
+    req<unknown>('post', '/api/external/oms/acct/list', body),
   getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult: string | number) =>
     req<unknown>('get', '/api/external/order/sample-image', {
       companyId: companyId ?? '',
