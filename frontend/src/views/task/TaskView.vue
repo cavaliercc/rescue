@@ -2,28 +2,56 @@
   <div class="task-view">
     <!-- Tokens -->
     <el-card class="mb-4" shadow="never" body-style="padding: 10px 16px;">
-      <div class="flex flex-col gap-2">
+      <div class="flex flex-col gap-3">
         <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-600 font-medium whitespace-nowrap">SOS Token：</span>
-          <el-input
-            v-model="sosToken"
-            placeholder="粘贴登录后的 token（可选，用于查询订单）"
-            show-password
-            clearable
-            class="flex-1"
-            @change="saveToken"
-          />
+          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24">ESB Token：</span>
+          <div class="flex items-center gap-2 flex-1">
+            <el-tag v-if="esbToken" type="success" class="shrink-0">
+              <el-icon class="align-middle"><CircleCheck /></el-icon>
+              已自动获取
+            </el-tag>
+            <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
+            <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
+            <span class="text-xs text-gray-400 truncate flex-1">{{ tokenHint }}</span>
+            <el-button size="small" :disabled="!esbToken" @click="copyAutoToken">复制</el-button>
+            <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
+          </div>
+        </div>
+        <div class="flex items-start gap-3">
+          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24 pt-1">技师 Token：</span>
+          <div class="flex flex-col gap-2 flex-1">
+            <div class="flex items-center gap-2 w-full">
+              <el-tag v-if="techToken" type="success" class="shrink-0">
+                <el-icon class="align-middle"><CircleCheck /></el-icon>
+                已获取
+              </el-tag>
+              <el-tag v-else-if="techLoading" type="info" class="shrink-0">获取中…</el-tag>
+              <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
+              <span class="text-xs text-gray-400 truncate flex-1">{{ techHint }}</span>
+              <el-button size="small" :disabled="!techToken" @click="copyTechToken">复制</el-button>
+              <el-button size="small" :loading="techLoading" @click="fetchTechToken">获取胡伟技师token</el-button>
+            </div>
+            <div class="flex items-center gap-2 w-full">
+              <el-tag v-if="chenToken" type="success" class="shrink-0">
+                <el-icon class="align-middle"><CircleCheck /></el-icon>
+                已获取
+              </el-tag>
+              <el-tag v-else-if="chenLoading" type="info" class="shrink-0">获取中…</el-tag>
+              <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
+              <span class="text-xs text-gray-400 truncate flex-1">{{ chenHint }}</span>
+              <el-button size="small" :disabled="!chenToken" @click="copyChenToken">复制</el-button>
+              <el-button size="small" :loading="chenLoading" @click="fetchChenToken">获取陈123456技师token</el-button>
+            </div>
+          </div>
         </div>
         <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-600 font-medium whitespace-nowrap">ESB Token：</span>
-          <el-input
-            v-model="esbToken"
-            placeholder="粘贴 ESB Token（用于签收/到达/开始/完成）"
-            show-password
-            clearable
-            class="flex-1"
-            @change="saveEsbToken"
-          />
+          <span class="text-sm text-gray-600 font-medium whitespace-nowrap w-24">调用身份：</span>
+          <el-radio-group v-model="tokenSource" @change="saveTokenSource">
+            <el-radio value="auto">自动 ESB</el-radio>
+            <el-radio value="hu">胡伟技师</el-radio>
+            <el-radio value="chen">陈123456技师</el-radio>
+          </el-radio-group>
+          <span class="text-xs text-gray-400">自动任务、技师生命周期、派单/调度都使用此 token</span>
         </div>
       </div>
     </el-card>
@@ -86,7 +114,11 @@
             </el-input>
           </el-form-item>
           <el-form-item label="任务号 (taskId)">
-            <el-input v-model="form.taskId" placeholder="如：12345" clearable />
+            <el-input v-model="form.taskId" placeholder="如：12345" clearable>
+              <template #append>
+                <el-button :loading="fetchingTaskId" @click="autoFetchTaskId">自动获取</el-button>
+              </template>
+            </el-input>
           </el-form-item>
 
           <!-- 订单摘要 -->
@@ -210,6 +242,16 @@
             <el-input v-model="form.companyId" placeholder="如：1030" clearable />
           </el-form-item>
 
+          <el-divider content-position="left"><span class="text-xs text-gray-400">派单参数</span></el-divider>
+
+          <el-form-item label="救援机构ID">
+            <el-input v-model="form.rescueOrgId" placeholder="如：1057" clearable />
+          </el-form-item>
+
+          <el-form-item label="预计到达时间(分)">
+            <el-input-number v-model="form.estArrDur" :min="1" :max="120" controls-position="right" style="width: 120px" />
+          </el-form-item>
+
           <el-form-item label="自动执行技师流程">
             <el-switch
               v-model="form.autoTechnicianFlow"
@@ -258,6 +300,13 @@
             </el-button>
           </template>
 
+          <template v-if="['running', 'paused'].includes(taskState)">
+            <el-button type="primary" class="w-full mt-2" plain :loading="uploading" @click="handleAutoUpload">
+              <el-icon class="mr-1"><Picture /></el-icon>
+              自动上传照片
+            </el-button>
+          </template>
+
           <template v-if="taskState === 'paused'">
             <el-button type="success" class="w-full" :loading="controlling" @click="resumeTask">
               <el-icon class="mr-1"><VideoPlay /></el-icon>
@@ -268,6 +317,27 @@
               停止任务
             </el-button>
           </template>
+        </div>
+
+        <!-- 派单操作 -->
+        <el-divider content-position="left" class="mt-3">
+          <span class="text-xs text-gray-400">派单操作</span>
+        </el-divider>
+        <div class="grid grid-cols-2 gap-2">
+          <el-button
+            class="w-full"
+            :loading="rescueActioning === 'agentAssign'"
+            :disabled="!canRescueAction"
+            size="small"
+            @click="doAgentAssign"
+          >派单给救援公司</el-button>
+          <el-button
+            class="w-full"
+            :loading="rescueActioning === 'dispatch'"
+            :disabled="!canRescueAction"
+            size="small"
+            @click="doDispatch"
+          >调度技师</el-button>
         </div>
 
         <!-- 救援节点 -->
@@ -351,9 +421,9 @@
             <span class="text-xs text-gray-400 ml-2">{{ taskStatus.taskId }}</span>
           </template>
 
-          <el-progress
+          <CanvasProgress
             :percentage="taskStatus.progress"
-            :status="taskState === 'paused' ? 'warning' : taskState === 'completed' ? 'success' : undefined"
+            :status="taskState === 'paused' ? 'warning' : taskState === 'completed' ? 'success' : 'active'"
             class="mb-4"
           />
 
@@ -466,7 +536,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
   ElMessage,
   ElMessageBox,
@@ -474,6 +544,7 @@ import {
   type FormRules,
 } from 'element-plus'
 import {
+  Picture,
   Search,
   MapLocation,
   VideoPlay,
@@ -484,29 +555,160 @@ import {
   CircleCloseFilled,
 } from '@element-plus/icons-vue'
 import MapPicker from '@/components/MapPicker.vue'
+import CanvasProgress from '@/components/task/CanvasProgress.vue'
 import { taskApi } from '@/api/task'
 import { routesApi } from '@/api/routes'
 import { geocodeAddress, planDrivingRoute, resampleRoute } from '@/utils/amap'
 import type { TaskState, TaskStatus, ReportLog, SavedRoute, OrderDetail, TechnicianActionRequest } from '@/types/task'
 
-// ── SOS Token ─────────────────────────────────────────────────────────────────
-
-const sosToken = ref(localStorage.getItem('sos_token') || '')
-function saveToken() { localStorage.setItem('sos_token', sosToken.value) }
-
 const esbToken = ref(localStorage.getItem('esb_token') || '')
 function saveEsbToken() { localStorage.setItem('esb_token', esbToken.value) }
+
+const tokenLoading = ref(false)
+const tokenHint = ref('页面加载时自动获取')
+
+async function fetchToken(force = false) {
+  tokenLoading.value = true
+  try {
+    const res = force ? await taskApi.refreshToken() : await taskApi.autoLogin()
+    esbToken.value = res.token
+    saveEsbToken()
+    tokenHint.value = force ? '已重新获取 token' : '自动登录成功'
+  } catch (e: unknown) {
+    tokenHint.value = e instanceof Error ? e.message : '自动获取失败'
+    ElMessage.error('ESB Token 自动获取失败')
+  } finally {
+    tokenLoading.value = false
+  }
+}
+
+async function copyAutoToken() {
+  if (!esbToken.value) return
+  try {
+    await navigator.clipboard.writeText(esbToken.value)
+    ElMessage.success('已复制 ESB Token')
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+// 救援技师 token（独立功能，仅展示+可复制，不参与下单/GPS 流程）
+const techToken = ref('')
+const techLoading = ref(false)
+const techHint = ref('点击获取技师 token')
+
+async function fetchTechToken() {
+  techLoading.value = true
+  try {
+    const res = await taskApi.appLogin('hu')
+    techToken.value = res.token
+    techHint.value = '胡伟技师登录成功'
+    if (res.user) {
+      const u = res.user as any
+      if (u.acctId) form.jisId = String(u.acctId)
+      if (u.realName) form.jisName = String(u.realName)
+      ElMessage.success('已自动填入技师ID与姓名')
+    }
+  } catch (e: unknown) {
+    techToken.value = ''
+    techHint.value = e instanceof Error ? e.message : '获取失败'
+    ElMessage.error('胡伟技师 Token 获取失败')
+  } finally {
+    techLoading.value = false
+  }
+}
+
+async function copyTechToken() {
+  if (!techToken.value) return
+  try {
+    await navigator.clipboard.writeText(techToken.value)
+    ElMessage.success('已复制胡伟技师 Token')
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+// 陈123456 技师 token（独立功能，仅展示+可复制）
+const chenToken = ref('')
+const chenLoading = ref(false)
+const chenHint = ref('点击获取陈123456技师 token')
+
+async function fetchChenToken() {
+  chenLoading.value = true
+  try {
+    const res = await taskApi.appLogin('chen')
+    chenToken.value = res.token
+    chenHint.value = '陈123456技师登录成功'
+    if (res.user) {
+      const u = res.user as any
+      if (u.acctId) form.jisId = String(u.acctId)
+      if (u.realName) form.jisName = String(u.realName)
+      ElMessage.success('已自动填入技师ID与姓名')
+    }
+  } catch (e: unknown) {
+    chenToken.value = ''
+    chenHint.value = e instanceof Error ? e.message : '获取失败'
+    ElMessage.error('陈123456技师 Token 获取失败')
+  } finally {
+    chenLoading.value = false
+  }
+}
+
+async function copyChenToken() {
+  if (!chenToken.value) return
+  try {
+    await navigator.clipboard.writeText(chenToken.value)
+    ElMessage.success('已复制陈123456技师 Token')
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+// 调用身份切换：选择自动任务流程实际使用哪一个 token
+type TokenSource = 'auto' | 'hu' | 'chen'
+const tokenSource = ref<TokenSource>((localStorage.getItem('token_source') as TokenSource) || 'auto')
+function saveTokenSource() { localStorage.setItem('token_source', tokenSource.value) }
+const activeToken = computed(() => {
+  if (tokenSource.value === 'hu') return techToken.value
+  if (tokenSource.value === 'chen') return chenToken.value
+  return esbToken.value
+})
+
+onMounted(() => {
+  if (!esbToken.value) fetchToken()
+  else tokenHint.value = '已从本地缓存恢复'
+})
 
 // ── Order query ───────────────────────────────────────────────────────────────
 
 const querying = ref(false)
 const orderSummary = ref<OrderDetail | null>(null)
+const fetchingTaskId = ref(false)
+
+async function autoFetchTaskId() {
+  if (!form.caseId.trim()) { ElMessage.warning('请先输入订单号'); return }
+  fetchingTaskId.value = true
+  try {
+    const res = await taskApi.queryTaskListByCaseId(form.caseId.trim(), activeToken.value || undefined)
+    const list = Array.isArray(res) ? res : (res as any)?.list ?? (res as any)?.records ?? (res as any)?.data ?? []
+    const first = Array.isArray(list) && list.length > 0 ? list[0] : (typeof res === 'object' && res !== null ? res : null)
+    if (!first) { ElMessage.warning('未查询到任务记录'); return }
+    const taskId = first.rescueTaskId ?? first.taskId ?? first.workId ?? first.id
+    if (!taskId) { ElMessage.warning('返回数据中未找到任务号字段'); return }
+    form.taskId = String(taskId)
+    ElMessage.success(`已自动填入任务号: ${taskId}`)
+  } catch (e) {
+    ElMessage.error((e as Error).message)
+  } finally {
+    fetchingTaskId.value = false
+  }
+}
 
 async function queryOrder() {
   if (!form.caseId.trim()) { ElMessage.warning('请先输入订单号'); return }
   querying.value = true
   try {
-    const detail = await taskApi.queryOrder(form.caseId.trim(), sosToken.value || undefined)
+    const detail = await taskApi.queryOrder(form.caseId.trim())
     orderSummary.value = detail
     form.originAddress = detail.rescueAddress
     if (detail.rescueLon && detail.rescueLat) {
@@ -528,6 +730,15 @@ async function queryOrder() {
 // ── Form ──────────────────────────────────────────────────────────────────────
 
 const formRef = ref<FormInstance>()
+const FORM_STORAGE_KEY = 'task_form_config'
+function loadFormConfig() {
+  try {
+    const raw = localStorage.getItem(FORM_STORAGE_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch { return {} }
+}
+const savedConfig = loadFormConfig()
+
 const form = reactive({
   originAddress: '',
   destAddress: '',
@@ -536,16 +747,35 @@ const form = reactive({
   speedPreset: '60',
   speed: 60,
   interval: 30,
-  caseId: '',
-  taskId: '',
-  jisId: '',
-  jisName: '',
-  vehId: '',
-  vehNo: '',
-  companyName: '',
-  companyId: '',
+  caseId: savedConfig.caseId ?? '',
+  taskId: savedConfig.taskId ?? '',
+  jisId: savedConfig.jisId ?? '',
+  jisName: savedConfig.jisName ?? '',
+  vehId: savedConfig.vehId ?? '',
+  vehNo: savedConfig.vehNo ?? '',
+  companyName: savedConfig.companyName ?? '',
+  companyId: savedConfig.companyId ?? '',
+  rescueOrgId: savedConfig.rescueOrgId ?? '',
+  estArrDur: savedConfig.estArrDur ?? 20,
   autoTechnicianFlow: false,
 })
+
+watch(
+  () => ({
+    caseId: form.caseId,
+    taskId: form.taskId,
+    jisId: form.jisId,
+    jisName: form.jisName,
+    vehId: form.vehId,
+    vehNo: form.vehNo,
+    companyName: form.companyName,
+    companyId: form.companyId,
+    rescueOrgId: form.rescueOrgId,
+    estArrDur: form.estArrDur,
+  }),
+  (val) => localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(val)),
+  { deep: true },
+)
 
 const rules: FormRules = {
   originAddress: [{ required: true, message: '请输入起点地址', trigger: 'blur' }],
@@ -691,9 +921,11 @@ async function startTask() {
       vehNo: form.vehNo || undefined,
       companyName: form.companyName || undefined,
       companyId: form.companyId ? parseInt(form.companyId) : undefined,
-      esbToken: esbToken.value || undefined,
+      esbToken: activeToken.value || undefined,
       autoTechnicianFlow: form.autoTechnicianFlow,
     })
+    // Initialize taskStatus with the returned taskId so polling queries the correct task
+    taskStatus.value = { taskId: result.taskId } as any
     taskState.value = 'running'
     ElMessage.success(
       `任务已启动，共 ${result.totalPoints} 个采样点，预计 ${formatDuration(result.estimatedDuration)}`,
@@ -710,7 +942,7 @@ async function startTask() {
 async function pauseTask() {
   controlling.value = true
   try {
-    await taskApi.pause()
+    await taskApi.pause(taskStatus.value?.taskId || '')
     taskState.value = 'paused'
     ElMessage.info('任务已暂停')
   } catch (e) {
@@ -723,13 +955,45 @@ async function pauseTask() {
 async function resumeTask() {
   controlling.value = true
   try {
-    await taskApi.resume()
+    await taskApi.resume(taskStatus.value?.taskId || '')
     taskState.value = 'running'
     ElMessage.success('任务已继续')
   } catch (e) {
     ElMessage.error((e as Error).message)
   } finally {
     controlling.value = false
+  }
+}
+
+const uploading = ref(false)
+
+async function handleAutoUpload() {
+  if (!form.caseId || !taskStatus.value?.taskId) {
+    ElMessage.warning('请先加载任务信息')
+    return
+  }
+
+  uploading.value = true
+  try {
+    let token = localStorage.getItem('token_source') === 'hu' ? localStorage.getItem('tech_token') :
+                localStorage.getItem('token_source') === 'chen' ? localStorage.getItem('chen_token') :
+                localStorage.getItem('esb_token');
+
+    if (!token) {
+      try {
+        const res = await taskApi.autoLogin();
+        token = res.token;
+      } catch (e) {
+        console.warn('Failed to auto-login', e);
+      }
+    }
+
+    await taskApi.autoUpload(form.caseId, taskStatus.value.taskId, token || undefined);
+    ElMessage.success('照片上传触发成功');
+  } catch (e: any) {
+    ElMessage.error(e.message || '照片上传失败');
+  } finally {
+    uploading.value = false
   }
 }
 
@@ -743,7 +1007,7 @@ async function stopTask() {
 
   controlling.value = true
   try {
-    await taskApi.stop()
+    await taskApi.stop(taskStatus.value?.taskId || '')
     stopPolling()
     taskState.value = 'idle'
     taskStatus.value = null
@@ -760,14 +1024,6 @@ function resetTaskState() {
   taskStatus.value = null
   logs.value = []
   logTotal.value = 0
-  form.caseId = ''
-  form.taskId = ''
-  form.jisId = ''
-  form.jisName = ''
-  form.vehId = ''
-  form.vehNo = ''
-  form.companyName = ''
-  form.companyId = ''
   orderSummary.value = null
 }
 
@@ -791,7 +1047,7 @@ function stopPolling() {
 
 async function pollStatus() {
   try {
-    const status = await taskApi.getStatus()
+    const status = await taskApi.getStatus(taskStatus.value?.taskId || form.taskId || '')
     taskStatus.value = status
     taskState.value = status.state
     backendErrorCount.value = 0
@@ -820,7 +1076,7 @@ const logsPageSize = 5
 
 async function fetchLogs() {
   try {
-    const result = await taskApi.getLogs(logsPage.value, logsPageSize)
+    const result = await taskApi.getLogs(taskStatus.value?.taskId || '', logsPage.value, logsPageSize)
     logs.value = result.logs
     logTotal.value = result.total
   } catch {
@@ -953,7 +1209,7 @@ loadSavedRoutes()
 // Resume display if task was already running before page reload
 ;(async () => {
   try {
-    const status = await taskApi.getStatus()
+    const status = await taskApi.getStatus(taskStatus.value?.taskId || form.taskId || '')
     if (status.state === 'running' || status.state === 'paused') {
       taskStatus.value = status
       taskState.value = status.state
@@ -1005,14 +1261,14 @@ async function technicianAction(action: keyof typeof technicianActionMap) {
   }
   rescueActioning.value = action
   try {
-    await technicianActionMap[action](form.caseId, body, esbToken.value || undefined)
+    await technicianActionMap[action](form.caseId, body, activeToken.value || undefined)
     ElMessage.success('操作成功')
     if (orderSummary.value && actionStatusMap[action]) {
       orderSummary.value = { ...orderSummary.value, caseStatusName: actionStatusMap[action] }
     }
     if (action === 'complete' && !isIdle.value) {
       try {
-        await taskApi.stop()
+        await taskApi.stop(taskStatus.value?.taskId || '')
         stopPolling()
         taskState.value = 'idle'
         taskStatus.value = null
@@ -1021,6 +1277,54 @@ async function technicianAction(action: keyof typeof technicianActionMap) {
         // stop failure is non-critical
       }
     }
+  } catch {
+    // error already shown by axios interceptor
+  } finally {
+    rescueActioning.value = null
+  }
+}
+
+async function doAgentAssign() {
+  if (!canRescueAction.value) {
+    ElMessage.warning('请先填写订单号')
+    return
+  }
+  if (!form.rescueOrgId) {
+    ElMessage.warning('请填写救援机构ID')
+    return
+  }
+  rescueActioning.value = 'agentAssign'
+  try {
+    await taskApi.agentAssign(form.caseId, Number(form.rescueOrgId), activeToken.value || undefined)
+    ElMessage.success('派单成功')
+  } catch {
+    // error already shown by axios interceptor
+  } finally {
+    rescueActioning.value = null
+  }
+}
+
+async function doDispatch() {
+  if (!canRescueAction.value) {
+    ElMessage.warning('请先填写订单号')
+    return
+  }
+  if (!form.jisId) {
+    ElMessage.warning('请填写技师ID (jisId)')
+    return
+  }
+  rescueActioning.value = 'dispatch'
+  try {
+    await taskApi.dispatch(form.caseId, {
+      rescueJsId: form.jisId,
+      rescueVehId: form.vehId ? Number(form.vehId) : undefined,
+      realRescueCategory: '1',
+      dataTransMethod: 0,
+      projectUnit: '',
+      estArrDur: form.estArrDur,
+      carOwnerObjection: 0,
+    }, activeToken.value || undefined)
+    ElMessage.success('调度技师成功')
   } catch {
     // error already shown by axios interceptor
   } finally {

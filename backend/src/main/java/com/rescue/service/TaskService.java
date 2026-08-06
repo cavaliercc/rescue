@@ -1,17 +1,26 @@
 package com.rescue.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rescue.dto.rescue.TechnicianActionRequest;
 import com.rescue.dto.task.TaskStartRequest;
+import com.rescue.entity.RescueTask;
+import com.rescue.mapper.RescueTaskMapper;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.stereotype.Service;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -19,8 +28,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class TaskService {
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
-    // ── State ────────────────────────────────────────────────────────────────
 
     public enum TaskState { idle, running, paused, stopped, completed }
 
@@ -33,6 +40,7 @@ public class TaskService {
     @Data
     public static class TaskStatus {
         private String taskId;
+        private String caseId;
         private TaskState state;
         private int reportedCount;
         private int totalPoints;
@@ -68,136 +76,208 @@ public class TaskService {
     }
 
     private final ExternalRescueApiService externalApi;
+    private final RescueTaskMapper taskMapper;
+    private final ThreadPoolTaskScheduler taskScheduler;
+    private final ObjectMapper objectMapper;
 
-    // ── Internal task context ─────────────────────────────────────────────────
+    // 内存中的任务句柄集合
+    private final Map<String, TaskContext> activeTasks = new ConcurrentHashMap<>();
 
-    private volatile TaskState state = TaskState.idle;
-    private volatile String taskId;
-    private volatile String caseId;
-    private volatile String workId;
-    private volatile String jisId;
-    private volatile String jisName;
-    private volatile String vehId;
-    private volatile String vehNo;
-    private volatile String companyName;
-    private volatile Integer companyId;
-    private volatile String appVersion;
-    private volatile String esbToken;
-    private volatile List<RoutePoint> points = Collections.emptyList();
-    private volatile int intervalSeconds;
-    private final AtomicInteger cursor = new AtomicInteger(0);
-    private final List<ReportLog> logs = new CopyOnWriteArrayList<>();
-    private volatile ReportLog lastLog;
+    @Data
+    private static class TaskContext {
+        private RescueTask entity;
+        private List<RoutePoint> points;
+        private List<ReportLog> logs;
+        private ScheduledFuture<?> future;
+        private TaskState state;
+        private ReportLog lastLog;
+    }
 
-    private volatile boolean autoTechnicianFlow;
-    private volatile boolean signed;
-    private volatile boolean arrived;
-    private volatile boolean started;
-    private volatile boolean completed;
+    @PostConstruct
+    public void init() {
+        log.info("初始化 TaskService，准备从数据库恢复运行中的任务...");
+        List<RescueTask> runningTasks = taskMapper.selectList(
+            new LambdaQueryWrapper<RescueTask>().eq(RescueTask::getStatus, "running")
+        );
+        for (RescueTask task : runningTasks) {
+            try {
+                restoreTask(task);
+            } catch (Exception e) {
+                log.error("恢复任务失败, taskId: {}", task.getTaskId(), e);
+            }
+        }
+    }
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private volatile ScheduledFuture<?> reportFuture;
-
-    // ── Public API ────────────────────────────────────────────────────────────
+    @PreDestroy
+    public void destroy() {
+        log.info("TaskService 正在关闭，停止所有调度器任务...");
+        activeTasks.values().forEach(ctx -> {
+            if (ctx.getFuture() != null && !ctx.getFuture().isDone()) {
+                ctx.getFuture().cancel(false);
+            }
+        });
+    }
 
     public synchronized StartResult start(TaskStartRequest req, List<RoutePoint> routePoints) {
-        if (state == TaskState.running || state == TaskState.paused) {
-            throw new IllegalStateException("任务正在进行中，请先停止");
+        if (req.getCaseId() == null || req.getCaseId().isEmpty()) {
+            throw new IllegalArgumentException("Case ID is required");
         }
 
-        taskId = "TASK_" + System.currentTimeMillis();
-        caseId = req.getCaseId();
-        workId = req.getWorkId();
-        jisId = req.getJisId();
-        jisName = req.getJisName();
-        vehId = req.getVehId();
-        vehNo = req.getVehNo();
-        companyName = req.getCompanyName();
-        companyId = req.getCompanyId();
-        appVersion = req.getAppVersion();
-        esbToken = req.getEsbToken();
-        points = new ArrayList<>(routePoints);
-        intervalSeconds = req.getInterval();
-        cursor.set(0);
-        logs.clear();
-        lastLog = null;
-        autoTechnicianFlow = Boolean.TRUE.equals(req.getAutoTechnicianFlow());
-        if (autoTechnicianFlow && (workId == null || workId.isEmpty())) {
+        // Check if there is an active task for this case
+        boolean caseHasActiveTask = activeTasks.values().stream()
+                .anyMatch(ctx -> ctx.getEntity().getCaseId().equals(req.getCaseId()) && 
+                         (ctx.getState() == TaskState.running || ctx.getState() == TaskState.paused));
+        
+        if (caseHasActiveTask) {
+            throw new IllegalStateException("当前案件已存在运行中的任务，请先停止");
+        }
+
+        boolean autoTechnicianFlow = Boolean.TRUE.equals(req.getAutoTechnicianFlow());
+        if (autoTechnicianFlow && (req.getWorkId() == null || req.getWorkId().isEmpty())) {
             throw new IllegalArgumentException("自动执行技师流程需要填写任务号(taskId/workId)");
         }
-        signed = false;
-        arrived = false;
-        started = false;
-        completed = false;
-        state = TaskState.running;
+
+        String taskId = "TASK_" + System.currentTimeMillis();
+        
+        RescueTask entity = new RescueTask();
+        entity.setTaskId(taskId);
+        entity.setCaseId(req.getCaseId());
+        entity.setWorkId(req.getWorkId());
+        entity.setStatus("running");
+        entity.setCurrentPointIndex(0);
+        entity.setIntervalSeconds(req.getInterval());
+        entity.setAutoTechnicianFlow(autoTechnicianFlow);
+        entity.setSigned(false);
+        entity.setArrived(false);
+        entity.setStarted(false);
+        entity.setCompleted(false);
+        entity.setJisId(req.getJisId());
+        entity.setJisName(req.getJisName());
+        entity.setVehId(req.getVehId());
+        entity.setVehNo(req.getVehNo());
+        entity.setCompanyName(req.getCompanyName());
+        entity.setCompanyId(req.getCompanyId());
+        entity.setAppVersion(req.getAppVersion());
+        entity.setEsbToken(req.getEsbToken());
+        entity.setCreatedAt(LocalDateTime.now());
+        entity.setUpdatedAt(LocalDateTime.now());
+        
+        try {
+            entity.setRoutePointsJson(objectMapper.writeValueAsString(routePoints));
+            entity.setLogsJson("[]");
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("序列化任务数据失败", e);
+        }
+        
+        taskMapper.insert(entity);
+
+        TaskContext ctx = new TaskContext();
+        ctx.setEntity(entity);
+        ctx.setPoints(new ArrayList<>(routePoints));
+        ctx.setLogs(new CopyOnWriteArrayList<>());
+        ctx.setState(TaskState.running);
+        
+        activeTasks.put(taskId, ctx);
 
         if (autoTechnicianFlow) {
-            triggerSign();
+            triggerSign(ctx);
         }
 
-        scheduleNext();
-
-        int total = points.size();
-        int estimatedDuration = total * intervalSeconds;
+        scheduleNext(ctx);
 
         StartResult result = new StartResult();
         result.setTaskId(taskId);
-        result.setTotalPoints(total);
-        result.setEstimatedDuration(estimatedDuration);
+        result.setTotalPoints(routePoints.size());
+        result.setEstimatedDuration(routePoints.size() * req.getInterval());
         result.setRouteDistance(0);
         return result;
     }
 
-    public synchronized void pause() {
-        if (state != TaskState.running) throw new IllegalStateException("任务未在运行");
-        state = TaskState.paused;
-        cancelFuture();
+    public synchronized void pause(String taskId) {
+        TaskContext ctx = getActiveTask(taskId);
+        if (ctx.getState() != TaskState.running) throw new IllegalStateException("任务未在运行");
+        ctx.setState(TaskState.paused);
+        if (ctx.getFuture() != null) ctx.getFuture().cancel(false);
+        updateTaskStatusInDb(ctx);
     }
 
-    public synchronized void resume() {
-        if (state != TaskState.paused) throw new IllegalStateException("任务未暂停");
-        state = TaskState.running;
-        scheduleNext();
+    public synchronized void resume(String taskId) {
+        TaskContext ctx = getActiveTask(taskId);
+        if (ctx.getState() != TaskState.paused) throw new IllegalStateException("任务未暂停");
+        ctx.setState(TaskState.running);
+        updateTaskStatusInDb(ctx);
+        scheduleNext(ctx);
     }
 
-    public synchronized void stop() {
-        cancelFuture();
-        state = TaskState.stopped;
+    public synchronized void stop(String taskId) {
+        TaskContext ctx = getActiveTask(taskId);
+        if (ctx.getFuture() != null) ctx.getFuture().cancel(false);
+        ctx.setState(TaskState.stopped);
+        updateTaskStatusInDb(ctx);
+        // Optional: remove from activeTasks or keep it for a while to let frontend query it
     }
 
-    public TaskStatus getStatus() {
-        TaskStatus s = new TaskStatus();
-        s.setTaskId(taskId);
-        s.setState(state);
+    public TaskStatus getStatus(String taskId) {
+        TaskContext ctx = activeTasks.get(taskId);
+        if (ctx == null) {
+            // maybe taskId is actually workId? Look up active tasks by workId
+            for (TaskContext t : activeTasks.values()) {
+                if (taskId.equals(t.getEntity().getWorkId())) {
+                    return buildStatusFromCtx(t);
+                }
+            }
 
-        int reported = logs.size();
-        int total = points.size();
-        s.setReportedCount(reported);
-        s.setTotalPoints(total);
-        s.setProgress(total > 0 ? (int) ((reported * 100.0) / total) : 0);
-
-        int remaining = total > reported ? (total - reported) * intervalSeconds : 0;
-        s.setRemainingTime(remaining);
-
-        int idx = Math.max(0, cursor.get() - 1);
-        if (!points.isEmpty() && idx < points.size()) {
-            s.setCurrentPosition(points.get(idx));
+            // fallback to db (check both taskId and workId)
+            RescueTask entity = taskMapper.selectOne(new LambdaQueryWrapper<RescueTask>()
+                    .eq(RescueTask::getTaskId, taskId)
+                    .or()
+                    .eq(RescueTask::getWorkId, taskId)
+                    .orderByDesc(RescueTask::getCreatedAt)
+                    .last("LIMIT 1"));
+            if (entity == null) {
+                throw new IllegalArgumentException("任务不存在: " + taskId);
+            }
+            return buildStatusFromDb(entity);
         }
-
-        if (lastLog != null) {
-            s.setLastReportTime(lastLog.getTimestamp());
-            s.setLastReportSuccess(lastLog.isSuccess());
-        }
-        s.setAutoTechnicianFlow(autoTechnicianFlow);
-        s.setSigned(signed);
-        s.setArrived(arrived);
-        s.setStarted(started);
-        s.setCompleted(completed);
-        return s;
+        return buildStatusFromCtx(ctx);
     }
 
-    public Map<String, Object> getLogs(int page, int limit) {
-        List<ReportLog> all = new ArrayList<>(logs);
+    public List<TaskStatus> getAllStatus() {
+        return activeTasks.values().stream()
+                .map(this::buildStatusFromCtx)
+                .collect(Collectors.toList());
+    }
+
+    public Map<String, Object> getLogs(String taskId, int page, int limit) {
+        TaskContext ctx = activeTasks.get(taskId);
+        if (ctx == null) {
+            // maybe taskId is actually workId?
+            for (TaskContext t : activeTasks.values()) {
+                if (taskId.equals(t.getEntity().getWorkId())) {
+                    ctx = t;
+                    break;
+                }
+            }
+        }
+        
+        List<ReportLog> all;
+        if (ctx != null) {
+            all = new ArrayList<>(ctx.getLogs());
+        } else {
+            RescueTask entity = taskMapper.selectOne(new LambdaQueryWrapper<RescueTask>()
+                    .eq(RescueTask::getTaskId, taskId)
+                    .or()
+                    .eq(RescueTask::getWorkId, taskId)
+                    .orderByDesc(RescueTask::getCreatedAt)
+                    .last("LIMIT 1"));
+            if (entity == null) throw new IllegalArgumentException("任务不存在: " + taskId);
+            try {
+                all = objectMapper.readValue(entity.getLogsJson(), new TypeReference<List<ReportLog>>() {});
+            } catch (Exception e) {
+                all = new ArrayList<>();
+            }
+        }
+        
         Collections.reverse(all);
         int total = all.size();
         int from = Math.min((page - 1) * limit, total);
@@ -208,30 +288,91 @@ public class TaskService {
         return result;
     }
 
-    // ── Internal ─────────────────────────────────────────────────────────────
+    
+    public String getActiveWorkIdByCaseId(String caseId) {
+        if (caseId == null || caseId.isBlank()) return null;
 
-    private void scheduleNext() {
-        reportFuture = scheduler.schedule(this::reportTick, intervalSeconds, TimeUnit.SECONDS);
+        // 1. Search in active in-memory tasks
+        for (TaskContext ctx : activeTasks.values()) {
+            if (caseId.equals(ctx.getEntity().getCaseId())) {
+                return ctx.getEntity().getWorkId();
+            }
+        }
+
+        // 2. Fallback to DB query
+        RescueTask dbTask = taskMapper.selectOne(
+            new LambdaQueryWrapper<RescueTask>()
+                .eq(RescueTask::getCaseId, caseId)
+                .orderByDesc(RescueTask::getCreatedAt)
+                .last("LIMIT 1")
+        );
+
+        if (dbTask != null) {
+            return dbTask.getWorkId();
+        }
+        return null;
     }
 
-    private void reportTick() {
-        if (state != TaskState.running) return;
+    // ── Internal ─────────────────────────────────────────────────────────────
 
-        int idx = cursor.getAndIncrement();
-        if (idx >= points.size()) {
-            state = TaskState.completed;
+    private TaskContext getActiveTask(String taskId) {
+        TaskContext ctx = activeTasks.get(taskId);
+        if (ctx == null) {
+            // try by workId
+            for (TaskContext t : activeTasks.values()) {
+                if (taskId.equals(t.getEntity().getWorkId())) {
+                    ctx = t;
+                    break;
+                }
+            }
+        }
+        if (ctx == null) throw new IllegalArgumentException("任务不活跃或不存在: " + taskId);
+        return ctx;
+    }
+
+    private void restoreTask(RescueTask task) throws Exception {
+        TaskContext ctx = new TaskContext();
+        ctx.setEntity(task);
+        ctx.setState(TaskState.running);
+        ctx.setPoints(objectMapper.readValue(task.getRoutePointsJson(), new TypeReference<List<RoutePoint>>() {}));
+        ctx.setLogs(new CopyOnWriteArrayList<>(objectMapper.readValue(task.getLogsJson(), new TypeReference<List<ReportLog>>() {})));
+        if (!ctx.getLogs().isEmpty()) {
+            ctx.setLastLog(ctx.getLogs().get(ctx.getLogs().size() - 1));
+        }
+        activeTasks.put(task.getTaskId(), ctx);
+        log.info("恢复任务 {}, 当前进度 {}/{}", task.getTaskId(), task.getCurrentPointIndex(), ctx.getPoints().size());
+        
+        // 恢复进度后立即重新调度
+        scheduleNext(ctx);
+    }
+
+    private void scheduleNext(TaskContext ctx) {
+        ctx.setFuture(taskScheduler.schedule(() -> reportTick(ctx), 
+            new Date(System.currentTimeMillis() + ctx.getEntity().getIntervalSeconds() * 1000L)));
+    }
+
+    private void reportTick(TaskContext ctx) {
+        if (ctx.getState() != TaskState.running) return;
+
+        RescueTask entity = ctx.getEntity();
+        int idx = entity.getCurrentPointIndex();
+        
+        if (idx >= ctx.getPoints().size()) {
+            ctx.setState(TaskState.completed);
+            updateTaskStatusInDb(ctx);
             return;
         }
 
-        RoutePoint point = points.get(idx);
+        RoutePoint point = ctx.getPoints().get(idx);
         boolean success = true;
         String msg = "ok";
 
         try {
             double lon = Double.parseDouble(point.getLon());
             double lat = Double.parseDouble(point.getLat());
-            Map<String, Object> resp = externalApi.reportLocation(lon, lat, caseId, esbToken);
-            log.info("上报位置 [{}/{}] lon={} lat={} resp={}", idx + 1, points.size(), point.getLon(), point.getLat(), resp);
+            Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
+            log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}", 
+                entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
             Object respCode = resp != null ? resp.get("code") : null;
             if (respCode != null && !respCode.toString().equals("200") && !respCode.toString().equals("0")) {
                 success = false;
@@ -250,48 +391,78 @@ public class TaskService {
         entry.setSuccess(success);
         entry.setResponseCode(success ? 200 : 500);
         entry.setResponseMsg(msg);
-        logs.add(entry);
-        lastLog = entry;
-
-        if (autoTechnicianFlow && !points.isEmpty()) {
-            double progress = (idx + 1) * 1.0 / points.size();
-            if (progress >= 0.25 && !arrived) triggerArrive();
-            if (progress >= 0.50 && !started) triggerStart();
-            if (progress >= 1.00 && !completed) triggerComplete();
+        
+        ctx.getLogs().add(entry);
+        ctx.setLastLog(entry);
+        
+        // Update DB index
+        entity.setCurrentPointIndex(idx + 1);
+        entity.setUpdatedAt(LocalDateTime.now());
+        
+        if (Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) && !ctx.getPoints().isEmpty()) {
+            double progress = (idx + 1) * 1.0 / ctx.getPoints().size();
+            if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) triggerArrive(ctx);
+            if (progress >= 0.50 && !Boolean.TRUE.equals(entity.getStarted())) triggerStart(ctx);
+            if (progress >= 1.00 && !Boolean.TRUE.equals(entity.getCompleted())) triggerComplete(ctx);
         }
+        
+        updateTaskProgressInDb(ctx);
 
-        if (state == TaskState.running && cursor.get() < points.size()) {
-            scheduleNext();
-        } else if (cursor.get() >= points.size()) {
-            state = TaskState.completed;
-        }
-    }
-
-    private void triggerSign() {
-        if (tryWithRetry("jisSign", () -> externalApi.technicianSign(caseId, buildAutoActionRequest(), esbToken))) {
-            signed = true;
-        }
-    }
-
-    private void triggerArrive() {
-        if (tryWithRetry("jisArrive", () -> externalApi.technicianArrive(caseId, buildAutoActionRequest(), esbToken))) {
-            arrived = true;
+        if (ctx.getState() == TaskState.running && entity.getCurrentPointIndex() < ctx.getPoints().size()) {
+            scheduleNext(ctx);
+        } else if (entity.getCurrentPointIndex() >= ctx.getPoints().size()) {
+            ctx.setState(TaskState.completed);
+            updateTaskStatusInDb(ctx);
         }
     }
 
-    private void triggerStart() {
-        if (tryWithRetry("jisStart", () -> externalApi.technicianStart(caseId, buildAutoActionRequest(), esbToken))) {
-            started = true;
+    private void updateTaskStatusInDb(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
+        entity.setStatus(ctx.getState().name());
+        entity.setUpdatedAt(LocalDateTime.now());
+        taskMapper.updateById(entity);
+    }
+    
+    private void updateTaskProgressInDb(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
+        try {
+            entity.setLogsJson(objectMapper.writeValueAsString(ctx.getLogs()));
+        } catch (Exception e) {
+            log.error("Failed to serialize logs", e);
+        }
+        taskMapper.updateById(entity);
+    }
+
+    private void triggerSign(TaskContext ctx) {
+        if (tryWithRetry("jisSign", ctx, () -> externalApi.technicianSign(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
+            ctx.getEntity().setSigned(true);
+            updateTaskProgressInDb(ctx);
         }
     }
 
-    private void triggerComplete() {
-        if (tryWithRetry("jisComplete", () -> externalApi.technicianComplete(caseId, buildAutoActionRequest(), esbToken))) {
-            completed = true;
+    private void triggerArrive(TaskContext ctx) {
+        if (tryWithRetry("jisArrive", ctx, () -> externalApi.technicianArrive(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
+            ctx.getEntity().setArrived(true);
+            updateTaskProgressInDb(ctx);
         }
     }
 
-    private boolean tryWithRetry(String name, Runnable action) {
+    private void triggerStart(TaskContext ctx) {
+        if (tryWithRetry("jisStart", ctx, () -> externalApi.technicianStart(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
+            ctx.getEntity().setStarted(true);
+            updateTaskProgressInDb(ctx);
+        }
+    }
+
+    private void triggerComplete(TaskContext ctx) {
+        if (tryWithRetry("jisComplete", ctx, () -> externalApi.technicianComplete(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
+            ctx.getEntity().setCompleted(true);
+            updateTaskProgressInDb(ctx);
+        }
+    }
+
+    private boolean tryWithRetry(String name, TaskContext ctx, Runnable action) {
+        String caseId = ctx.getEntity().getCaseId();
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
                 action.run();
@@ -305,21 +476,23 @@ public class TaskService {
         return false;
     }
 
-    private TechnicianActionRequest buildAutoActionRequest() {
+    private TechnicianActionRequest buildAutoActionRequest(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
         TechnicianActionRequest r = new TechnicianActionRequest();
-        r.setTaskId(workId);
-        r.setHandleUserId(jisId);
-        r.setHandleUserName(jisName);
-        if (companyId != null) {
-            r.setHandleOrgId(String.valueOf(companyId));
-            r.setCaseFromOrgId(companyId);
+        r.setTaskId(entity.getWorkId());
+        r.setHandleUserId(entity.getJisId());
+        r.setHandleUserName(entity.getJisName());
+        if (entity.getCompanyId() != null) {
+            r.setHandleOrgId(String.valueOf(entity.getCompanyId()));
+            r.setCaseFromOrgId(entity.getCompanyId());
         }
-        if (appVersion != null && !appVersion.isEmpty()) {
-            r.setAppVersion(appVersion);
+        if (entity.getAppVersion() != null && !entity.getAppVersion().isEmpty()) {
+            r.setAppVersion(entity.getAppVersion());
         }
-        int idx = Math.max(0, cursor.get() - 1);
-        if (!points.isEmpty() && idx < points.size()) {
-            RoutePoint p = points.get(idx);
+        
+        int idx = Math.max(0, entity.getCurrentPointIndex() - 1);
+        if (!ctx.getPoints().isEmpty() && idx < ctx.getPoints().size()) {
+            RoutePoint p = ctx.getPoints().get(idx);
             try {
                 r.setRescueRealAddressLon(Double.parseDouble(p.getLon()));
                 r.setRescueRealAddressLat(Double.parseDouble(p.getLat()));
@@ -328,9 +501,75 @@ public class TaskService {
         return r;
     }
 
-    private void cancelFuture() {
-        if (reportFuture != null && !reportFuture.isDone()) {
-            reportFuture.cancel(false);
+    private TaskStatus buildStatusFromCtx(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
+        TaskStatus s = new TaskStatus();
+        s.setTaskId(entity.getTaskId());
+        s.setCaseId(entity.getCaseId());
+        s.setState(ctx.getState());
+
+        int reported = entity.getCurrentPointIndex();
+        int total = ctx.getPoints().size();
+        s.setReportedCount(reported);
+        s.setTotalPoints(total);
+        s.setProgress(total > 0 ? (int) ((reported * 100.0) / total) : 0);
+
+        int remaining = total > reported ? (total - reported) * entity.getIntervalSeconds() : 0;
+        s.setRemainingTime(remaining);
+
+        int idx = Math.max(0, reported - 1);
+        if (!ctx.getPoints().isEmpty() && idx < ctx.getPoints().size()) {
+            s.setCurrentPosition(ctx.getPoints().get(idx));
         }
+
+        if (ctx.getLastLog() != null) {
+            s.setLastReportTime(ctx.getLastLog().getTimestamp());
+            s.setLastReportSuccess(ctx.getLastLog().isSuccess());
+        }
+        
+        s.setAutoTechnicianFlow(Boolean.TRUE.equals(entity.getAutoTechnicianFlow()));
+        s.setSigned(Boolean.TRUE.equals(entity.getSigned()));
+        s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
+        s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
+        s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        return s;
+    }
+    
+    private TaskStatus buildStatusFromDb(RescueTask entity) {
+        TaskStatus s = new TaskStatus();
+        s.setTaskId(entity.getTaskId());
+        s.setCaseId(entity.getCaseId());
+        try {
+            s.setState(TaskState.valueOf(entity.getStatus()));
+        } catch (Exception e) {
+            s.setState(TaskState.idle);
+        }
+
+        int reported = entity.getCurrentPointIndex() != null ? entity.getCurrentPointIndex() : 0;
+        
+        List<RoutePoint> points = new ArrayList<>();
+        try {
+            if (entity.getRoutePointsJson() != null) {
+                points = objectMapper.readValue(entity.getRoutePointsJson(), new TypeReference<List<RoutePoint>>() {});
+            }
+        } catch (Exception ignored) {}
+        
+        int total = points.size();
+        s.setReportedCount(reported);
+        s.setTotalPoints(total);
+        s.setProgress(total > 0 ? (int) ((reported * 100.0) / total) : 0);
+        s.setRemainingTime(total > reported ? (total - reported) * (entity.getIntervalSeconds() != null ? entity.getIntervalSeconds() : 5) : 0);
+        
+        int idx = Math.max(0, reported - 1);
+        if (!points.isEmpty() && idx < points.size()) {
+            s.setCurrentPosition(points.get(idx));
+        }
+        
+        s.setAutoTechnicianFlow(Boolean.TRUE.equals(entity.getAutoTechnicianFlow()));
+        s.setSigned(Boolean.TRUE.equals(entity.getSigned()));
+        s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
+        s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
+        s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        return s;
     }
 }

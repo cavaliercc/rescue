@@ -27,6 +27,7 @@ export interface TaskStartParams {
 
 export interface TaskStartResult {
   taskId: string
+  caseId: string
   totalPoints: number
   estimatedDuration: number
   routeDistance: number
@@ -34,6 +35,7 @@ export interface TaskStartResult {
 
 export interface TaskStatus {
   taskId: string
+  caseId: string
   state: TaskState
   reportedCount: number
   totalPoints: number
@@ -85,6 +87,20 @@ export interface OrderDetail {
   destLat?: string
 }
 
+export interface AgentAssignRequest {
+  rescueOrgId: number
+}
+
+export interface DispatchTechnicianRequest {
+  rescueJsId: string
+  rescueVehId?: number
+  realRescueCategory?: string
+  dataTransMethod?: number
+  projectUnit?: string
+  estArrDur?: number
+  carOwnerObjection?: number
+}
+
 export interface TechnicianActionRequest {
   taskId?: string
   handleUserId?: string
@@ -95,6 +111,37 @@ export interface TechnicianActionRequest {
   caseFromOrgId?: number
   rescueRealAddressLat?: number
   rescueRealAddressLon?: number
+}
+
+export interface CreateOrderRequest {
+  caseFromOrgId: number
+  additionalOrderFlag?: number
+  rescueType: number
+  rescueCategory: number
+  isDragFloor?: number
+  accidentNo?: string | null
+  isUseCranes?: number | null
+  userName: string
+  userPhone: number | string
+  callInPhone?: number | string
+  insuredPlaceCode?: string | null
+  autoAssignToOrgId?: number
+  remark?: string | null
+  malfunctionDesc?: string
+  rescueCountyCode?: string
+  rescueAddress: string
+  rescueLon: string
+  rescueLat: string
+  expdestCountyCode?: string
+  expdestAddress?: string
+  expdestLon?: string
+  expdestLat?: string
+  vehNo: string
+  vehIdentiNum?: string
+  carKindCode?: string
+  seatCount?: number
+  userType?: string
+  userVehInfoFromFlag?: number
 }
 
 export interface SavedRoute {

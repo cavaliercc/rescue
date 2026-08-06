@@ -49,32 +49,38 @@ public class TaskController {
     }
 
     @PostMapping("/pause")
-    public ApiResponse<Void> pause() {
-        taskService.pause();
+    public ApiResponse<Void> pause(@RequestParam String taskId) {
+        taskService.pause(taskId);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/resume")
-    public ApiResponse<Void> resume() {
-        taskService.resume();
+    public ApiResponse<Void> resume(@RequestParam String taskId) {
+        taskService.resume(taskId);
         return ApiResponse.ok(null);
     }
 
     @PostMapping("/stop")
-    public ApiResponse<Void> stop() {
-        taskService.stop();
+    public ApiResponse<Void> stop(@RequestParam String taskId) {
+        taskService.stop(taskId);
         return ApiResponse.ok(null);
     }
 
     @GetMapping("/status")
-    public ApiResponse<TaskService.TaskStatus> status() {
-        return ApiResponse.ok(taskService.getStatus());
+    public ApiResponse<TaskService.TaskStatus> status(@RequestParam String taskId) {
+        return ApiResponse.ok(taskService.getStatus(taskId));
+    }
+    
+    @GetMapping("/status/all")
+    public ApiResponse<List<TaskService.TaskStatus>> statusAll() {
+        return ApiResponse.ok(taskService.getAllStatus());
     }
 
     @GetMapping("/logs")
     public ApiResponse<Map<String, Object>> logs(
+            @RequestParam String taskId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int limit) {
-        return ApiResponse.ok(taskService.getLogs(page, limit));
+        return ApiResponse.ok(taskService.getLogs(taskId, page, limit));
     }
 }

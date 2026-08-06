@@ -36,6 +36,7 @@ The `db/` SQL files are auto-applied by Postgres on first run via `docker-entryp
 
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`)
+- Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
 - Frontend reads `VITE_API_BASE_URL` from `frontend/.env` (defaults to `http://localhost:8080`)
 - PostgreSQL database: `rescue` on port 5432
 
@@ -59,9 +60,9 @@ controller/  → REST endpoints (see API Routes below)
 ```
 src/api/     → http.ts (axios instance) + per-feature modules (auth.ts, task.ts, routes.ts)
 src/stores/  → Pinia stores (auth.ts manages token + user state)
-src/router/  → Vue Router with requiresAuth meta guard
+src/router/  → Vue Router (no per-route guard; auth is enforced by 401→redirect in axios interceptor)
 src/layouts/ → MainLayout.vue wraps all authenticated pages
-src/views/   → auth/LoginView.vue, dashboard/DashboardView.vue, task/TaskView.vue
+src/views/   → auth/LoginView.vue, dashboard/DashboardView.vue, task/TaskView.vue, order/OrderView.vue
 src/components/ → MapPicker.vue (AMap address picker)
 src/types/   → Shared TypeScript types (task.ts)
 src/utils/   → amap.ts (AMap JS API loader)
@@ -83,6 +84,8 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST | `/api/cases/{caseId}/technician/complete` | JWT | Technician complete (→ jisComplete) |
 | POST | `/api/callback/order` | No | Inbound webhook from external SOS platform |
 | GET | `/api/external/order/{caseId}` | No | Proxy query to external SOS (passes `X-Sos-Token` → `esb-token` header) |
+| POST | `/api/external/order/create` | No | Proxy create order to external SOS (`addOrderForDidi`; passes `X-Esb-Token` → `esb-token`) |
+| GET | `/api/external/ping` | No | Connectivity check to external SOS base URL |
 | POST | `/api/task/start` | JWT | Start GPS location simulation task |
 | POST | `/api/task/pause` \| `/resume` \| `/stop` | JWT | Control simulation |
 | GET | `/api/task/status` | JWT | Current task state |
@@ -95,6 +98,8 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 ### External API Integration
 
 `ExternalRescueApiService` calls `sos.jsecode.com` using `RestTemplate`. All calls forward the `X-Esb-Token` request header as `esb-token` to the external service. Responses use `retCode`/`retMsg` (not `code`/`msg`) — `retCode < 0` = error; `retCode >= 0` (including `retCode=1`) = success.
+
+`ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
 
 **`TaskController` note**: manually maps raw `Map<String, Object>` body → `TaskStartRequest` setters. When renaming/adding fields in `TaskStartRequest`, update `TaskController` setters too.
 

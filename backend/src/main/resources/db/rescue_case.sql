@@ -32,3 +32,33 @@ CREATE TABLE IF NOT EXISTS rescue_case (
 
 COMMENT ON TABLE rescue_case IS '救援案例表';
 COMMENT ON COLUMN rescue_case.case_status IS '案例状态: 10=已派单, 20=已签收, 30=已调度技师, 40=技师已签收, 50=技师已到达, 60=技师已开始, 70=已完成';
+CREATE TABLE IF NOT EXISTS rescue_task (
+    id                   BIGSERIAL PRIMARY KEY,
+    task_id              VARCHAR(50)   NOT NULL UNIQUE,
+    case_id              VARCHAR(50)   NOT NULL,
+    work_id              VARCHAR(50),
+    status               VARCHAR(20)   NOT NULL DEFAULT 'idle', -- idle, running, paused, stopped, completed
+    current_point_index  INT           NOT NULL DEFAULT 0,
+    interval_seconds     INT           NOT NULL DEFAULT 5,
+    route_points_json    TEXT          NOT NULL,
+    logs_json            TEXT,
+    auto_technician_flow BOOLEAN       DEFAULT FALSE,
+    signed               BOOLEAN       DEFAULT FALSE,
+    arrived              BOOLEAN       DEFAULT FALSE,
+    started              BOOLEAN       DEFAULT FALSE,
+    completed            BOOLEAN       DEFAULT FALSE,
+    
+    jis_id               VARCHAR(50),
+    jis_name             VARCHAR(100),
+    veh_id               VARCHAR(50),
+    veh_no               VARCHAR(50),
+    company_name         VARCHAR(100),
+    company_id           INT,
+    app_version          VARCHAR(50),
+    esb_token            TEXT,
+    
+    created_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+COMMENT ON TABLE rescue_task IS '模拟位置上报任务表';

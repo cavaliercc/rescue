@@ -49,6 +49,28 @@ public class ExternalAuthController {
     @Value("${external.rescue.auth.token-ttl-minutes:60}")
     private long tokenTtlMinutes;
 
+    // 救援技师 App 登录参数（/api/auth/v2/appLogin）；password 为已 SM2 加密的密文，直接透传无需再加密。
+    @Value("${external.rescue.app-login.login-name:}")
+    private String appLoginName;
+    @Value("${external.rescue.app-login.password:}")
+    private String appPassword;
+    @Value("${external.rescue.app-login.login-name-2:}")
+    private String appLoginName2;
+    @Value("${external.rescue.app-login.password-2:}")
+    private String appPassword2;
+    @Value("${external.rescue.app-login.app-name:didisosAndroidApp}")
+    private String appName;
+    @Value("${external.rescue.app-login.app-uuid:}")
+    private String appUuid;
+    @Value("${external.rescue.app-login.app-version:3.9.11}")
+    private String appVersion;
+    @Value("${external.rescue.app-login.client-name:HONOR(KOZ-AL00)}")
+    private String appClientName;
+    @Value("${external.rescue.app-login.device-token:}")
+    private String appDeviceToken;
+    @Value("${external.rescue.app-login.os-version:10}")
+    private String appOsVersion;
+
     /** 网络抖动时每个外部调用的最大重试次数（外部主机出站不稳定，单次易超时）。 */
     private static final int MAX_RETRIES = 2;
     /** 重试退避基数（毫秒），第 n 次重试退避 RETRY_BACKOFF_MS * n。 */
@@ -95,6 +117,89 @@ public class ExternalAuthController {
         String loginName = strOr(body, "loginName", defaultLoginName);
         String password = strOr(body, "password", defaultPassword);
         return doLogin(loginName, password);
+    }
+
+    /**
+     * 获取默认账号缓存中的 ESB token，供其他控制器/服务在调用外部 SOS 接口时透传 esb-token 头使用。
+     * 缓存未命中或已过期时自动触发 3 步登录刷新。返回 null 表示登录失败（详细错误已记录到日志）。
+     */
+    public String getCachedToken() {
+        return getCachedToken(false);
+    }
+
+    /** 见 {@link #getCachedToken()}。{@code forceRefresh=true} 跳过缓存强制重登。 */
+    public String getCachedToken(boolean forceRefresh) {
+        if (!forceRefresh) {
+            CachedLogin cached = tokenCache.get(defaultLoginName);
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMillis < tokenTtlMinutes * 60_000L) {
+                Object token = cached.result.get("token");
+                if (token != null) return String.valueOf(token);
+            }
+        }
+        ApiResponse<Map<String, Object>> resp = doLogin(defaultLoginName, defaultPassword);
+        if (resp == null || resp.getData() == null) return null;
+        Object token = resp.getData().get("token");
+        return token == null ? null : String.valueOf(token);
+    }
+
+    /**
+     * 救援技师 App 登录（{@code POST /api/auth/v2/appLogin}），返回技师 token。
+     * 与运营端登录不同：单次 POST，password 已是 SM2 密文，后端不再加密、不缓存。
+     * {@code tech} 选择技师：{@code hu}=胡伟（默认），{@code chen}=陈123456。
+     */
+    @PostMapping("/app-login")
+    public ApiResponse<Map<String, Object>> appLogin(
+            @RequestParam(name = "tech", defaultValue = "hu") String tech) {
+        if ("chen".equalsIgnoreCase(tech)) {
+            return doAppLogin(appLoginName2, appPassword2);
+        }
+        return doAppLogin(appLoginName, appPassword);
+    }
+
+    /** 用指定技师凭证执行 App 登录。password 须为已 SM2 加密的密文。 */
+    @SuppressWarnings("unchecked")
+    private ApiResponse<Map<String, Object>> doAppLogin(String loginName, String password) {
+        try {
+            Map<String, Object> loginBody = new LinkedHashMap<>();
+            loginBody.put("appName", appName);
+            loginBody.put("appUUID", appUuid);
+            loginBody.put("appVersion", appVersion);
+            loginBody.put("clientName", appClientName);
+            loginBody.put("clientType", 1);
+            loginBody.put("deviceToken", appDeviceToken);
+            loginBody.put("loginName", loginName);
+            loginBody.put("osVersion", appOsVersion);
+            loginBody.put("password", password);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            ResponseEntity<Map> resp = withRetry("appLogin", () -> restTemplate.exchange(
+                    baseUrl + "/api/auth/v2/appLogin", HttpMethod.POST,
+                    new HttpEntity<>(loginBody, headers), Map.class));
+            Map<String, Object> respBody = resp.getBody();
+            if (respBody == null) return ApiResponse.fail("技师登录无响应");
+
+            Object token = extract(respBody, "token");
+            if (token == null) {
+                Object retMsg = respBody.getOrDefault("retMsg", respBody.getOrDefault("msg", "技师登录失败"));
+                return ApiResponse.fail("技师登录失败: " + retMsg);
+            }
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("token", token);
+            Object user = extract(respBody, "user");
+            if (user != null) result.put("user", user);
+            return ApiResponse.ok(result);
+        } catch (ResourceAccessException e) {
+            log.error("App login network error: {}", e.getMessage());
+            Throwable cause = e.getCause();
+            String msg = cause instanceof SocketTimeoutException
+                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
+                    : "外部服务不可达: " + e.getMessage();
+            return ApiResponse.fail(msg);
+        } catch (Exception e) {
+            log.error("App login failed: {}", e.getMessage());
+            return ApiResponse.fail("技师登录失败: " + e.getMessage());
+        }
     }
 
     /** 执行外部 3 步登录，成功后写入缓存。 */

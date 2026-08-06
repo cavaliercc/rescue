@@ -66,8 +66,13 @@ public class RescueCaseServiceImpl implements RescueCaseService {
     }
 
     @Override
-    public void dispatchTechnician(String caseId, DispatchTechnicianRequest req) {
-        externalApi.dispatchTechnician(caseId, req);
+    public void agentAssign(String caseId, Integer rescueOrgId, String esbToken) {
+        externalApi.agentAssign(caseId, rescueOrgId, esbToken);
+    }
+
+    @Override
+    public void dispatchTechnician(String caseId, DispatchTechnicianRequest req, String esbToken) {
+        externalApi.dispatchTechnician(caseId, req, esbToken);
         try {
             RescueCase rescueCase = findByCaseId(caseId);
             if (rescueCase != null) {

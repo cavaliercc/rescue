@@ -13,4 +13,6 @@ public class DispatchTechnicianRequest {
     private String realRescueCategory;
     private Integer dataTransMethod = 0;
     private String projectUnit = "";
+    private Integer estArrDur = 20;
+    private Integer carOwnerObjection = 0;
 }

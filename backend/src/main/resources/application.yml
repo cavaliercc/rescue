@@ -27,3 +27,24 @@ app:
 external:
   rescue:
     base-url: ${EXTERNAL_RESCUE_BASE_URL:https://sos.jsecode.com}
+    auth:
+      login-name: ${EXTERNAL_RESCUE_LOGIN_NAME:admin@1000}
+      password: ${EXTERNAL_RESCUE_PASSWORD:M456@321}
+      verify-code: ${EXTERNAL_RESCUE_VERIFY_CODE:1234}
+    app-login:
+      login-name: ${EXTERNAL_RESCUE_APP_LOGIN_NAME:18912979138}
+      password: ${EXTERNAL_RESCUE_APP_PASSWORD:db6b77055bdb9f2c2cdcb93e324d1b1ac05432fa13d51ffc3e63f1481ff6572eb792fbd0c782706c803c61c2dbecb5ab95df1d7e68fb78a46c827b0cda5564c2a6f19d7df931deddd718e45783cf2acf42a47894d035a280b6915bca524fd4c3abaf8c100679c3ec}
+      # 第二位技师（陈123456）凭证；password 同为已 SM2 加密密文，直接透传。
+      login-name-2: ${EXTERNAL_RESCUE_APP_LOGIN_NAME_2:28115477107}
+      password-2: ${EXTERNAL_RESCUE_APP_PASSWORD_2:40ee95a86a0afd0045e5523836a7b661f7d9dbaea9756fa99db7959024538fe5d90ff6de1102c0beac390264f4c48c4bc5612df88013ac31828fd58e808262173bd016afd90a94d5a6c94b7ea1d91324e6124db124e6507f6064eb97fb0c7d484b727eb96da9dd62}
+      app-name: ${EXTERNAL_RESCUE_APP_NAME:didisosAndroidApp}
+      app-uuid: ${EXTERNAL_RESCUE_APP_UUID:f0e9459e-1b92-4a5c-acfa-b6c1c8370b79}
+      app-version: ${EXTERNAL_RESCUE_APP_VERSION:3.9.11}
+      client-name: ${EXTERNAL_RESCUE_APP_CLIENT_NAME:HONOR(KOZ-AL00)}
+      device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
+      os-version: ${EXTERNAL_RESCUE_APP_OS_VERSION:10}
+
+http:
+  proxy:
+    host: ${HTTP_PROXY_HOST:}
+    port: ${HTTP_PROXY_PORT:0}

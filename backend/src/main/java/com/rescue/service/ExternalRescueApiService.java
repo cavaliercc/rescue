@@ -46,7 +46,14 @@ public class ExternalRescueApiService {
         }
     }
 
-    public Map<String, Object> dispatchTechnician(String caseId, DispatchTechnicianRequest req) {
+    public Map<String, Object> agentAssign(String caseId, Integer rescueOrgId, String esbToken) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("caseId", caseId);
+        body.put("rescueOrgId", rescueOrgId);
+        return post("/api/rms/agentAssign", body, esbToken);
+    }
+
+    public Map<String, Object> dispatchTechnician(String caseId, DispatchTechnicianRequest req, String esbToken) {
         Map<String, Object> body = new HashMap<>();
         body.put("caseId", caseId);
         body.put("dataTransMethod", req.getDataTransMethod());
@@ -54,7 +61,9 @@ public class ExternalRescueApiService {
         body.put("rescueVehId", req.getRescueVehId());
         body.put("realRescueCategory", req.getRealRescueCategory());
         body.put("projectUnit", req.getProjectUnit());
-        return post("/api/rms/supplierDispatch", body);
+        body.put("estArrDur", req.getEstArrDur());
+        body.put("carOwnerObjection", req.getCarOwnerObjection());
+        return post("/api/rms/supplierDispatch", body, esbToken);
     }
 
     public Map<String, Object> technicianSign(String caseId, TechnicianActionRequest req, String esbToken) {

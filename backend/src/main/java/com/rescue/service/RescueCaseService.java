@@ -14,7 +14,9 @@ public interface RescueCaseService {
 
     RescueCase getDetail(String caseId);
 
-    void dispatchTechnician(String caseId, DispatchTechnicianRequest req);
+    void agentAssign(String caseId, Integer rescueOrgId, String esbToken);
+
+    void dispatchTechnician(String caseId, DispatchTechnicianRequest req, String esbToken);
 
     void technicianSign(String caseId, TechnicianActionRequest req, String esbToken);
 

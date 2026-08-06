@@ -31,10 +31,19 @@ public class RescueCaseController {
         return ApiResponse.ok(rescueCaseService.getDetail(caseId));
     }
 
+    @PostMapping("/{caseId}/agent-assign")
+    public ApiResponse<Void> agentAssign(@PathVariable String caseId,
+                                         @RequestParam Integer rescueOrgId,
+                                         HttpServletRequest httpRequest) {
+        rescueCaseService.agentAssign(caseId, rescueOrgId, httpRequest.getHeader("X-Esb-Token"));
+        return ApiResponse.ok(null);
+    }
+
     @PostMapping("/{caseId}/dispatch")
     public ApiResponse<Void> dispatch(@PathVariable String caseId,
-                                      @Valid @RequestBody DispatchTechnicianRequest req) {
-        rescueCaseService.dispatchTechnician(caseId, req);
+                                      @Valid @RequestBody DispatchTechnicianRequest req,
+                                      HttpServletRequest httpRequest) {
+        rescueCaseService.dispatchTechnician(caseId, req, httpRequest.getHeader("X-Esb-Token"));
         return ApiResponse.ok(null);
     }
 

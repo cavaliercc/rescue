@@ -22,6 +22,26 @@
           <el-icon><Location /></el-icon>
           <template #title>任务管理</template>
         </el-menu-item>
+        <el-menu-item index="/order">
+          <el-icon><DocumentAdd /></el-icon>
+          <template #title>订单发起</template>
+        </el-menu-item>
+        <el-menu-item index="/task-create">
+          <el-icon><Promotion /></el-icon>
+          <template #title>任务发起</template>
+        </el-menu-item>
+        <el-menu-item index="/task-single">
+          <el-icon><LocationInformation /></el-icon>
+          <template #title>单任务模拟</template>
+        </el-menu-item>
+        <el-menu-item index="/order-query">
+          <el-icon><Search /></el-icon>
+          <template #title>订单查询</template>
+        </el-menu-item>
+        <el-menu-item index="/supplier-account">
+          <el-icon><User /></el-icon>
+          <template #title>供应商账号</template>
+        </el-menu-item>
       </el-menu>
     </el-aside>
 

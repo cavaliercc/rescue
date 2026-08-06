@@ -28,6 +28,8 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       EXTERNAL_RESCUE_BASE_URL: ${EXTERNAL_RESCUE_BASE_URL:-https://sos.jsecode.com}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/rescue
+    volumes:
+      - ./photo:/app/photo
     ports:
       - "8080:8080"
 
@@ -38,7 +40,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "80:80"
+      - "5173:80"
 
 volumes:
   postgres_data:
