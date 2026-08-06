@@ -47,12 +47,6 @@ const router = createRouter({
           component: () => import('@/views/order/OrderQueryView.vue'),
         },
         {
-          path: 'task-create',
-          name: 'TaskCreate',
-          meta: { title: '任务发起' },
-          component: () => import('@/views/order/TaskCreateView.vue'),
-        },
-        {
           path: 'supplier-account',
           name: 'SupplierAccount',
           meta: { title: '供应商账号' },

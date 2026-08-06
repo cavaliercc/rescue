@@ -26,10 +26,6 @@
           <el-icon><DocumentAdd /></el-icon>
           <template #title>订单发起</template>
         </el-menu-item>
-        <el-menu-item index="/task-create">
-          <el-icon><Promotion /></el-icon>
-          <template #title>任务发起</template>
-        </el-menu-item>
         <el-menu-item index="/task-single">
           <el-icon><LocationInformation /></el-icon>
           <template #title>单任务模拟</template>
