@@ -299,6 +299,21 @@ import { Search, CircleCheck } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
 import type { CreateOrderRequest } from '@/types/task'
 import { geocodeAddress } from '@/utils/amap'
+import { useHandoffStore } from '@/stores/handoff'
+
+const handoff = useHandoffStore()
+
+// 从建单返回中提取生成的订单号（caseId），兼容对象/字符串等形态
+function extractCaseId(data: unknown): string {
+  if (data == null) return ''
+  if (typeof data === 'string' || typeof data === 'number') return String(data)
+  if (typeof data === 'object') {
+    const o = data as Record<string, unknown>
+    const v = o.caseId ?? o.caseNo ?? o.orderNo ?? o.orderId ?? o.id
+    return v == null ? '' : String(v)
+  }
+  return ''
+}
 
 const HISTORY_KEY = 'orderHistory'
 const MAX_HISTORY = 5
@@ -506,7 +521,13 @@ async function submit() {
       const data = await taskApi.createOrder(body, autoToken.value)
       result.value = data
       resultOk.value = true
-      ElMessage.success('订单发起成功')
+      const newCaseId = extractCaseId(data)
+      if (newCaseId) {
+        handoff.setOrderCaseId(newCaseId)
+        ElMessage.success(`订单发起成功，订单号 ${newCaseId} 已带入单任务模拟`)
+      } else {
+        ElMessage.success('订单发起成功')
+      }
     } catch (e: unknown) {
       resultOk.value = false
       result.value = e instanceof Error ? e.message : String(e)

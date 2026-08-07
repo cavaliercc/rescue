@@ -275,7 +275,9 @@ public class ExternalOrderController {
             if (!isRetCodeSuccess(retCode)) {
                 return ApiResponse.fail(respBody.getOrDefault("retMsg", "创建失败").toString());
             }
-            return ApiResponse.ok(respBody.get("detail"));
+            // addOrderForDidi 无 detail 字段，生成的订单号 caseId/workId 在返回顶层，故整体回传
+            Object detail = respBody.get("detail");
+            return ApiResponse.ok(detail != null ? detail : respBody);
         } catch (ResourceAccessException e) {
             log.error("Create order network error: {}", e.getMessage());
             Throwable cause = e.getCause();

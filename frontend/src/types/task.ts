@@ -68,6 +68,7 @@ export interface LogsResult {
 
 export interface OrderDetail {
   caseId: string
+  caseStatus?: number
   workId: string
   vehNo: string
   userName: string

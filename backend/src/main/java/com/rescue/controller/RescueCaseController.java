@@ -17,6 +17,19 @@ import org.springframework.web.bind.annotation.*;
 public class RescueCaseController {
 
     private final RescueCaseService rescueCaseService;
+    private final ExternalAuthController externalAuthController;
+
+    /**
+     * 解析 esb-token：优先用客户端传的 X-Esb-Token 头；缺失时回退到服务端缓存的自动登录 token，
+     * 使派单/调度/技师动作与订单查询/建单一样无需前端手动带 token。
+     */
+    private String resolveToken(HttpServletRequest request) {
+        String header = request.getHeader("X-Esb-Token");
+        if (header != null && !header.isBlank()) {
+            return header;
+        }
+        return externalAuthController.getCachedToken();
+    }
 
     @GetMapping
     public ApiResponse<Page<RescueCase>> list(
@@ -35,7 +48,7 @@ public class RescueCaseController {
     public ApiResponse<Void> agentAssign(@PathVariable String caseId,
                                          @RequestParam Integer rescueOrgId,
                                          HttpServletRequest httpRequest) {
-        rescueCaseService.agentAssign(caseId, rescueOrgId, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.agentAssign(caseId, rescueOrgId, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 
@@ -43,7 +56,7 @@ public class RescueCaseController {
     public ApiResponse<Void> dispatch(@PathVariable String caseId,
                                       @Valid @RequestBody DispatchTechnicianRequest req,
                                       HttpServletRequest httpRequest) {
-        rescueCaseService.dispatchTechnician(caseId, req, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.dispatchTechnician(caseId, req, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 
@@ -51,7 +64,7 @@ public class RescueCaseController {
     public ApiResponse<Void> technicianSign(@PathVariable String caseId,
                                             @Valid @RequestBody TechnicianActionRequest req,
                                             HttpServletRequest httpRequest) {
-        rescueCaseService.technicianSign(caseId, req, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.technicianSign(caseId, req, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 
@@ -59,7 +72,7 @@ public class RescueCaseController {
     public ApiResponse<Void> technicianArrive(@PathVariable String caseId,
                                               @Valid @RequestBody TechnicianActionRequest req,
                                               HttpServletRequest httpRequest) {
-        rescueCaseService.technicianArrive(caseId, req, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.technicianArrive(caseId, req, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 
@@ -67,7 +80,7 @@ public class RescueCaseController {
     public ApiResponse<Void> technicianStart(@PathVariable String caseId,
                                              @Valid @RequestBody TechnicianActionRequest req,
                                              HttpServletRequest httpRequest) {
-        rescueCaseService.technicianStart(caseId, req, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.technicianStart(caseId, req, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 
@@ -75,7 +88,7 @@ public class RescueCaseController {
     public ApiResponse<Void> technicianComplete(@PathVariable String caseId,
                                                 @Valid @RequestBody TechnicianActionRequest req,
                                                 HttpServletRequest httpRequest) {
-        rescueCaseService.technicianComplete(caseId, req, httpRequest.getHeader("X-Esb-Token"));
+        rescueCaseService.technicianComplete(caseId, req, resolveToken(httpRequest));
         return ApiResponse.ok(null);
     }
 }

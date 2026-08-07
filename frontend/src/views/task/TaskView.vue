@@ -558,6 +558,7 @@ import MapPicker from '@/components/MapPicker.vue'
 import CanvasProgress from '@/components/task/CanvasProgress.vue'
 import { taskApi } from '@/api/task'
 import { routesApi } from '@/api/routes'
+import { useHandoffStore } from '@/stores/handoff'
 import { geocodeAddress, planDrivingRoute, resampleRoute } from '@/utils/amap'
 import type { TaskState, TaskStatus, ReportLog, SavedRoute, OrderDetail, TechnicianActionRequest } from '@/types/task'
 
@@ -685,6 +686,7 @@ const querying = ref(false)
 const orderSummary = ref<OrderDetail | null>(null)
 const fetchingTaskId = ref(false)
 
+// 任务号：按订单号查任务列表，自动填入任务号(workId)
 async function autoFetchTaskId() {
   if (!form.caseId.trim()) { ElMessage.warning('请先输入订单号'); return }
   fetchingTaskId.value = true
@@ -720,6 +722,31 @@ async function queryOrder() {
       form.destCoord = { lon: detail.destLon, lat: detail.destLat }
     }
     ElMessage.success('订单信息已填入')
+
+    // 起终点齐全且空闲时，自动预览路线
+    if (isIdle.value && form.originCoord && form.destCoord) {
+      await previewRoute()
+    }
+
+    // 按当前状态自动派单/调度：
+    //   <10 未派单 → 派给救援公司，成功后紧接着自动调度技师
+    //   =10 已派单 → 直接调度技师
+    //   其余（≥20）保持不变
+    const status = Number(detail.caseStatus)
+    if (Number.isNaN(status)) return
+    if (status < 10) {
+      ElMessage.info(`当前「${detail.caseStatusName ?? '未派单'}」，自动派给救援公司…`)
+      const assigned = await doAgentAssign()
+      if (assigned) {
+        ElMessage.info('派单成功，继续自动调度技师…')
+        if (await doDispatch()) await autoFetchTaskId()
+      }
+    } else if (status === 10) {
+      ElMessage.info(`当前「${detail.caseStatusName ?? '已派单'}」，自动调度技师…`)
+      if (await doDispatch()) await autoFetchTaskId()
+    } else {
+      ElMessage.info(`当前状态「${detail.caseStatusName ?? status}」，无需自动处理`)
+    }
   } catch (e) {
     ElMessage.error((e as Error).message)
   } finally {
@@ -757,7 +784,7 @@ const form = reactive({
   companyId: savedConfig.companyId ?? '',
   rescueOrgId: savedConfig.rescueOrgId ?? '',
   estArrDur: savedConfig.estArrDur ?? 20,
-  autoTechnicianFlow: false,
+  autoTechnicianFlow: true,
 })
 
 watch(
@@ -775,6 +802,16 @@ watch(
   }),
   (val) => localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(val)),
   { deep: true },
+)
+
+// 订单发起成功后带入订单号：首次进入读取，之后（本页 keep-alive 常驻）实时跟随
+const handoff = useHandoffStore()
+if (handoff.orderCaseId) form.caseId = handoff.orderCaseId
+watch(
+  () => handoff.orderCaseId,
+  (id) => {
+    if (id) form.caseId = id
+  },
 )
 
 const rules: FormRules = {
@@ -1284,34 +1321,36 @@ async function technicianAction(action: keyof typeof technicianActionMap) {
   }
 }
 
-async function doAgentAssign() {
+async function doAgentAssign(): Promise<boolean> {
   if (!canRescueAction.value) {
     ElMessage.warning('请先填写订单号')
-    return
+    return false
   }
   if (!form.rescueOrgId) {
     ElMessage.warning('请填写救援机构ID')
-    return
+    return false
   }
   rescueActioning.value = 'agentAssign'
   try {
     await taskApi.agentAssign(form.caseId, Number(form.rescueOrgId), activeToken.value || undefined)
     ElMessage.success('派单成功')
+    return true
   } catch {
     // error already shown by axios interceptor
+    return false
   } finally {
     rescueActioning.value = null
   }
 }
 
-async function doDispatch() {
+async function doDispatch(): Promise<boolean> {
   if (!canRescueAction.value) {
     ElMessage.warning('请先填写订单号')
-    return
+    return false
   }
   if (!form.jisId) {
     ElMessage.warning('请填写技师ID (jisId)')
-    return
+    return false
   }
   rescueActioning.value = 'dispatch'
   try {
@@ -1325,8 +1364,10 @@ async function doDispatch() {
       carOwnerObjection: 0,
     }, activeToken.value || undefined)
     ElMessage.success('调度技师成功')
+    return true
   } catch {
     // error already shown by axios interceptor
+    return false
   } finally {
     rescueActioning.value = null
   }
