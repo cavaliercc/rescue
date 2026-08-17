@@ -121,8 +121,11 @@ function bearingDeg(from: [number, number], to: [number, number]): number {
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
 }
 
+// 方向指示标：SVG 箭头天然朝上（=正北/0°），rotate(方位角) 即为正确朝向，无 emoji 朝向歧义
 function carHtml(angle = 0): string {
-  return `<div class="current-marker" style="transform:rotate(${angle}deg)"><span class="car-icon">🚗</span></div>`
+  return `<div class="current-marker" style="transform:rotate(${angle}deg)">` +
+    `<svg class="nav-arrow" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">` +
+    `<path d="M12 2 L20 21 L12 16 L4 21 Z"/></svg></div>`
 }
 
 // ── Markers / route ───────────────────────────────────────────────────────────
@@ -257,13 +260,22 @@ function ensureMarker(pos: [number, number], angle = 0) {
   }
 }
 
+let lastAngle = 0
+
 function placeMarkerAtIndex(path: Array<[number, number]>, index: number) {
   if (path.length === 0) return
   const pos = positionAt(path, index)
   const i0 = Math.min(Math.floor(index), path.length - 1)
   const i1 = Math.min(i0 + 1, path.length - 1)
-  const angle = i0 === i1 ? 0 : bearingDeg(path[i0], path[i1])
-  ensureMarker(pos, angle)
+  // 仅当前后两点确有位移时才更新朝向；重合点/终点/停顿时沿用上一次朝向，避免车头突然翻转
+  if (i1 > i0) {
+    const a = path[i0]
+    const b = path[i1]
+    if (a[0] !== b[0] || a[1] !== b[1]) {
+      lastAngle = bearingDeg(a, b)
+    }
+  }
+  ensureMarker(pos, lastAngle)
   updatePassedTrail(path)
 }
 
@@ -445,11 +457,11 @@ watch(
   will-change: transform;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
 }
-.car-icon {
-  font-size: 26px;
-  line-height: 1;
+.nav-arrow {
   display: block;
-  /* Emoji cars face left-ish; rotate so nose follows bearing */
-  transform: rotate(90deg);
+  fill: #3b82f6;
+  stroke: #ffffff;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
 }
 </style>
