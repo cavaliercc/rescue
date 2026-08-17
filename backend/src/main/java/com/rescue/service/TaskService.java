@@ -242,8 +242,16 @@ public class TaskService {
         return buildStatusFromCtx(ctx);
     }
 
+    /** 任务大盘只展示最近 N 天创建的任务，避免长时间运行后任务无限堆积。 */
+    private static final int DASHBOARD_RETENTION_DAYS = 7;
+
     public List<TaskStatus> getAllStatus() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(DASHBOARD_RETENTION_DAYS);
         return activeTasks.values().stream()
+                .filter(ctx -> {
+                    LocalDateTime created = ctx.getEntity().getCreatedAt();
+                    return created == null || !created.isBefore(cutoff);
+                })
                 .map(this::buildStatusFromCtx)
                 .collect(Collectors.toList());
     }

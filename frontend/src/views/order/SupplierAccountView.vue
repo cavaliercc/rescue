@@ -1,7 +1,17 @@
 <template>
-  <div class="flex flex-col gap-4 h-full overflow-auto">
+  <div class="oq">
+    <!-- 页头 -->
+    <div class="oq-head">
+      <div>
+        <span class="rc-eyebrow">SUPPLIER · 供应商账号</span>
+        <h2 class="oq-title">供应商账号</h2>
+      </div>
+      <span v-if="total > 0" class="rc-badge rc-badge--info"><span class="rc-dot"></span>共 {{ total }} 条</span>
+    </div>
+
     <!-- Filter -->
-    <el-card body-style="padding: 16px 20px;">
+    <div class="rc-card oq-filter">
+      <div class="rc-panel-title" style="margin-bottom:14px">查询条件 <span class="rc-sub">按供应商 ID 检索账号</span></div>
       <el-form :model="filter" inline label-width="90px" size="default" @submit.prevent="doQuery">
         <el-form-item label="供应商ID">
           <el-input v-model="filter.companyId" placeholder="例：1030" style="width:140px" />
@@ -19,16 +29,14 @@
           <el-button @click="resetFilter">重置</el-button>
         </el-form-item>
       </el-form>
-    </el-card>
+    </div>
 
     <!-- Table -->
-    <el-card class="flex-1 min-h-0" body-style="padding: 0; display:flex; flex-direction:column; height:100%;">
-      <template #header>
-        <div class="flex items-center justify-between">
-          <span class="font-semibold">账号列表</span>
-          <span v-if="total > 0" class="text-sm text-gray-500 dark:text-gray-400">共 {{ total }} 条</span>
-        </div>
-      </template>
+    <div class="rc-card oq-table-card">
+      <div class="oq-table-head">
+        <div class="rc-panel-title">账号列表</div>
+        <span v-if="total > 0" class="oq-count rc-mono">{{ total }} 条</span>
+      </div>
 
       <el-table
         :data="rows"
@@ -49,7 +57,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="flex justify-end p-3 border-t border-gray-100 dark:border-slate-800">
+      <div class="oq-pager">
         <el-pagination
           v-model:current-page="currentPage"
           :page-size="filter.maxSize"
@@ -59,11 +67,11 @@
           @current-change="doQuery"
         />
       </div>
-    </el-card>
+    </div>
 
     <!-- Detail Dialog -->
     <el-dialog v-model="detailVisible" title="账号详情" width="700px" destroy-on-close>
-      <pre class="text-xs bg-gray-50 dark:bg-slate-950 p-3 rounded overflow-auto max-h-[60vh] whitespace-pre-wrap break-all">{{ JSON.stringify(detailRow, null, 2) }}</pre>
+      <pre class="oq-json rc-mono">{{ JSON.stringify(detailRow, null, 2) }}</pre>
     </el-dialog>
   </div>
 </template>
@@ -141,3 +149,31 @@ function resetFilter() {
   total.value = 0
 }
 </script>
+
+<style scoped>
+.oq { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; }
+.oq-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.oq-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+
+.oq-filter { padding: 18px 20px; }
+.oq-filter :deep(.el-form-item) { margin-bottom: 12px; margin-right: 18px; }
+
+.oq-table-card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.oq-table-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 18px; border-bottom: 1px solid var(--rc-border);
+}
+.oq-count { font-size: 13px; font-weight: 600; color: var(--rc-text-3); }
+.oq-table-card :deep(.el-table) { flex: 1; }
+.oq-pager { display: flex; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--rc-border); }
+
+.oq-json {
+  font-size: 12px; line-height: 1.6;
+  background: var(--rc-surface-2);
+  border: 1px solid var(--rc-border);
+  padding: 14px; border-radius: var(--rc-radius-sm);
+  overflow: auto; max-height: 60vh;
+  white-space: pre-wrap; word-break: break-all;
+  color: var(--rc-text-2);
+}
+</style>

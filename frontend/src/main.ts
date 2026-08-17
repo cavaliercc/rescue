@@ -5,11 +5,12 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import './assets/main.css'
+import './assets/console.css'
 import App from './App.vue'
 import router from './router'
 
-// 在挂载前应用已保存的主题，避免刷新时闪白
-if (localStorage.getItem('theme') === 'dark') {
+// 默认深色指挥台；仅 light 时不挂 dark（避免刷新闪白）
+if (localStorage.getItem('theme') !== 'light') {
   document.documentElement.classList.add('dark')
 }
 

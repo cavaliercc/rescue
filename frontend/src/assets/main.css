@@ -12,5 +12,19 @@ html,
 body,
 #app {
   height: 100%;
-  font-family: 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Arial, sans-serif;
+  font-family: 'Inter', 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', system-ui, sans-serif;
+}
+
+/* 键盘焦点可见（a11y） */
+:focus-visible {
+  outline: 2px solid var(--rc-primary, #2563eb);
+  outline-offset: 2px;
+}
+
+button,
+[role='button'],
+.el-button,
+.el-menu-item {
+  cursor: pointer;
 }

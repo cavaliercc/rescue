@@ -1,7 +1,17 @@
 <template>
   <div class="task-view">
+    <!-- 页头 -->
+    <div class="tv-head">
+      <div>
+        <span class="rc-eyebrow">GPS SIMULATION · 单任务模拟</span>
+        <h2 class="tv-head-title">单任务模拟</h2>
+      </div>
+      <span class="rc-badge" :class="badgeClass"><span class="rc-dot"></span>{{ stateLabel }}</span>
+    </div>
+
     <!-- Tokens -->
-    <el-card class="mb-4" shadow="never" body-style="padding: 10px 16px;">
+    <el-card shadow="never" body-style="padding: 14px 18px;">
+      <div class="rc-panel-title" style="margin-bottom:12px">身份与令牌 <span class="rc-sub">派单 / 技师流程 / GPS 上报凭证</span></div>
       <div class="flex flex-col gap-3">
         <div class="flex items-center gap-3">
           <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">ESB Token：</span>
@@ -402,6 +412,9 @@
             :destination="mapDest"
             :route-points="routePoints"
             :current-position="taskStatus?.currentPosition ?? null"
+            :reported-count="taskStatus?.reportedCount ?? 0"
+            :interval-seconds="form.interval"
+            :moving="taskState === 'running'"
           />
         </el-card>
 
@@ -1228,6 +1241,15 @@ const STATE_TAG_TYPE: Record<TaskState, '' | 'success' | 'warning' | 'danger' | 
 
 const stateLabel = computed(() => STATE_LABEL[taskState.value])
 const stateTagType = computed(() => STATE_TAG_TYPE[taskState.value])
+const BADGE_CLASS: Record<string, string> = {
+  idle: 'rc-badge--idle',
+  running: 'rc-badge--running',
+  paused: 'rc-badge--paused',
+  stopped: 'rc-badge--danger',
+  completed: 'rc-badge--running',
+  error: 'rc-badge--danger',
+}
+const badgeClass = computed(() => BADGE_CLASS[taskState.value] || 'rc-badge--idle')
 
 function formatDuration(seconds: number): string {
   if (!seconds) return '-'
@@ -1245,8 +1267,11 @@ loadSavedRoutes()
 
 // Resume display if task was already running before page reload
 ;(async () => {
+  const resumeId = taskStatus.value?.taskId || form.taskId || ''
+  // 首次进入无任务号时跳过恢复查询，避免后端返回“任务不存在”被全局拦截器弹出
+  if (!resumeId) return
   try {
-    const status = await taskApi.getStatus(taskStatus.value?.taskId || form.taskId || '')
+    const status = await taskApi.getStatus(resumeId)
     if (status.state === 'running' || status.state === 'paused') {
       taskStatus.value = status
       taskState.value = status.state
@@ -1376,34 +1401,43 @@ async function doDispatch(): Promise<boolean> {
 
 <style scoped>
 .task-view {
-  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
+/* 页头 */
+.tv-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tv-head-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+
+/* 面板标题（复用 el-card header 内联） */
+.tv-card-title { font-weight: 700; color: var(--rc-text); font-size: 14px; }
+
+/* 状态统计格 */
 .stat-item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: #f8fafc;
-  border-radius: 6px;
-  padding: 8px 12px;
+  gap: 3px;
+  background: var(--rc-surface-2);
+  border: 1px solid var(--rc-border);
+  border-radius: var(--rc-radius-sm);
+  padding: 10px 12px;
 }
-.stat-label {
-  font-size: 12px;
-  color: #94a3b8;
-}
+.stat-label { font-size: 12px; color: var(--rc-text-3); }
 .stat-value {
   font-size: 14px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--rc-text);
   display: flex;
   align-items: center;
   gap: 4px;
+  font-variant-numeric: tabular-nums;
 }
 </style>
 
 <style>
 .log-row-error td {
-  background-color: #fef2f2 !important;
-  color: #dc2626;
+  background-color: var(--rc-danger-soft) !important;
+  color: var(--rc-danger) !important;
 }
 </style>

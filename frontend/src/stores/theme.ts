@@ -2,7 +2,9 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
 export const useThemeStore = defineStore('theme', () => {
-  const isDark = ref(localStorage.getItem('theme') === 'dark')
+  // 默认深色指挥台（电影感）；仅当用户显式选过 light 时保持浅色
+  const saved = localStorage.getItem('theme')
+  const isDark = ref(saved !== 'light')
   apply()
 
   function apply() {

@@ -1,17 +1,32 @@
 <template>
-  <el-container class="h-full">
-    <el-aside :width="isCollapsed ? '64px' : '220px'" class="sidebar transition-all duration-300">
-      <div class="flex items-center justify-center h-16 bg-blue-600 text-white font-bold text-lg overflow-hidden">
-        <span v-if="!isCollapsed" class="text-sm px-2 text-center leading-tight">救援辅助管理系统</span>
-        <span v-else>救</span>
+  <el-container class="shell h-full">
+    <!-- 环境光球（仅深色） -->
+    <div class="ambient" aria-hidden="true">
+      <span class="blob blob-a"></span>
+      <span class="blob blob-b"></span>
+      <span class="blob blob-c"></span>
+    </div>
+
+    <el-aside :width="isCollapsed ? '72px' : '240px'" class="sidebar transition-all duration-300">
+      <div class="brand" :class="{ 'brand--mini': isCollapsed }">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V6l7-4z" />
+            <path d="M12 8v4M10 10h4" />
+          </svg>
+        </div>
+        <div v-if="!isCollapsed" class="brand-text">
+          <span class="brand-title">救援辅助系统</span>
+          <span class="brand-sub">RESCUE CONSOLE</span>
+        </div>
       </div>
+
+      <div v-if="!isCollapsed" class="nav-group-label">操作台 · OPS</div>
       <el-menu
         :default-active="activeMenu"
         :collapse="isCollapsed"
         :collapse-transition="false"
-        background-color="#1e293b"
-        text-color="#94a3b8"
-        active-text-color="#ffffff"
+        class="console-menu"
         router
       >
         <el-menu-item index="/dashboard">
@@ -39,32 +54,46 @@
           <template #title>供应商账号</template>
         </el-menu-item>
       </el-menu>
+
+      <div v-if="!isCollapsed" class="sidebar-foot">
+        <span class="rc-pulse"></span>
+        <span>SYSTEM ONLINE</span>
+      </div>
     </el-aside>
 
-    <el-container>
-      <el-header
-        class="flex items-center justify-between px-4 bg-white border-b border-gray-200 dark:bg-slate-900 dark:border-slate-700"
-      >
-        <el-icon class="text-xl cursor-pointer dark:text-gray-300" @click="isCollapsed = !isCollapsed">
-          <Fold v-if="!isCollapsed" />
-          <Expand v-else />
-        </el-icon>
-        <div class="flex items-center gap-4">
-          <el-icon
-            class="text-xl cursor-pointer text-gray-500 dark:text-gray-300"
+    <el-container class="main-col">
+      <el-header class="topbar">
+        <div class="topbar-left">
+          <button class="topbar-toggle" type="button" :title="isCollapsed ? '展开侧栏' : '收起侧栏'" @click="isCollapsed = !isCollapsed">
+            <el-icon><Fold v-if="!isCollapsed" /><Expand v-else /></el-icon>
+          </button>
+          <div class="topbar-crumb">
+            <span class="rc-eyebrow">当前工作台</span>
+            <span class="topbar-page">{{ currentTitle }}</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div class="topbar-status">
+            <span class="rc-pulse"></span>
+            <span class="rc-mono">LIVE</span>
+          </div>
+          <button
+            class="topbar-icon-btn"
+            type="button"
             :title="theme.isDark ? '切换为浅色' : '切换为深色'"
             @click="theme.toggle()"
           >
-            <Sunny v-if="theme.isDark" />
-            <Moon v-else />
-          </el-icon>
-          <span v-if="authStore.username" class="text-gray-600 text-sm dark:text-gray-300">{{ authStore.username }}</span>
-          <el-button link type="primary" size="small" @click="handleLogout">退出登录</el-button>
+            <el-icon><Sunny v-if="theme.isDark" /><Moon v-else /></el-icon>
+          </button>
+          <div class="topbar-user" v-if="authStore.username">
+            <div class="topbar-avatar">{{ (authStore.username || '?').slice(0, 1).toUpperCase() }}</div>
+            <span class="topbar-username">{{ authStore.username }}</span>
+          </div>
+          <el-button class="topbar-logout" link @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
 
-      <!-- 多标签页导航 -->
-      <div class="tabs-bar bg-white border-b border-gray-200 dark:bg-slate-900 dark:border-slate-700">
+      <div class="tabs-bar">
         <el-tabs
           :model-value="route.path"
           type="card"
@@ -82,7 +111,7 @@
         </el-tabs>
       </div>
 
-      <el-main class="bg-gray-50 dark:bg-slate-950">
+      <el-main class="content-main">
         <router-view v-slot="{ Component }">
           <keep-alive>
             <component :is="Component" />
@@ -107,8 +136,10 @@ const theme = useThemeStore()
 const isCollapsed = ref(false)
 
 const activeMenu = computed(() => route.path)
+const currentTitle = computed(
+  () => (route.meta.title as string) || (route.name as string) || '救援控制台',
+)
 
-// ── 多标签页 ──────────────────────────────────────────────
 interface TabItem {
   path: string
   title: string
@@ -137,7 +168,6 @@ function closeTab(name: TabPaneName) {
   const idx = tabs.value.findIndex((t) => t.path === path)
   if (idx === -1) return
   tabs.value.splice(idx, 1)
-  // 关闭的是当前页 → 跳到相邻标签
   if (route.path === path) {
     const next = tabs.value[idx] || tabs.value[idx - 1]
     router.push(next ? next.path : '/dashboard')
@@ -151,27 +181,299 @@ function handleLogout() {
 </script>
 
 <style scoped>
-.sidebar {
-  background-color: #1e293b;
-  height: 100%;
+.shell {
+  position: relative;
   overflow: hidden;
+  background: transparent;
 }
 
-.tabs-bar {
-  padding: 6px 12px 0;
+/* ── 环境光 ─────────────────────────────────────────── */
+.ambient {
+  display: none;
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
 }
-/* 收紧 el-tabs 卡片头，去掉底部多余边框 */
-.app-tabs :deep(.el-tabs__header) {
-  margin: 0;
+html.dark .ambient { display: block; }
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(64px);
+  opacity: 0.35;
+  animation: blob-drift 18s ease-in-out infinite alternate;
 }
-.app-tabs :deep(.el-tabs__nav) {
-  border: none;
+.blob-a {
+  width: 420px; height: 420px;
+  top: -8%; left: 18%;
+  background: rgba(37, 99, 235, 0.45);
 }
-.app-tabs :deep(.el-tabs__item) {
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 4px;
-  margin-right: 6px;
+.blob-b {
+  width: 360px; height: 360px;
+  top: 12%; right: -4%;
+  background: rgba(34, 211, 238, 0.28);
+  animation-delay: -6s;
+  animation-duration: 22s;
+}
+.blob-c {
+  width: 300px; height: 300px;
+  bottom: -6%; left: 48%;
+  background: rgba(220, 38, 38, 0.18);
+  animation-delay: -11s;
+  animation-duration: 26s;
+}
+@keyframes blob-drift {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(40px, 28px) scale(1.12); }
+}
+
+.main-col {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+/* ── 侧栏 ───────────────────────────────────────────── */
+.sidebar {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(180deg, rgba(10, 16, 30, 0.96) 0%, rgba(6, 10, 18, 0.98) 100%);
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 8px 0 32px -16px rgba(0, 0, 0, 0.55);
+}
+.sidebar::after {
+  content: '';
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(34, 211, 238, 0.35), transparent);
+  opacity: 0.7;
+  pointer-events: none;
+}
+html:not(.dark) .sidebar {
+  background: linear-gradient(180deg, #0f1a30 0%, #0a1222 100%);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 68px;
+  padding: 0 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.brand--mini { justify-content: center; padding: 0; }
+.brand-mark {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #06b6d4);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 22px -6px rgba(37, 99, 235, 0.85);
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.2; overflow: hidden; }
+.brand-title { color: #f1f5f9; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.brand-sub {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  background: linear-gradient(90deg, #22d3ee, #60a5fa);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.nav-group-label {
+  padding: 18px 20px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #475569;
+  text-transform: uppercase;
+}
+
+.console-menu {
+  border-right: none;
+  background: transparent;
+  padding: 0 12px;
+  flex: 1;
+  --el-menu-bg-color: transparent;
+  --el-menu-text-color: #94a3b8;
+  --el-menu-hover-bg-color: rgba(255, 255, 255, 0.04);
+  --el-menu-active-color: #ffffff;
+}
+.console-menu :deep(.el-menu-item) {
+  height: 44px;
+  line-height: 44px;
+  margin: 3px 0;
+  border-radius: 11px;
+  color: #94a3b8;
+  font-weight: 500;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.console-menu :deep(.el-menu-item .el-icon) { color: #64748b; transition: color 0.2s; }
+.console-menu :deep(.el-menu-item:hover) {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2e8f0;
+}
+.console-menu :deep(.el-menu-item:hover .el-icon) { color: #cbd5e1; }
+.console-menu :deep(.el-menu-item.is-active) {
+  color: #fff;
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.95), rgba(6, 182, 212, 0.45));
+  box-shadow: 0 8px 22px -10px rgba(37, 99, 235, 0.95), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+.console-menu :deep(.el-menu-item.is-active .el-icon) { color: #fff; }
+
+.sidebar-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: #64748b;
+}
+
+/* ── 顶栏 · 玻璃 ────────────────────────────────────── */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  height: 60px;
+  background: var(--rc-surface-glass, var(--rc-surface));
+  border-bottom: 1px solid var(--rc-border);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+}
+html.dark .topbar {
+  background: rgba(8, 12, 22, 0.55);
+  box-shadow: inset 0 -1px 0 rgba(34, 211, 238, 0.08);
+}
+.topbar-left { display: flex; align-items: center; gap: 14px; }
+.topbar-toggle {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--rc-border);
+  border-radius: 10px;
+  background: var(--rc-surface-2);
+  color: var(--rc-text-3);
+  font-size: 18px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.topbar-toggle:hover {
+  color: var(--rc-primary);
+  border-color: color-mix(in srgb, var(--rc-primary) 50%, var(--rc-border));
+  box-shadow: var(--rc-glow-primary);
+}
+.topbar-crumb { display: flex; flex-direction: column; line-height: 1.25; }
+.topbar-page { font-size: 15px; font-weight: 700; color: var(--rc-text); }
+
+.topbar-right { display: flex; align-items: center; gap: 12px; }
+.topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--rc-success) 35%, transparent);
+  background: var(--rc-success-soft);
+  color: var(--rc-success);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.topbar-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-2);
+  cursor: pointer;
+  font-size: 17px;
+  transition: all 0.2s;
+}
+.topbar-icon-btn:hover {
+  color: var(--rc-cyan, var(--rc-primary));
+  border-color: color-mix(in srgb, var(--rc-cyan, var(--rc-primary)) 50%, var(--rc-border));
+  box-shadow: var(--rc-glow-cyan);
+}
+.topbar-user { display: flex; align-items: center; gap: 9px; padding-left: 4px; }
+.topbar-avatar {
+  width: 32px;
   height: 32px;
-  line-height: 32px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #7c3aed 55%, #06b6d4);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 6px 16px -6px rgba(37, 99, 235, 0.7);
+}
+.topbar-username { font-size: 13px; font-weight: 600; color: var(--rc-text); }
+.topbar-logout { font-weight: 600; }
+
+/* ── 标签栏 ─────────────────────────────────────────── */
+.tabs-bar {
+  padding: 8px 16px 0;
+  background: var(--rc-surface-glass, var(--rc-surface));
+  border-bottom: 1px solid var(--rc-border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html.dark .tabs-bar {
+  background: rgba(8, 12, 22, 0.4);
+}
+.app-tabs :deep(.el-tabs__header) { margin: 0; }
+.app-tabs :deep(.el-tabs__nav) { border: none; }
+.app-tabs :deep(.el-tabs__item) {
+  border: 1px solid var(--rc-border);
+  border-radius: 10px 10px 0 0;
+  margin-right: 6px;
+  height: 34px;
+  line-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--rc-text-2);
+  background: var(--rc-surface-2);
+  border-bottom: none;
+  transition: color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+.app-tabs :deep(.el-tabs__item:hover) { color: var(--rc-primary); }
+.app-tabs :deep(.el-tabs__item.is-active) {
+  color: var(--rc-primary);
+  background: var(--rc-surface);
+  border-color: var(--rc-border);
+  border-top: 2px solid var(--rc-cyan, var(--rc-primary));
+  box-shadow: 0 -4px 16px -8px rgba(34, 211, 238, 0.45);
+}
+
+.content-main {
+  position: relative;
+  z-index: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blob { animation: none; }
 }
 </style>

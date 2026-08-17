@@ -1,9 +1,15 @@
 <template>
-  <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-blue-100">
-    <el-card class="w-96 shadow-xl" :body-style="{ padding: '40px' }">
-      <div class="text-center mb-8">
-        <h1 class="text-3xl font-bold text-blue-600">Rescue</h1>
-        <p class="text-gray-500 dark:text-gray-400 mt-2 text-sm">请登录您的账号</p>
+  <div class="login-screen">
+    <div class="login-panel rc-card">
+      <div class="login-brand">
+        <div class="login-mark">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V6l7-4z" />
+            <path d="M12 8v4M10 10h4" />
+          </svg>
+        </div>
+        <h1 class="login-h1">救援辅助系统</h1>
+        <p class="login-p">请登录您的操作员账号</p>
       </div>
 
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent="handleLogin">
@@ -31,7 +37,7 @@
           登录
         </el-button>
       </el-form>
-    </el-card>
+    </div>
   </div>
 </template>
 
@@ -69,3 +75,24 @@ async function handleLogin() {
   })
 }
 </script>
+
+<style scoped>
+.login-screen {
+  min-height: 100vh;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(1000px 500px at 50% -10%, rgba(37, 99, 235, 0.14), transparent 60%),
+    var(--rc-bg);
+}
+.login-panel { width: 100%; max-width: 400px; padding: 40px 36px; }
+.login-brand { text-align: center; margin-bottom: 28px; }
+.login-mark {
+  width: 52px; height: 52px; margin: 0 auto 16px;
+  display: grid; place-items: center; border-radius: 14px;
+  color: #fff; background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 8px 22px -8px rgba(37, 99, 235, 0.8);
+}
+.login-h1 { font-size: 1.5rem; font-weight: 800; color: var(--rc-text); }
+.login-p { font-size: 0.85rem; color: var(--rc-text-3); margin-top: 6px; }
+</style>
