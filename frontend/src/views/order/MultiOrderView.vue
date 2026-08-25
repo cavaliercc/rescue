@@ -302,8 +302,31 @@
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
         取任务号 → 规划路线 → 启动 GPS 模拟。
       </div>
+      <el-alert
+        v-if="sim.autoTechnicianFlow && sim.tokenSource === 'auto'"
+        type="warning" :closable="false" show-icon class="mo-sim-alert"
+        title="自动技师流程需要技师 App token"
+        description="用坐席 token 签收会被外部平台拒绝（登录的技师编号与派发的技师编号不符），请把令牌来源选成一位技师。"
+      />
       <el-form :model="sim" label-width="130px" size="default">
         <el-row :gutter="16">
+          <el-col :span="24">
+            <el-form-item label="令牌来源">
+              <el-radio-group v-model="sim.tokenSource" :disabled="techLoading" @change="onTokenSourceChange">
+                <el-radio value="auto">坐席</el-radio>
+                <el-radio value="hu">胡伟技师</el-radio>
+                <el-radio value="chen">陈123456技师</el-radio>
+              </el-radio-group>
+              <el-tag v-if="techLoading" type="info" size="small" class="ml-2">获取中…</el-tag>
+              <el-tag v-else-if="sim.tokenSource !== 'auto' && techToken" type="success" size="small" class="ml-2">
+                已获取：{{ sim.jisName }} / {{ sim.jisId }}
+              </el-tag>
+              <el-tag v-else-if="sim.tokenSource !== 'auto'" type="danger" size="small" class="ml-2">未获取</el-tag>
+              <div class="mo-hint" style="margin-left: 0">
+                派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token
+              </div>
+            </el-form-item>
+          </el-col>
           <el-col :span="12">
             <el-form-item label="救援机构ID" required>
               <el-input v-model="sim.rescueOrgId" placeholder="未派单时用它派给救援公司" />
@@ -311,12 +334,12 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="技师ID" required>
-              <el-input v-model="sim.jisId" placeholder="调度技师用（jisId）" />
+              <el-input v-model="sim.jisId" :disabled="sim.tokenSource !== 'auto'" placeholder="调度技师用（jisId）" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="技师姓名">
-              <el-input v-model="sim.jisName" placeholder="选填" />
+              <el-input v-model="sim.jisName" :disabled="sim.tokenSource !== 'auto'" placeholder="选填" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -824,7 +847,14 @@ function loadTaskFormConfig(): Record<string, unknown> {
 }
 const taskCfg = loadTaskFormConfig()
 
+/** 调用身份：坐席 token，还是某位技师的 App token（与单任务模拟页一致） */
+type TokenSource = 'auto' | 'hu' | 'chen'
+
+const techToken = ref('')
+const techLoading = ref(false)
+
 const sim = reactive({
+  tokenSource: 'auto' as TokenSource,
   rescueOrgId: String(taskCfg.rescueOrgId ?? ''),
   jisId: String(taskCfg.jisId ?? ''),
   jisName: String(taskCfg.jisName ?? ''),
@@ -859,7 +889,36 @@ function openSimDialog() {
     return
   }
   simDialogVisible.value = true
+  if (sim.tokenSource !== 'auto' && !techToken.value) onTokenSourceChange()
 }
+
+/**
+ * 切换令牌来源。选技师时取其 App token，并用登录返回的 acctId/realName 覆盖技师ID与姓名——
+ * 外部平台要求签收人与派单技师一致，两者必须同源。
+ */
+async function onTokenSourceChange() {
+  if (sim.tokenSource === 'auto') {
+    techToken.value = ''
+    return
+  }
+  techLoading.value = true
+  try {
+    const res = await taskApi.appLogin(sim.tokenSource)
+    techToken.value = res.token
+    const user = res.user as Record<string, unknown> | undefined
+    if (user?.acctId) sim.jisId = String(user.acctId)
+    if (user?.realName) sim.jisName = String(user.realName)
+    ElMessage.success(`技师 Token 已获取，技师ID/姓名已同步为 ${sim.jisName || sim.jisId}`)
+  } catch {
+    techToken.value = ''
+    ElMessage.error('技师 Token 获取失败')
+  } finally {
+    techLoading.value = false
+  }
+}
+
+/** 任务用的 token：技师流程必须用技师身份，否则外部平台拒绝签收 */
+const taskToken = computed(() => (sim.tokenSource === 'auto' ? autoToken.value : techToken.value))
 
 /** 按订单号查任务列表，取外部任务号（workId） */
 async function fetchWorkId(caseId: string, token?: string): Promise<string> {
@@ -885,6 +944,7 @@ async function queryOrderWithRetry(caseId: string) {
 async function simulateRow(row: PreviewRow) {
   row.simStatus = 'preparing'
   row.simMessage = ''
+  // 派单、调度是坐席动作，用坐席 token；任务里存的 token 供技师流程和 GPS 上报用
   const token = autoToken.value || undefined
 
   // 1. 查订单拿当前状态
@@ -938,7 +998,7 @@ async function simulateRow(row: PreviewRow) {
     vehNo: row.vehNo || undefined,
     companyName: sim.companyName || undefined,
     companyId: detail.caseFromOrgId ?? form.caseFromOrgId,
-    esbToken: token,
+    esbToken: taskToken.value || undefined,
     autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
   })
 
@@ -958,6 +1018,14 @@ async function simulateSelected() {
   }
   if (!autoToken.value) {
     ElMessage.warning('ESB Token 未获取，请点击「重新获取」')
+    return
+  }
+  if (sim.autoTechnicianFlow && sim.tokenSource === 'auto') {
+    ElMessage.warning('自动技师流程需要技师 App token，请把「令牌来源」选成一位技师')
+    return
+  }
+  if (sim.tokenSource !== 'auto' && !techToken.value) {
+    ElMessage.warning('技师 Token 未获取，请重新选择令牌来源')
     return
   }
 
@@ -1088,6 +1156,7 @@ onMounted(async () => {
 .mo-table-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mo-table-card :deep(.el-table) { flex: 1; }
 .mo-sub { font-size: 11px; color: var(--rc-text-3); }
+.mo-sim-alert { margin-bottom: 12px; }
 .mo-sim-tip {
   font-size: 13px; line-height: 1.7; color: var(--rc-text-2);
   background: var(--rc-surface-2); border: 1px solid var(--rc-border);

@@ -174,12 +174,20 @@ persist to `localStorage.multiOrderCond`.
 
 **Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
 table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
-(救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
+(令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
 then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
 → `POST /api/task/start`. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
 The 模拟 column shows 准备中/模拟中/启动失败 + taskId; progress is then watched on 任务管理. Dialog defaults are
 seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
+
+**Two identities, do not mix them up**: 派单/调度 are operator actions and go out with the 坐席 token from
+`/api/external/auth/login`, but 技师签收/到达/开始/完成 must go out with that technician's **App** token
+(`/api/external/auth/app-login?tech=hu|chen`) — the external platform checks the signer against the dispatched
+jisId and answers `登录的技师编号与派发的技师编号不符，不能签收！` otherwise, which strands the case at
+caseStatus=30 while GPS reporting happily continues. So 令牌来源 picks the token stored on the task (used by the
+auto technician flow and by `uploadAppCurPosition`), selecting a technician overwrites 技师ID/姓名 from the
+app-login response (`acctId`/`realName`) and locks those fields, and 自动技师流程 + 坐席 is refused up front.
 
 ### Two-Token Pattern (Frontend)
 
