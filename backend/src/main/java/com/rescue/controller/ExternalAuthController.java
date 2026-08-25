@@ -68,6 +68,10 @@ public class ExternalAuthController {
     private String appClientName;
     @Value("${external.rescue.app-login.device-token:}")
     private String appDeviceToken;
+    @Value("${external.rescue.app-login.app-uuid-2:}")
+    private String appUuid2;
+    @Value("${external.rescue.app-login.device-token-2:}")
+    private String appDeviceToken2;
     @Value("${external.rescue.app-login.os-version:10}")
     private String appOsVersion;
 
@@ -150,26 +154,42 @@ public class ExternalAuthController {
     @PostMapping("/app-login")
     public ApiResponse<Map<String, Object>> appLogin(
             @RequestParam(name = "tech", defaultValue = "hu") String tech) {
+        return doAppLogin(techAccount(tech));
+    }
+
+    /**
+     * 一位技师的登录凭证 + 设备标识。设备标识必须每人一套：平台按 appUUID/deviceToken
+     * 维护 App 会话，共用会让后登录的把先登录的挤下线。
+     */
+    private record TechAccount(String loginName, String password, String appUuid, String deviceToken) {
+    }
+
+    private TechAccount techAccount(String tech) {
         if ("chen".equalsIgnoreCase(tech)) {
-            return doAppLogin(appLoginName2, appPassword2);
+            return new TechAccount(appLoginName2, appPassword2,
+                    blankTo(appUuid2, appUuid), blankTo(appDeviceToken2, appDeviceToken));
         }
-        return doAppLogin(appLoginName, appPassword);
+        return new TechAccount(appLoginName, appPassword, appUuid, appDeviceToken);
+    }
+
+    private static String blankTo(String value, String fallback) {
+        return (value == null || value.isBlank()) ? fallback : value;
     }
 
     /** 用指定技师凭证执行 App 登录。password 须为已 SM2 加密的密文。 */
     @SuppressWarnings("unchecked")
-    private ApiResponse<Map<String, Object>> doAppLogin(String loginName, String password) {
+    private ApiResponse<Map<String, Object>> doAppLogin(TechAccount account) {
         try {
             Map<String, Object> loginBody = new LinkedHashMap<>();
             loginBody.put("appName", appName);
-            loginBody.put("appUUID", appUuid);
+            loginBody.put("appUUID", account.appUuid());
             loginBody.put("appVersion", appVersion);
             loginBody.put("clientName", appClientName);
             loginBody.put("clientType", 1);
-            loginBody.put("deviceToken", appDeviceToken);
-            loginBody.put("loginName", loginName);
+            loginBody.put("deviceToken", account.deviceToken());
+            loginBody.put("loginName", account.loginName());
             loginBody.put("osVersion", appOsVersion);
-            loginBody.put("password", password);
+            loginBody.put("password", account.password());
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);

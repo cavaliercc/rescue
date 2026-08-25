@@ -39,6 +39,10 @@ external:
       password-2: ${EXTERNAL_RESCUE_APP_PASSWORD_2:40ee95a86a0afd0045e5523836a7b661f7d9dbaea9756fa99db7959024538fe5d90ff6de1102c0beac390264f4c48c4bc5612df88013ac31828fd58e808262173bd016afd90a94d5a6c94b7ea1d91324e6124db124e6507f6064eb97fb0c7d484b727eb96da9dd62}
       app-name: ${EXTERNAL_RESCUE_APP_NAME:didisosAndroidApp}
       app-uuid: ${EXTERNAL_RESCUE_APP_UUID:f0e9459e-1b92-4a5c-acfa-b6c1c8370b79}
+      # 平台按 appUUID/deviceToken 维护 App 会话：两位技师共用一套时，
+      # 后登录的会把先登录的挤下线（技师接口报 -999 无效的token凭证），故第二位用独立设备标识。
+      app-uuid-2: ${EXTERNAL_RESCUE_APP_UUID_2:8fa275f9-29cb-4143-af40-9fbd791463a4}
+      device-token-2: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN_2:20529ec2-9b9b-4090-9df6-d83d95fa8893}
       app-version: ${EXTERNAL_RESCUE_APP_VERSION:3.9.11}
       client-name: ${EXTERNAL_RESCUE_APP_CLIENT_NAME:HONOR(KOZ-AL00)}
       device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
