@@ -64,7 +64,6 @@ async function fetchTasks() {
   loading.value = true
   try {
     tasks.value = await taskApi.getAllStatus()
-    checkAutoUploadOnComplete()
   } catch (e: any) {
     ElMessage.error(e.message || '获取任务列表失败')
   } finally {
@@ -107,9 +106,6 @@ function viewLogs(taskId: string) {
   logsVisible.value = true
 }
 
-// 已自动上传过照片的任务，避免技师流程完成后每次轮询重复触发
-const autoUploadedTasks = new Set<string>()
-
 async function triggerAutoUpload(taskId: string, caseId: string): Promise<void> {
   let token = localStorage.getItem('token_source') === 'hu' ? localStorage.getItem('tech_token') :
               localStorage.getItem('token_source') === 'chen' ? localStorage.getItem('chen_token') :
@@ -134,18 +130,6 @@ async function handleAutoUpload(taskId: string, caseId: string, done: () => void
     ElMessage.error(e.message || '照片上传失败');
   } finally {
     done();
-  }
-}
-
-// 技师流程完成（completed 由 false→true）时自动触发一次照片上传
-function checkAutoUploadOnComplete() {
-  for (const t of tasks.value) {
-    if (t.autoTechnicianFlow && t.completed && t.caseId && !autoUploadedTasks.has(t.taskId)) {
-      autoUploadedTasks.add(t.taskId); // 先登记，单次尝试，避免轮询重复触发
-      triggerAutoUpload(t.taskId, t.caseId)
-        .then(() => ElMessage.success(`任务 ${t.caseId} 技师流程完成，已自动触发照片上传`))
-        .catch((e: any) => ElMessage.error(`任务 ${t.caseId} 自动上传照片失败：${e?.message || e}`));
-    }
   }
 }
 
