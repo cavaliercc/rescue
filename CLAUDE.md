@@ -187,6 +187,12 @@ Preview-then-submit: rows land in a table (per-row 重新生成 / 删除), then 
 submission both honour the 停止 button. Conditions (not the city, which depends on lazy-loaded district data)
 persist to `localStorage.multiOrderCond`.
 
+**Simulating an order this page did not create**: the 待发列表 header has an order-number box — paste one or
+several caseIds (comma/space separated) and each is pulled through `GET /api/external/order/{caseId}` and added
+as an 已有订单 row carrying the platform's own 车牌/车主/救援地址/目的地. Such rows never take part in 发单
+(`sendable()` only picks pending/failed ones); an order with no destination is added but not selectable, with the
+reason spelled out in the 发单 column. Ids that fail to resolve stay in the box so they can be retried.
+
 **Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
 table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
 (令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),

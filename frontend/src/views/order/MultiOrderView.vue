@@ -200,6 +200,17 @@
       <div class="mo-table-head">
         <div class="rc-panel-title">待发列表</div>
         <div class="mo-table-actions">
+          <el-input
+            v-model="importCaseIds"
+            size="small" clearable style="width: 260px"
+            placeholder="已有订单号，多个用逗号分隔"
+            :disabled="busy"
+            @keyup.enter="importOrders"
+          >
+            <template #append>
+              <el-button :loading="importing" :disabled="busy" @click="importOrders">添加</el-button>
+            </template>
+          </el-input>
           <span class="rc-badge rc-badge--idle"><span class="rc-dot"></span>待发 {{ stat.pending }}</span>
           <span class="rc-badge rc-badge--running"><span class="rc-dot"></span>成功 {{ stat.ok }}</span>
           <span class="rc-badge rc-badge--danger"><span class="rc-dot"></span>失败 {{ stat.fail }}</span>
@@ -263,9 +274,10 @@
         </el-table-column>
         <el-table-column label="发单" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+            <el-tag v-if="row.imported" size="small" type="info">已有订单</el-tag>
+            <el-tag v-else size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
             <div v-if="row.caseId" class="mo-sub rc-mono">{{ row.caseId }}</div>
-            <div v-else-if="row.message" class="mo-sub">{{ row.message }}</div>
+            <div v-if="row.message" class="mo-sub">{{ row.message }}</div>
           </template>
         </el-table-column>
         <el-table-column label="模拟" min-width="140">
@@ -296,8 +308,9 @@
           </template>
         </el-table-column>
         <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ $index }">
+          <template #default="{ row, $index }">
             <el-button
+              v-if="!row.imported"
               link size="small" type="primary"
               :disabled="busy"
               @click="regenerateRow($index)"
@@ -310,7 +323,7 @@
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty description="先填生成条件，再点「生成预览」" :image-size="60" />
+          <el-empty description="先填生成条件点「生成预览」，或直接输入已有订单号添加" :image-size="60" />
         </template>
       </el-table>
     </div>
@@ -441,7 +454,7 @@ import { useRouter } from 'vue-router'
 import type { CascaderProps, FormInstance, FormRules, TableInstance } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
-import type { CreateOrderRequest, TaskState } from '@/types/task'
+import type { CreateOrderRequest, OrderDetail, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
 import {
@@ -491,6 +504,8 @@ interface PreviewRow {
   uploadStatus: UploadStatus
   uploadMessage: string
   simTech: string
+  /** true = 由订单号导入的已有订单，不参与发单 */
+  imported: boolean
   taskState: TaskState | ''
   taskProgress: number
   flow: { signed: boolean; arrived: boolean; started: boolean; completed: boolean }
@@ -628,7 +643,7 @@ function emptyRow(): PreviewRow {
     distanceKm: 0, status: 'pending', caseId: '', message: '',
     simStatus: 'none', simTaskId: '', simMessage: '',
     uploadStatus: 'none', uploadMessage: '',
-    simTech: '',
+    simTech: '', imported: false,
     taskState: '', taskProgress: 0,
     flow: { signed: false, arrived: false, started: false, completed: false },
   }
@@ -889,6 +904,70 @@ async function copyCaseIds() {
   } catch {
     ElMessage.error('复制失败，请手动选择复制')
   }
+}
+
+// ── 导入已有订单：直接按订单号拉回详情，加进待发列表参与模拟 ──────────
+
+const importCaseIds = ref('')
+const importing = ref(false)
+
+function rowFromOrder(detail: OrderDetail, caseId: string): PreviewRow {
+  const row = emptyRow()
+  row.imported = true
+  row.status = 'ok'
+  row.caseId = String(detail.caseId || caseId)
+  row.vehNo = detail.vehNo ?? ''
+  row.userName = detail.userName ?? ''
+  row.userPhone = detail.userPhone ?? ''
+  row.rescueAddress = detail.rescueAddress ?? ''
+  row.rescueLon = detail.rescueLon ?? ''
+  row.rescueLat = detail.rescueLat ?? ''
+  row.expdestAddress = detail.destAddress ?? ''
+  row.expdestLon = detail.destLon ?? ''
+  row.expdestLat = detail.destLat ?? ''
+  row.message = detail.destAddress
+    ? (detail.caseStatusName ?? '')
+    : `${detail.caseStatusName ?? ''}（无目的地，不能模拟）`.trim()
+  return row
+}
+
+async function importOrders() {
+  const ids = Array.from(
+    new Set(importCaseIds.value.split(/[\s,，;；]+/).map((v) => v.trim()).filter(Boolean)),
+  )
+  if (!ids.length) {
+    ElMessage.warning('请输入订单号')
+    return
+  }
+
+  importing.value = true
+  const added: string[] = []
+  const skipped: string[] = []
+  const failed: string[] = []
+  try {
+    for (const caseId of ids) {
+      if (rows.value.some((r) => r.caseId === caseId)) {
+        skipped.push(caseId)
+        continue
+      }
+      try {
+        rows.value.push(rowFromOrder(await taskApi.queryOrder(caseId), caseId))
+        added.push(caseId)
+      } catch {
+        failed.push(caseId)
+      }
+    }
+  } finally {
+    importing.value = false
+  }
+
+  if (added.length) importCaseIds.value = failed.join(',')
+  const parts = [`已添加 ${added.length} 单`]
+  if (skipped.length) parts.push(`${skipped.length} 单已在列表中`)
+  if (failed.length) parts.push(`${failed.length} 单查询失败：${failed.join('、')}`)
+  const text = parts.join('，')
+  if (failed.length) ElMessage.warning(text)
+  else ElMessage.success(text)
 }
 
 // ── 任务模拟（勾选若干单，依次跑完派单→调度→启动 GPS 模拟） ─────────
