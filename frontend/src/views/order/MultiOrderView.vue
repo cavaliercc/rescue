@@ -506,6 +506,9 @@ interface PreviewRow {
   simTech: string
   /** true = 由订单号导入的已有订单，不参与发单 */
   imported: boolean
+  /** 平台上这单已经派给的技师；有值时模拟必须用这位，否则签收会被拒 */
+  dispatchedJisId: string
+  dispatchedJisName: string
   taskState: TaskState | ''
   taskProgress: number
   flow: { signed: boolean; arrived: boolean; started: boolean; completed: boolean }
@@ -643,7 +646,7 @@ function emptyRow(): PreviewRow {
     distanceKm: 0, status: 'pending', caseId: '', message: '',
     simStatus: 'none', simTaskId: '', simMessage: '',
     uploadStatus: 'none', uploadMessage: '',
-    simTech: '', imported: false,
+    simTech: '', imported: false, dispatchedJisId: '', dispatchedJisName: '',
     taskState: '', taskProgress: 0,
     flow: { signed: false, arrived: false, started: false, completed: false },
   }
@@ -931,6 +934,22 @@ function rowFromOrder(detail: OrderDetail, caseId: string): PreviewRow {
   return row
 }
 
+/** 读这单在平台上已派的技师（未派或查不到就留空） */
+async function fetchDispatchedTech(caseId: string): Promise<{ jisId: string; jisName: string }> {
+  try {
+    const res = await taskApi.queryTaskListByCaseId(caseId, autoToken.value || undefined)
+    const raw = res as Record<string, unknown>
+    const list = Array.isArray(res) ? res : (raw?.list ?? raw?.records ?? raw?.data ?? [])
+    const first = Array.isArray(list) && list.length ? (list[0] as Record<string, unknown>) : null
+    return {
+      jisId: first?.dispatchJisId == null ? '' : String(first.dispatchJisId),
+      jisName: first?.dispatchJisName == null ? '' : String(first.dispatchJisName),
+    }
+  } catch {
+    return { jisId: '', jisName: '' }
+  }
+}
+
 async function importOrders() {
   const ids = Array.from(
     new Set(importCaseIds.value.split(/[\s,，;；]+/).map((v) => v.trim()).filter(Boolean)),
@@ -951,7 +970,14 @@ async function importOrders() {
         continue
       }
       try {
-        rows.value.push(rowFromOrder(await taskApi.queryOrder(caseId), caseId))
+        const row = rowFromOrder(await taskApi.queryOrder(caseId), caseId)
+        const dispatched = await fetchDispatchedTech(caseId)
+        row.dispatchedJisId = dispatched.jisId
+        row.dispatchedJisName = dispatched.jisName
+        if (dispatched.jisId) {
+          row.message = `${row.message}｜已派技师：${dispatched.jisName || dispatched.jisId}`
+        }
+        rows.value.push(row)
         added.push(caseId)
       } catch {
         failed.push(caseId)
@@ -1213,6 +1239,17 @@ async function simulateSelected() {
       ElMessage.warning('自动技师流程需要技师 App token，请把「令牌来源」选成技师或轮转')
       return
     }
+    // 已经派过技师的单（导入的已有订单）只能用那位技师签收，取不到 token 就别开跑
+    const unmatched = targets.filter(
+      (r) => r.dispatchedJisId && !techList.some((t) => t.jisId === r.dispatchedJisId),
+    )
+    if (unmatched.length) {
+      const detail = unmatched
+        .map((r) => `${r.caseId} 已派给 ${r.dispatchedJisName || r.dispatchedJisId}`)
+        .join('；')
+      ElMessage.warning(`${detail}，请把「令牌来源」切到这位技师（或选轮转把他包含进来）`)
+      return
+    }
   } else if (sim.tokenSource !== 'auto' && !techList.length) {
     ElMessage.warning('技师 Token 未获取，请重新选择令牌来源')
     return
@@ -1225,13 +1262,7 @@ async function simulateSelected() {
   progress.done = 0
   progress.total = targets.length
 
-  // 一位技师同时只能有一个执行中的任务，所以每批最多放 techList.length 单，
-  // 跑完一批再放下一批；没开自动技师流程时不受这个限制，一次放完。
-  const waveSize = sim.autoTechnicianFlow && techList.length ? techList.length : targets.length
-  const waves: PreviewRow[][] = []
-  for (let i = 0; i < targets.length; i += waveSize) {
-    waves.push(targets.slice(i, i + waveSize))
-  }
+  const waves = planWaves(targets, techList)
 
   let ok = 0
   let fail = 0
@@ -1239,10 +1270,10 @@ async function simulateSelected() {
     for (const [waveIndex, wave] of waves.entries()) {
       if (aborted.value) break
 
-      for (const [slot, row] of wave.entries()) {
+      for (const { row, tech } of wave) {
         if (aborted.value) break
         try {
-          await simulateRow(row, techList.length ? techList[slot % techList.length] : null)
+          await simulateRow(row, tech)
           ok++
         } catch (e) {
           row.simStatus = 'failed'
@@ -1256,8 +1287,8 @@ async function simulateSelected() {
       startSimPolling()
       // 还有后续批次时，等这一批跑完（技师才会空出来）
       if (waveIndex < waves.length - 1 && !aborted.value) {
-        const remaining = targets.length - (waveIndex + 1) * waveSize
-        await waitForWave(wave, remaining)
+        const remaining = waves.slice(waveIndex + 1).reduce((n, w) => n + w.length, 0)
+        await waitForWave(wave.map((item) => item.row), remaining)
       }
     }
   } finally {
@@ -1271,6 +1302,47 @@ async function simulateSelected() {
   const tail = aborted.value ? '（已中止）' : ''
   if (fail) ElMessage.warning(`模拟启动完成${tail}：成功 ${ok} 单，失败 ${fail} 单`)
   else ElMessage.success(`已启动 ${ok} 个模拟任务${tail}，可在「任务管理」查看进度`)
+}
+
+interface WaveItem {
+  row: PreviewRow
+  tech: Tech | null
+}
+
+/**
+ * 把待模拟的单排成批：一位技师同时只能有一个执行中的任务，所以同一批里一位技师最多一单；
+ * 已经派过技师的单（导入的已有订单）必须用那位技师，其余按轮转顺序补位。
+ */
+function planWaves(targets: PreviewRow[], techList: Tech[]): WaveItem[][] {
+  if (!sim.autoTechnicianFlow || !techList.length) {
+    return [targets.map((row) => ({ row, tech: techList[0] ?? null }))]
+  }
+
+  const waves: WaveItem[][] = []
+  const pending = [...targets]
+
+  while (pending.length) {
+    const used = new Set<string>()
+    const wave: WaveItem[] = []
+
+    for (let i = 0; i < pending.length && used.size < techList.length; ) {
+      const row = pending[i]
+      const tech = row.dispatchedJisId
+        ? techList.find((t) => t.jisId === row.dispatchedJisId)
+        : techList.find((t) => !used.has(t.jisId))
+      if (!tech || used.has(tech.jisId)) {
+        i++ // 这位技师本批已占用，留到下一批
+        continue
+      }
+      used.add(tech.jisId)
+      wave.push({ row, tech })
+      pending.splice(i, 1)
+    }
+
+    if (!wave.length) break // 兜底，避免排不下时死循环
+    waves.push(wave)
+  }
+  return waves
 }
 
 /** 排队等待时给用户的进度提示 */

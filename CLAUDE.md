@@ -193,6 +193,12 @@ as an 已有订单 row carrying the platform's own 车牌/车主/救援地址/�
 (`sendable()` only picks pending/failed ones); an order with no destination is added but not selectable, with the
 reason spelled out in the 发单 column. Ids that fail to resolve stay in the box so they can be retried.
 
+Import also reads back **who the case is already dispatched to** (`dispatchJisId` from
+`queryRescueTaskListByCaseId`) and shows it on the row. That technician is then binding: the wave planner hands
+such a row exactly that technician instead of the round-robin pick, and a batch that includes a row whose
+technician has no token is refused up front (`X 已派给 胡伟，请把「令牌来源」切到这位技师`) rather than failing
+later at jisSign with 技师编号不符. Rows already past 已派单 also skip agent-assign/dispatch entirely.
+
 **Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
 table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
 (令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
