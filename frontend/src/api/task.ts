@@ -66,7 +66,8 @@ export const taskApi = {
   uploadImage: (formData: FormData, token?: string) =>
     req<unknown>('post', '/api/external/caseFile/uploadImage', formData,
       token ? { 'X-Esb-Token': token } : undefined),
+  // 后端每张必传照片前会 sleep 3s 再上传（实测 7 张必传，单次约 30-40s），超时留足
   autoUpload: (caseId: string, taskId: string, token?: string) =>
-    req<unknown>('post', '/api/external/caseFile/autoUpload', { caseId, taskId },
-      token ? { 'X-Esb-Token': token } : undefined, 60000),
+    req<string>('post', '/api/external/caseFile/autoUpload', { caseId, taskId },
+      token ? { 'X-Esb-Token': token } : undefined, 180000),
 }
