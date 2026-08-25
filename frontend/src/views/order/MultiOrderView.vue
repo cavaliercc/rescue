@@ -275,6 +275,15 @@
                 v-if="row.uploadStatus !== 'none'"
                 size="small" effect="plain" type="info" class="ml-1"
               >{{ uploadText(row.uploadStatus) }}</el-tag>
+              <div v-if="row.taskState" class="mo-flow">
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.signed }">签收</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.arrived }">到达</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.started }">开始</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.completed }">完成</span>
+              </div>
+              <div v-if="row.taskState" class="mo-sub rc-mono">
+                {{ taskStateText(row.taskState) }} {{ row.taskProgress }}%
+              </div>
               <div v-if="row.simTech" class="mo-sub">技师：{{ row.simTech }}</div>
               <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
               <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
@@ -420,12 +429,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import type { CascaderProps, FormInstance, FormRules, TableInstance } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
-import type { CreateOrderRequest } from '@/types/task'
+import type { CreateOrderRequest, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
 import {
@@ -475,6 +484,9 @@ interface PreviewRow {
   uploadStatus: UploadStatus
   uploadMessage: string
   simTech: string
+  taskState: TaskState | ''
+  taskProgress: number
+  flow: { signed: boolean; arrived: boolean; started: boolean; completed: boolean }
 }
 
 const COND_KEY = 'multiOrderCond'
@@ -610,6 +622,8 @@ function emptyRow(): PreviewRow {
     simStatus: 'none', simTaskId: '', simMessage: '',
     uploadStatus: 'none', uploadMessage: '',
     simTech: '',
+    taskState: '', taskProgress: 0,
+    flow: { signed: false, arrived: false, started: false, completed: false },
   }
 }
 
@@ -1153,9 +1167,59 @@ async function simulateSelected() {
     tableRef.value?.clearSelection()
   }
 
+  if (ok) startSimPolling()
+
   const tail = aborted.value ? '（已中止）' : ''
   if (fail) ElMessage.warning(`模拟启动完成${tail}：成功 ${ok} 单，失败 ${fail} 单`)
   else ElMessage.success(`已启动 ${ok} 个模拟任务${tail}，可在「任务管理」查看进度`)
+}
+
+// ── 轮询已启动任务的进度与技师流程节点 ────────────────────────────
+// 技师流程是后端按路线进度异步触发的，失败只写日志；这里轮询回来显示，免得要翻日志才知道哪单没走通。
+
+let simPollTimer: number | undefined
+
+function stopSimPolling() {
+  if (simPollTimer !== undefined) {
+    window.clearInterval(simPollTimer)
+    simPollTimer = undefined
+  }
+}
+
+function startSimPolling() {
+  if (simPollTimer === undefined) {
+    simPollTimer = window.setInterval(pollSimStatus, 5000)
+    pollSimStatus()
+  }
+}
+
+async function pollSimStatus() {
+  const tracked = rows.value.filter((r) => r.simTaskId)
+  if (!tracked.length) {
+    stopSimPolling()
+    return
+  }
+  try {
+    const all = await taskApi.getAllStatus()
+    const byCase = new Map(all.map((t) => [t.caseId, t]))
+    let stillRunning = false
+    for (const row of tracked) {
+      const status = byCase.get(row.caseId)
+      if (!status) continue
+      row.taskState = status.state
+      row.taskProgress = status.progress
+      row.flow = {
+        signed: !!status.signed,
+        arrived: !!status.arrived,
+        started: !!status.started,
+        completed: !!status.completed,
+      }
+      if (status.state === 'running' || status.state === 'paused') stillRunning = true
+    }
+    if (!stillRunning) stopSimPolling()
+  } catch {
+    // 轮询失败不打扰，下一拍再试
+  }
 }
 
 function simTagType(status: SimStatus) {
@@ -1163,6 +1227,10 @@ function simTagType(status: SimStatus) {
   if (status === 'failed') return 'danger'
   if (status === 'preparing') return 'warning'
   return 'info'
+}
+
+function taskStateText(state: TaskState | '') {
+  return { idle: '待运行', running: '运行中', paused: '已暂停', stopped: '已停止', completed: '已跑完', '': '' }[state]
 }
 
 function uploadText(status: UploadStatus) {
@@ -1228,6 +1296,8 @@ function loadCond() {
   } catch {}
 }
 
+onUnmounted(stopSimPolling)
+
 onMounted(async () => {
   loadCond()
   loadSim()
@@ -1256,6 +1326,15 @@ onMounted(async () => {
 .mo-table-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mo-table-card :deep(.el-table) { flex: 1; }
 .mo-sub { font-size: 11px; color: var(--rc-text-3); }
+.mo-flow { display: flex; gap: 2px; margin-top: 3px; }
+.mo-step {
+  font-size: 10px; line-height: 1.7; padding: 0 3px; border-radius: 3px;
+  white-space: nowrap;
+  color: var(--rc-text-3); background: var(--rc-surface-3); border: 1px solid var(--rc-border);
+}
+.mo-step--on {
+  color: var(--rc-success); background: var(--rc-success-soft); border-color: var(--rc-success);
+}
 .mo-sim-alert { margin-bottom: 12px; }
 .mo-sim-tip {
   font-size: 13px; line-height: 1.7; color: var(--rc-text-2);

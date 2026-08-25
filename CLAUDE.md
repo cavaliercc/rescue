@@ -196,7 +196,10 @@ then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` 
 themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
 and the case is never completed early by an out-of-order upload. The row just shows a 完成后传照片 marker; the
 upload's outcome shows up in the backend log (`[photo] …`). `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
-The 模拟 column shows 准备中/模拟中/启动失败 + taskId; progress is then watched on 任务管理. Dialog defaults are
+The 模拟 column shows 准备中/模拟中/启动失败 + taskId, and once a batch has started, the page polls
+`/api/task/status/all` every 5 s (stopping as soon as nothing is running) to light up 签收/到达/开始/完成 per
+row alongside the task state and progress. That matters because the technician steps fire asynchronously in the
+backend and a failure only reaches the log — a row sitting at 已跑完 100% with four dark nodes is the tell. Dialog defaults are
 seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
 
 **Two identities, do not mix them up**: 派单/调度 are operator actions and go out with the 坐席 token from
