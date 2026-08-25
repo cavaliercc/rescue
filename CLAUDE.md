@@ -135,14 +135,26 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 
 ### RescueCase Status Codes
 
-`caseStatus` values from the external platform:
-- `10` = 已派单 (dispatched, awaiting rescue)
-- `20` = 已签收 (signed by supplier)
-- `30` = 已调度技师 (technician dispatched)
-- `40` = 技师已签收 (technician signed)
-- `50` = 技师已到达 (technician arrived)
-- `60` = 技师已开始 (technician started work)
-- `70` = 已完成 (completed)
+`caseStatus` values from the external platform. **Verified** against live data on 2026-08-25 —
+36 orders pulled through `POST /api/external/order/query` plus one case walked to completion:
+
+| caseStatus | caseStatusName |
+|---|---|
+| `0` | 未派单 |
+| `10` | 已派单，等待救援 |
+| `36` | 已完成 |
+| `40` | 已取消 |
+
+**Unverified**: the supplier/technician intermediate steps (供应商签收 / 已调度技师 / 技师签收 / 到达 / 开始)
+have their own codes, but none could be observed — no order sat in one of those states at the time, and the
+`rescue_case` table is empty because the inbound callback is unused. An earlier version of this table listed
+`20/30/40/50/60/70` for them; that guess is known wrong for at least `40` (已取消, not 技师已签收) and `70`
+(完成 is `36`), so treat the remaining numbers as unknown and read the real value off an in-flight order
+rather than trusting a remembered one.
+
+What the code actually branches on: `TaskView.vue` and `MultiOrderView.vue` treat `< 10` as "needs
+agent-assign" and `<= 10` as "needs dispatch"; nothing else keys off a specific numeric status, and every
+status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
 
 ### Auth Flow
 1. `POST /api/auth/login` → returns JWT token

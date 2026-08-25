@@ -167,11 +167,12 @@ const filter = reactive({
 
 const indexOffset = computed(() => (currentPage.value - 1) * filter.maxSize + 1)
 
+// 实测状态码：0 未派单 / 10 已派单，等待救援 / 36 已完成 / 40 已取消（中间态码值未确认）
 function statusType(status: number) {
-  if (status >= 70) return 'success'
-  if (status >= 40) return 'warning'
-  if (status >= 10) return 'info'
-  return 'info'
+  if (status === 36) return 'success'
+  if (status === 40) return 'info'
+  if (status === 0) return 'warning'
+  return 'primary'
 }
 
 async function doQuery() {
