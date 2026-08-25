@@ -76,6 +76,7 @@ public class TaskService {
     }
 
     private final ExternalRescueApiService externalApi;
+    private final CaseFileService caseFileService;
     private final RescueTaskMapper taskMapper;
     private final ThreadPoolTaskScheduler taskScheduler;
     private final ObjectMapper objectMapper;
@@ -147,6 +148,7 @@ public class TaskService {
         entity.setCurrentPointIndex(0);
         entity.setIntervalSeconds(req.getInterval());
         entity.setAutoTechnicianFlow(autoTechnicianFlow);
+        entity.setUploadPhotos(Boolean.TRUE.equals(req.getUploadPhotos()));
         entity.setSigned(false);
         entity.setArrived(false);
         entity.setStarted(false);
@@ -463,9 +465,14 @@ public class TaskService {
     }
 
     private void triggerComplete(TaskContext ctx) {
-        if (tryWithRetry("jisComplete", ctx, () -> externalApi.technicianComplete(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
-            ctx.getEntity().setCompleted(true);
+        RescueTask entity = ctx.getEntity();
+        if (tryWithRetry("jisComplete", ctx, () -> externalApi.technicianComplete(entity.getCaseId(), buildAutoActionRequest(ctx), entity.getEsbToken()))) {
+            entity.setCompleted(true);
             updateTaskProgressInDb(ctx);
+            // 现场照片必须等技师流程走完再传，提前传会让平台按完成处理，跳过到达/开始
+            if (Boolean.TRUE.equals(entity.getUploadPhotos())) {
+                caseFileService.uploadRequiredPhotosAsync(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken());
+            }
         }
     }
 

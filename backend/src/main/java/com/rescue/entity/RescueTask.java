@@ -23,6 +23,8 @@ public class RescueTask {
     private String logsJson;
     
     private Boolean autoTechnicianFlow;
+    /** 技师流程跑完（jisComplete 成功）后自动上传现场照片 */
+    private Boolean uploadPhotos;
     private Boolean signed;
     private Boolean arrived;
     private Boolean started;

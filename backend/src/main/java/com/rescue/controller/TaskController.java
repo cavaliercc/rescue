@@ -33,6 +33,7 @@ public class TaskController {
         req.setAppVersion((String) body.get("appVersion"));
         req.setEsbToken((String) body.get("esbToken"));
         req.setAutoTechnicianFlow(body.get("autoTechnicianFlow") instanceof Boolean b ? b : Boolean.FALSE);
+        req.setUploadPhotos(body.get("uploadPhotos") instanceof Boolean up ? up : Boolean.FALSE);
 
         @SuppressWarnings("unchecked")
         List<Map<String, String>> rawPoints = (List<Map<String, String>>) body.get("routePoints");

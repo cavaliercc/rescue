@@ -273,9 +273,7 @@
               <el-tag size="small" :type="simTagType(row.simStatus)">{{ simText(row.simStatus) }}</el-tag>
               <el-tag
                 v-if="row.uploadStatus !== 'none'"
-                size="small" effect="plain" class="ml-1"
-                :type="uploadTagType(row.uploadStatus)"
-                :title="row.uploadMessage"
+                size="small" effect="plain" type="info" class="ml-1"
               >{{ uploadText(row.uploadStatus) }}</el-tag>
               <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
               <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
@@ -307,7 +305,7 @@
     <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px">
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线 → 启动 GPS 模拟<span v-if="sim.uploadPhotos"> → 上传现场照片</span>。
+        取任务号 → 规划路线 → 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span>。
       </div>
       <el-alert
         v-if="sim.autoTechnicianFlow && sim.tokenSource === 'auto'"
@@ -386,10 +384,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="启动后上传照片">
+            <el-form-item label="完成后上传照片">
               <el-switch v-model="sim.uploadPhotos" />
               <span class="mo-hint">
-                每单启动模拟后立即上传必传现场照片（实测 7 张，单单约 30-40 秒），传完才轮到下一单
+                由后端在技师流程跑完（jisComplete 成功）后自动上传必传现场照片，不占用发单节奏；
+                提前上传会让平台按完成处理，跳过到达/开始
               </span>
             </el-form-item>
           </el-col>
@@ -434,8 +433,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 type RowStatus = 'pending' | 'sending' | 'ok' | 'fail'
 /** 模拟状态：未开始 / 准备中（派单调度规划）/ 已启动 / 启动失败 */
 type SimStatus = 'none' | 'preparing' | 'running' | 'failed'
-/** 照片上传状态 */
-type UploadStatus = 'none' | 'uploading' | 'done' | 'failed'
+/** 照片：none=不传，armed=已随任务挂上，等技师流程跑完由后端上传 */
+type UploadStatus = 'none' | 'armed'
 
 interface PreviewRow {
   vehNo: string
@@ -1021,25 +1020,15 @@ async function simulateRow(row: PreviewRow) {
     companyId: detail.caseFromOrgId ?? form.caseFromOrgId,
     esbToken: taskToken.value || undefined,
     autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
+    uploadPhotos: sim.uploadPhotos,
   })
 
   row.simTaskId = result.taskId
   row.simStatus = 'running'
 
-  // 6. 上传必传现场照片（等它传完再轮到下一单）
-  if (sim.uploadPhotos) {
-    row.uploadStatus = 'uploading'
-    row.uploadMessage = ''
-    try {
-      const msg = await taskApi.autoUpload(row.caseId, workId || result.taskId, taskToken.value || undefined)
-      row.uploadStatus = 'done'
-      row.uploadMessage = typeof msg === 'string' ? msg : '已上传'
-    } catch (e) {
-      // 照片没传上不影响已经跑起来的模拟任务，只标记该行
-      row.uploadStatus = 'failed'
-      row.uploadMessage = e instanceof Error ? e.message : String(e)
-    }
-  }
+  // 照片由后端在 jisComplete 成功后自己上传，这里只标记该单挂了这个开关
+  row.uploadStatus = sim.uploadPhotos ? 'armed' : 'none'
+  row.uploadMessage = ''
 }
 
 async function simulateSelected() {
@@ -1105,14 +1094,8 @@ function simTagType(status: SimStatus) {
   return 'info'
 }
 
-function uploadTagType(status: UploadStatus) {
-  if (status === 'done') return 'success'
-  if (status === 'failed') return 'danger'
-  return 'warning'
-}
-
 function uploadText(status: UploadStatus) {
-  return { none: '', uploading: '照片上传中', done: '照片已传', failed: '照片失败' }[status]
+  return status === 'armed' ? '完成后传照片' : ''
 }
 
 function simText(status: SimStatus) {

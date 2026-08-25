@@ -23,6 +23,7 @@ export interface TaskStartParams {
   appVersion?: string
   esbToken?: string
   autoTechnicianFlow?: boolean
+  uploadPhotos?: boolean
 }
 
 export interface TaskStartResult {

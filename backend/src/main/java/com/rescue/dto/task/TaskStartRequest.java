@@ -24,6 +24,7 @@ public class TaskStartRequest {
     private String esbToken;
 
     private Boolean autoTechnicianFlow;
+    private Boolean uploadPhotos;
 
     @Data
     public static class CoordPoint {

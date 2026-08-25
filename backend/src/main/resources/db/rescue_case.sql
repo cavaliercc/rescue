@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS rescue_task (
     route_points_json    TEXT          NOT NULL,
     logs_json            TEXT,
     auto_technician_flow BOOLEAN       DEFAULT FALSE,
+    upload_photos        BOOLEAN       DEFAULT FALSE,
     signed               BOOLEAN       DEFAULT FALSE,
     arrived              BOOLEAN       DEFAULT FALSE,
     started              BOOLEAN       DEFAULT FALSE,

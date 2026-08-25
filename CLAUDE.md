@@ -113,7 +113,9 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 
 `ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
 
-**Auto image upload**: for each required sample-image type (`requiredFlag=1` from `getRescueSampleImage`), `ExternalOrderController` picks a **random** file from the hardcoded container dir **`/app/photo`** and uploads it to `oms/caseFile/uploadImage`. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The `/app/photo` path only resolves inside Docker; running the backend natively needs the path adjusted or a symlink.
+**Auto image upload** lives in `CaseFileService`. For each required sample-image type (`requiredFlag=1` from `getRescueSampleImage`, currently 7 for `rescueCategory=1`/`rescueResult=36`) it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
+
+Two callers: `POST /api/external/caseFile/autoUpload` (manual, from 单任务模拟) and `TaskService.triggerComplete` when the task was started with `uploadPhotos=true` — the latter runs on `CaseFileService`'s own 2-thread executor so a 30 s upload never blocks the report scheduler. **Timing matters**: uploading the completion photo set while the case is only 技师已签收 has been observed to make the platform treat the case as complete and skip 到达/开始, so photos must go up *after* jisComplete, never during the run.
 
 `ExternalAuthController` (`/api/external/auth/*`) is a **server-side auto-login proxy** so the frontend rarely needs to hand-enter a token:
 - `POST /login` runs the external 3-step operator login (fetchVerifyCode → getPublicKey → `v2/login` with the password SM2-encrypted by `Sm2Util.encryptC1C3C2`) and caches the result per `loginName` for `token-ttl-minutes` (default 60). `POST /refresh` (or `forceRefresh=true`) forces a re-login. Verify code is fixed (`1234` in test).
@@ -131,7 +133,8 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 
 - **Persistence & restart**: `start`/`pause`/`resume`/`stop` and every report tick write status + `currentPointIndex` + serialized `logsJson`/`routePointsJson` to `rescue_task`. On boot, `@PostConstruct init()` reloads all rows with `status='running'` and reschedules them, so tasks survive a restart.
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
-- **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`).
+- **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度.
+- **Photo upload after completion**: `uploadPhotos=true` (column `rescue_task.upload_photos`) makes `triggerComplete` hand the case to `CaseFileService` once jisComplete succeeds. Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
 
 ### RescueCase Status Codes
 
@@ -189,11 +192,10 @@ table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟
 (令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
 then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
-→ `POST /api/task/start` → (启动后上传照片, on by default) `POST /api/external/caseFile/autoUpload` with the
-resolved workId, **awaited before the next row starts** — that call is slow (7 required photos for
-rescueCategory=1/rescueResult=36, and the backend sleeps 3 s before each, so ~30-40 s per order; the frontend
-timeout is 180 s for it). A failed upload marks only that row (照片失败 + reason) and leaves the already-running
-simulation alone. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
+→ `POST /api/task/start` (carrying `uploadPhotos` from the 完成后上传照片 switch, on by default). The photos
+themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
+and the case is never completed early by an out-of-order upload. The row just shows a 完成后传照片 marker; the
+upload's outcome shows up in the backend log (`[photo] …`). `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
 The 模拟 column shows 准备中/模拟中/启动失败 + taskId; progress is then watched on 任务管理. Dialog defaults are
 seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
 
