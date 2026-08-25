@@ -41,6 +41,12 @@ const router = createRouter({
           component: () => import('@/views/order/OrderView.vue'),
         },
         {
+          path: 'order-multi',
+          name: 'MultiOrder',
+          meta: { title: '多订单发起' },
+          component: () => import('@/views/order/MultiOrderView.vue'),
+        },
+        {
           path: 'order-query',
           name: 'OrderQuery',
           meta: { title: '订单查询' },

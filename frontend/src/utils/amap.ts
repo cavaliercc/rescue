@@ -52,7 +52,7 @@ export interface AmapRouteResult {
   duration: number
 }
 
-function haversineMeters(lon1: number, lat1: number, lon2: number, lat2: number): number {
+export function haversineMeters(lon1: number, lat1: number, lon2: number, lat2: number): number {
   const R = 6371000
   const toRad = (d: number) => (d * Math.PI) / 180
   const dLat = toRad(lat2 - lat1)
@@ -135,4 +135,110 @@ export async function planDrivingRoute(
     distance: parseInt(path.distance),
     duration: parseInt(path.duration),
   }
+}
+
+// ── 行政区 / 逆地理编码 / 坐标推算（多订单发起用） ──────────────────
+
+function serviceKey(): string {
+  const key = import.meta.env.VITE_AMAP_SERVICE_KEY || import.meta.env.VITE_AMAP_KEY
+  if (!key) throw new Error('请在 .env 中配置 VITE_AMAP_SERVICE_KEY')
+  return key
+}
+
+/** 高德对空字段返回 []，统一压成字符串 */
+function amapStr(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return ''
+  return v == null ? '' : String(v)
+}
+
+export interface DistrictNode {
+  name: string
+  adcode: string
+  level: string
+  center: { lon: string; lat: string }
+  children: DistrictNode[]
+}
+
+function toDistrictNode(raw: any): DistrictNode {
+  const [lon = '', lat = ''] = amapStr(raw.center).split(',')
+  return {
+    name: amapStr(raw.name),
+    adcode: amapStr(raw.adcode),
+    level: amapStr(raw.level),
+    center: { lon, lat },
+    children: Array.isArray(raw.districts) ? raw.districts.map(toDistrictNode) : [],
+  }
+}
+
+/**
+ * 行政区查询。keywords 传空取全国，subdistrict 控制下钻层级。
+ * 返回匹配节点本身（含 children），例：fetchDistrict('江苏省') → 省节点 + 13 个地市。
+ */
+export async function fetchDistrict(keywords = '', subdistrict = 1): Promise<DistrictNode | null> {
+  const url =
+    `https://restapi.amap.com/v3/config/district?key=${serviceKey()}` +
+    `&keywords=${encodeURIComponent(keywords)}&subdistrict=${subdistrict}&extensions=base`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('行政区查询请求失败')
+  const data = await res.json()
+  if (data.status !== '1') throw new Error(data.info || '行政区查询失败')
+  const first = data.districts?.[0]
+  return first ? toDistrictNode(first) : null
+}
+
+export interface RegeoResult {
+  address: string
+  adcode: string
+  province: string
+  city: string
+  district: string
+}
+
+/** 逆地理编码：坐标 → 结构化地址（adcode 即县区代码） */
+export async function regeoPoint(lon: string, lat: string): Promise<RegeoResult | null> {
+  const url =
+    `https://restapi.amap.com/v3/geocode/regeo?key=${serviceKey()}` +
+    `&location=${lon},${lat}&extensions=base&radius=1000&output=JSON`
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('逆地理编码请求失败')
+  const data = await res.json()
+  if (data.status !== '1') throw new Error(data.info || '逆地理编码失败')
+
+  const regeo = data.regeocode
+  const address = amapStr(regeo?.formatted_address)
+  const comp = regeo?.addressComponent
+  if (!address || !comp) return null
+
+  return {
+    address,
+    adcode: amapStr(comp.adcode),
+    province: amapStr(comp.province),
+    city: amapStr(comp.city) || amapStr(comp.province),
+    district: amapStr(comp.district),
+  }
+}
+
+/** 从起点按方位角（0=正北，顺时针）推算 distanceMeters 外的坐标 */
+export function offsetPoint(
+  lon: string,
+  lat: string,
+  distanceMeters: number,
+  bearingDeg: number,
+): { lon: string; lat: string } {
+  const rad = (bearingDeg * Math.PI) / 180
+  const lat0 = parseFloat(lat)
+  const lon0 = parseFloat(lon)
+  const dLat = (distanceMeters * Math.cos(rad)) / 111320
+  const dLon = (distanceMeters * Math.sin(rad)) / (111320 * Math.cos((lat0 * Math.PI) / 180))
+  return { lon: (lon0 + dLon).toFixed(6), lat: (lat0 + dLat).toFixed(6) }
+}
+
+/** 在以 center 为圆心、radiusMeters 为半径的圆内均匀取一个随机点 */
+export function randomPointInCircle(
+  center: { lon: string; lat: string },
+  radiusMeters: number,
+): { lon: string; lat: string } {
+  const distance = radiusMeters * Math.sqrt(Math.random())
+  return offsetPoint(center.lon, center.lat, distance, Math.random() * 360)
 }

@@ -82,55 +82,14 @@
           <el-col :span="12">
             <el-form-item label="救援类型" prop="rescueType">
               <el-select v-model="form.rescueType" class="w-full" placeholder="请选择救援类型">
-                <el-option :value="0" label="0 - 事故" />
-                <el-option :value="1" label="1 - 故障" />
+                <el-option v-for="t in RESCUE_TYPES" :key="t.value" :value="t.value" :label="t.label" />
               </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="救援项目" prop="rescueCategory">
               <el-select v-model="form.rescueCategory" class="w-full" placeholder="请选择救援项目" filterable>
-                <el-option :value="1"  label="1 - 拖车" />
-                <el-option :value="2"  label="2 - 换胎" />
-                <el-option :value="3"  label="3 - 搭电" />
-                <el-option :value="4"  label="4 - 困境救援" />
-                <el-option :value="5"  label="5 - 特殊困境救援" />
-                <el-option :value="6"  label="6 - 车库牵引" />
-                <el-option :value="7"  label="7 - 简单困境" />
-                <el-option :value="8"  label="8 - 送油" />
-                <el-option :value="9"  label="9 - 特殊救援" />
-                <el-option :value="10" label="10 - 加小轮" />
-                <el-option :value="11" label="11 - 拖车+加小轮" />
-                <el-option :value="12" label="12 - 地库+加小轮" />
-                <el-option :value="13" label="13 - 困境+拖车" />
-                <el-option :value="14" label="14 - 地库+拖车" />
-                <el-option :value="15" label="15 - 拖车无油无电" />
-                <el-option :value="16" label="16 - 充气" />
-                <el-option :value="17" label="17 - 加车衣" />
-                <el-option :value="18" label="18 - 送水" />
-                <el-option :value="19" label="19 - 备用钥匙取送" />
-                <el-option :value="20" label="20 - 小修" />
-                <el-option :value="21" label="21 - 送防冻液" />
-                <el-option :value="22" label="22 - 拖车+搭电" />
-                <el-option :value="23" label="23 - 新能源车充电" />
-                <el-option :value="24" label="24 - 简单困境+拖车" />
-                <el-option :value="25" label="25 - 代客充电" />
-                <el-option :value="26" label="26 - 拖车充电" />
-                <el-option :value="31" label="31 - 吊车" />
-                <el-option :value="32" label="32 - 现场救援(平安)" />
-                <el-option :value="33" label="33 - 拖车+吊车" />
-                <el-option :value="34" label="34 - 大灾救援" />
-                <el-option :value="35" label="35 - 叉车" />
-                <el-option :value="36" label="36 - 拖拉机/牵引车" />
-                <el-option :value="37" label="37 - 勾车" />
-                <el-option :value="41" label="41 - 使用灭火器" />
-                <el-option :value="42" label="42 - 下水穿绳(非冬季)" />
-                <el-option :value="43" label="43 - 潜水穿绳(非冬季)" />
-                <el-option :value="44" label="44 - 使用重型托架" />
-                <el-option :value="45" label="45 - 等候费用" />
-                <el-option :value="56" label="56 - 城市住宿关怀" />
-                <el-option :value="61" label="61 - 车辆定期保养" />
-                <el-option :value="65" label="65 - 货车救援" />
+                <el-option v-for="c in RESCUE_CATEGORIES" :key="c.value" :value="c.value" :label="c.label" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -299,6 +258,7 @@ import { Search, CircleCheck } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
 import type { CreateOrderRequest } from '@/types/task'
 import { geocodeAddress } from '@/utils/amap'
+import { RESCUE_TYPES, RESCUE_CATEGORIES } from '@/constants/rescue'
 import { useHandoffStore } from '@/stores/handoff'
 
 const handoff = useHandoffStore()

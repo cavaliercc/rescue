@@ -61,17 +61,21 @@ controller/  → REST endpoints (see API Routes below)
 ```
 src/api/     → http.ts (axios instance) + per-feature modules (auth.ts, task.ts, routes.ts)
 src/stores/  → Pinia stores (auth.ts manages token + user state)
-src/router/  → Vue Router (no per-route guard; auth is enforced by 401→redirect in axios interceptor)
+src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welcome`; see Router note)
 src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
-src/views/   → dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
+src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
+              dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskLogsModal.vue;
-              order/OrderView.vue, OrderQueryView.vue, TaskCreateView.vue, SupplierAccountView.vue
+              order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
+              OrderQueryView.vue, SupplierAccountView.vue
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
+src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
-src/utils/   → amap.ts (AMap JS API loader)
+src/utils/   → amap.ts (AMap JS API loader, geocode/regeo/district/driving-route helpers),
+              mock.ts (random plate/name/phone + city→plate-prefix table for batch order creation)
 ```
 
-**Router note**: `router/index.ts` has no `/login` route or per-route guard — all routes render under `MainLayout`. `LoginView.vue` still exists but is unrouted; the axios 401 interceptor's redirect to `/login` therefore falls through to the catch-all → `/`.
+**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route — `LoginView.vue` still exists but is unrouted, so the axios 401 redirect to `/login` falls through to the catch-all → `/` → `/welcome`.
 
 The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, unwraps `ApiResponse.data`, shows Element Plus error messages on failure, and redirects to `/login` on 401.
 
@@ -145,6 +149,28 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 2. Token stored in `localStorage` and Pinia `authStore`
 3. All subsequent requests attach token via axios request interceptor
 4. 401 response → `authStore.logout()` + redirect to `/login`
+
+### 多订单发起 (MultiOrderView, `/order-multi`)
+
+Batch version of 订单发起: pick a 地市 + 条数 + 里程 and it generates that many orders with
+auto-filled rescue addresses and destinations, then submits them one by one. All generation runs
+in the browser against the AMap **web service** key (`VITE_AMAP_SERVICE_KEY`) — no backend change;
+submission reuses `POST /api/external/order/create` per row.
+
+Per row:
+1. **救援地址** — random point inside `撒点半径` (default 10 km) of the selected city's center, then
+   `regeo` → real formatted address + `adcode`, which becomes `rescueCountyCode`. Retries up to 4 points.
+2. **目的地** — target km = `里程` × (1 ± `里程浮动`). Starts from a straight-line offset of
+   `target / 1.3` on a random bearing, then calls driving-route planning and rescales until the actual
+   driving distance is within ±15% of target (max 4 tries, keeps the closest; a bearing with no drivable
+   route is rotated away). The displayed 里程 is the **driving** distance, not straight-line.
+3. **车主信息** — `随机车主信息` on (default) gives each row its own random plate/name/phone; the plate prefix comes
+   from `utils/mock.ts`'s city table (苏A/浙B/…, fallback 省简称+A) and stays editable. Off = fixed form values.
+
+Preview-then-submit: rows land in a table (per-row 重新生成 / 删除), then 提交 sends them sequentially with
+`发单间隔` between calls; each row shows 成功/失败 + caseId, failed rows can be re-submitted. Generation and
+submission both honour the 停止 button. Conditions (not the city, which depends on lazy-loaded district data)
+persist to `localStorage.multiOrderCond`.
 
 ### Two-Token Pattern (Frontend)
 

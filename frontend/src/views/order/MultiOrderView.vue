@@ -1,0 +1,784 @@
+<template>
+  <div class="mo">
+    <!-- 页头 -->
+    <div class="mo-head">
+      <div>
+        <span class="rc-eyebrow">SOS ORDER · 批量建单</span>
+        <h2 class="mo-title">多订单发起</h2>
+      </div>
+      <div class="mo-head-right">
+        <el-tag v-if="autoToken" type="success" size="small">ESB Token 已获取</el-tag>
+        <el-tag v-else-if="tokenLoading" type="info" size="small">Token 获取中…</el-tag>
+        <el-tag v-else type="danger" size="small">Token 未获取</el-tag>
+        <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
+      </div>
+    </div>
+
+    <!-- 生成条件 -->
+    <div class="rc-card mo-cond">
+      <div class="mo-cond-head">
+        <div class="rc-panel-title">
+          生成条件 <span class="rc-sub">按地市随机撒点生成救援地址，再按里程反推目的地</span>
+        </div>
+        <el-button link size="small" @click="condCollapsed = !condCollapsed">
+          {{ condCollapsed ? '展开条件' : '收起条件' }}
+        </el-button>
+      </div>
+
+      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px" size="default">
+        <div v-show="!condCollapsed">
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="地市" prop="cityPath">
+                <el-cascader
+                  v-model="form.cityPath"
+                  :props="cityProps"
+                  class="w-full"
+                  placeholder="选择省 / 地市"
+                  filterable
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="条数" prop="count">
+                <el-input-number v-model="form.count" :min="1" :max="200" controls-position="right" class="w-full" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="撒点半径(km)">
+                <el-input-number v-model="form.spreadKm" :min="1" :max="80" :step="1" controls-position="right" class="w-full" />
+              </el-form-item>
+            </el-col>
+
+            <el-col :span="8">
+              <el-form-item label="里程(km)" prop="mileageKm">
+                <el-input-number
+                  v-model="form.mileageKm"
+                  :min="0.5" :max="500" :step="1" :precision="1"
+                  :disabled="!form.withDest"
+                  controls-position="right" class="w-full"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="里程浮动(±%)">
+                <el-input-number
+                  v-model="form.mileageJitter"
+                  :min="0" :max="50" :step="5"
+                  :disabled="!form.withDest"
+                  controls-position="right" class="w-full"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="生成目的地">
+                <el-switch v-model="form.withDest" />
+                <span class="mo-hint">{{ form.withDest ? '按驾车里程校正目的地' : '仅生成救援地址' }}</span>
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-divider content-position="left">救援信息</el-divider>
+
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="救援类型" prop="rescueType">
+                <el-select v-model="form.rescueType" class="w-full">
+                  <el-option v-for="t in RESCUE_TYPES" :key="t.value" :value="t.value" :label="t.label" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="救援项目" prop="rescueCategory">
+                <el-select v-model="form.rescueCategory" class="w-full" filterable>
+                  <el-option v-for="c in RESCUE_CATEGORIES" :key="c.value" :value="c.value" :label="c.label" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="故障描述">
+                <el-input v-model="form.malfunctionDesc" placeholder="例：启动不了" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="备注">
+                <el-input v-model="form.remark" placeholder="备注（选填）" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-divider content-position="left">车主信息</el-divider>
+
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="随机车主信息">
+                <el-switch v-model="form.randomOwner" />
+                <span class="mo-hint">{{ form.randomOwner ? '每单随机车牌 / 姓名 / 手机' : '所有订单使用固定值' }}</span>
+              </el-form-item>
+            </el-col>
+            <template v-if="form.randomOwner">
+              <el-col :span="8">
+                <el-form-item label="车牌前缀">
+                  <el-input v-model="form.platePrefix" placeholder="例：苏A（按地市自动带出）" />
+                </el-form-item>
+              </el-col>
+            </template>
+            <template v-else>
+              <el-col :span="8">
+                <el-form-item label="车牌号" prop="vehNo">
+                  <el-input v-model="form.vehNo" placeholder="例：苏AB0065" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="用户姓名" prop="userName">
+                  <el-input v-model="form.userName" placeholder="用户姓名" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="8">
+                <el-form-item label="用户手机" prop="userPhone">
+                  <el-input v-model="form.userPhone" placeholder="手机号" />
+                </el-form-item>
+              </el-col>
+            </template>
+            <el-col :span="8">
+              <el-form-item label="车型代码">
+                <el-input v-model="form.carKindCode" placeholder="例：A" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="座位数">
+                <el-input-number v-model="form.seatCount" :min="1" :max="99" controls-position="right" class="w-full" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+          <el-divider content-position="left">机构信息</el-divider>
+
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="来源机构ID" prop="caseFromOrgId">
+                <el-input-number v-model="form.caseFromOrgId" controls-position="right" class="w-full" placeholder="例：1069" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="自动分配机构ID">
+                <el-input-number v-model="form.autoAssignToOrgId" controls-position="right" class="w-full" placeholder="例：1057" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="发单间隔(ms)">
+                <el-input-number v-model="form.sendIntervalMs" :min="0" :max="10000" :step="200" controls-position="right" class="w-full" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
+        </div>
+
+        <el-form-item>
+          <el-button type="primary" :loading="generating" @click="generatePreview">生成预览</el-button>
+          <el-button v-if="generating || submitting" type="danger" plain @click="aborted = true">停止</el-button>
+          <el-button :disabled="generating || submitting" @click="resetAll">重置</el-button>
+        </el-form-item>
+
+        <el-progress
+          v-if="generating || submitting"
+          :percentage="progressPercent"
+          :status="aborted ? 'exception' : undefined"
+          :stroke-width="10"
+        >
+          <span class="rc-mono">{{ progress.done }} / {{ progress.total }}</span>
+        </el-progress>
+      </el-form>
+    </div>
+
+    <!-- 预览 & 发单 -->
+    <div ref="tableCardRef" class="rc-card mo-table-card">
+      <div class="mo-table-head">
+        <div class="rc-panel-title">待发列表</div>
+        <div class="mo-table-actions">
+          <span class="rc-badge rc-badge--idle"><span class="rc-dot"></span>待发 {{ stat.pending }}</span>
+          <span class="rc-badge rc-badge--running"><span class="rc-dot"></span>成功 {{ stat.ok }}</span>
+          <span class="rc-badge rc-badge--danger"><span class="rc-dot"></span>失败 {{ stat.fail }}</span>
+          <el-button
+            type="primary" size="small"
+            :loading="submitting"
+            :disabled="generating || !stat.sendable"
+            @click="submitAll"
+          >
+            提交 {{ stat.sendable }} 单
+          </el-button>
+          <el-button size="small" :disabled="!stat.ok" @click="copyCaseIds">复制订单号</el-button>
+          <el-button size="small" :disabled="!rows.length || generating || submitting" @click="rows = []">清空</el-button>
+        </div>
+      </div>
+
+      <el-table :data="rows" border stripe size="small" style="flex: 1" max-height="480">
+        <el-table-column type="index" width="50" />
+        <el-table-column prop="vehNo" label="车牌号" width="100" />
+        <el-table-column prop="userName" label="用户" width="80" />
+        <el-table-column prop="userPhone" label="手机" width="115" />
+        <el-table-column label="救援地址" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div>{{ row.rescueAddress }}</div>
+            <div class="mo-sub rc-mono">{{ row.rescueCountyCode }} · {{ row.rescueLon }},{{ row.rescueLat }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="目的地" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <template v-if="row.expdestAddress">
+              <div>{{ row.expdestAddress }}</div>
+              <div class="mo-sub rc-mono">{{ row.expdestCountyCode }} · {{ row.expdestLon }},{{ row.expdestLat }}</div>
+            </template>
+            <span v-else class="mo-sub">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="里程" width="90" align="right">
+          <template #default="{ row }">
+            <span v-if="row.distanceKm" class="rc-mono">{{ row.distanceKm.toFixed(1) }} km</span>
+            <span v-else class="mo-sub">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="订单号 / 说明" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.caseId" class="rc-mono">{{ row.caseId }}</span>
+            <span v-else class="mo-sub">{{ row.message || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="170" fixed="right">
+          <template #default="{ $index }">
+            <el-button
+              link size="small" type="primary"
+              :disabled="generating || submitting"
+              @click="regenerateRow($index)"
+            >重新生成</el-button>
+            <el-button
+              link size="small" type="danger"
+              :disabled="generating || submitting"
+              @click="rows.splice($index, 1)"
+            >删除</el-button>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <el-empty description="先填生成条件，再点「生成预览」" :image-size="60" />
+        </template>
+      </el-table>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
+import type { CascaderProps, FormInstance, FormRules } from 'element-plus'
+import { ElMessage } from 'element-plus'
+import { taskApi } from '@/api/task'
+import type { CreateOrderRequest } from '@/types/task'
+import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
+import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
+import {
+  fetchDistrict,
+  regeoPoint,
+  offsetPoint,
+  randomPointInCircle,
+  planDrivingRoute,
+  type DistrictNode,
+} from '@/utils/amap'
+
+/** 高德 Web 服务有 QPS 限制，连续调用之间留个间隔 */
+const AMAP_GAP_MS = 120
+/** 驾车里程与直线距离的经验比值，用于给目的地推算一个起始直线距离 */
+const ROAD_FACTOR = 1.3
+/** 驾车里程与目标里程的允许偏差 */
+const MILEAGE_TOLERANCE = 0.15
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+type RowStatus = 'pending' | 'sending' | 'ok' | 'fail'
+
+interface PreviewRow {
+  vehNo: string
+  userName: string
+  userPhone: string
+  rescueAddress: string
+  rescueCountyCode: string
+  rescueLon: string
+  rescueLat: string
+  expdestAddress: string
+  expdestCountyCode: string
+  expdestLon: string
+  expdestLat: string
+  distanceKm: number
+  status: RowStatus
+  caseId: string
+  message: string
+}
+
+const COND_KEY = 'multiOrderCond'
+
+const formRef = ref<FormInstance>()
+const rows = ref<PreviewRow[]>([])
+const tableCardRef = ref<HTMLElement>()
+const condCollapsed = ref(false)
+const generating = ref(false)
+const submitting = ref(false)
+const aborted = ref(false)
+const progress = reactive({ done: 0, total: 0 })
+
+const form = reactive({
+  cityPath: [] as string[],
+  count: 5,
+  spreadKm: 10,
+  withDest: true,
+  mileageKm: 15,
+  mileageJitter: 10,
+  rescueType: 1,
+  rescueCategory: 1,
+  malfunctionDesc: '启动不了',
+  remark: '',
+  randomOwner: true,
+  platePrefix: '',
+  vehNo: '',
+  userName: '',
+  userPhone: '',
+  carKindCode: 'A',
+  seatCount: 5,
+  caseFromOrgId: undefined as number | undefined,
+  autoAssignToOrgId: undefined as number | undefined,
+  sendIntervalMs: 800,
+})
+
+const rules: FormRules = {
+  cityPath: [{ required: true, message: '请选择地市', trigger: 'change' }],
+  count: [{ required: true, message: '请填写条数', trigger: 'blur' }],
+  mileageKm: [{ required: true, message: '请填写里程', trigger: 'blur' }],
+  caseFromOrgId: [{ required: true, message: '请输入来源机构ID', trigger: 'blur' }],
+  vehNo: [{ required: true, message: '请输入车牌号', trigger: 'blur' }],
+  userName: [{ required: true, message: '请输入用户姓名', trigger: 'blur' }],
+  userPhone: [{ required: true, message: '请输入用户手机', trigger: 'blur' }],
+}
+
+// ── 地市级联（高德行政区，懒加载：省 → 地市） ──────────────────────
+
+const districtCache = new Map<string, DistrictNode>()
+
+const cityProps: CascaderProps = {
+  lazy: true,
+  async lazyLoad(node, resolve) {
+    try {
+      if (node.level === 0) {
+        const china = await fetchDistrict('', 1)
+        const provinces = (china?.children ?? []).filter((d) => d.adcode)
+        provinces.forEach((p) => districtCache.set(p.adcode, p))
+        resolve(provinces.map((p) => ({ value: p.adcode, label: p.name, leaf: false })))
+        return
+      }
+      const province = districtCache.get(String(node.value))
+      const detail = await fetchDistrict(province?.name || String(node.label), 1)
+      // 直辖市下一级是市辖区，同样当作「地市」用
+      const cities = (detail?.children ?? []).filter((d) => d.adcode && d.center.lon)
+      cities.forEach((c) => districtCache.set(c.adcode, c))
+      resolve(cities.map((c) => ({ value: c.adcode, label: c.name, leaf: true })))
+    } catch (e) {
+      ElMessage.error(e instanceof Error ? e.message : '行政区加载失败')
+      resolve([])
+    }
+  },
+}
+
+const selectedCity = computed(() =>
+  form.cityPath.length === 2 ? districtCache.get(form.cityPath[1]) : undefined,
+)
+const selectedProvince = computed(() =>
+  form.cityPath.length ? districtCache.get(form.cityPath[0]) : undefined,
+)
+
+// 选定地市后带出车牌前缀（可手动改写）
+watch(
+  () => form.cityPath.join('/'),
+  () => {
+    const prefix = platePrefixOf(selectedProvince.value?.name ?? '', selectedCity.value?.name ?? '')
+    if (prefix) form.platePrefix = prefix
+  },
+)
+
+// 换救援项目时按「是否拖吊类」自动切换目的地开关（恢复本地条件的那一次不算）
+const condReady = ref(false)
+watch(
+  () => form.rescueCategory,
+  (category) => {
+    if (condReady.value) form.withDest = CATEGORIES_NEED_DEST.has(category)
+  },
+)
+
+// ── ESB Token ────────────────────────────────────────────────────
+
+const autoToken = ref('')
+const tokenLoading = ref(false)
+
+async function fetchToken(force = false) {
+  tokenLoading.value = true
+  try {
+    const res = force ? await taskApi.refreshToken() : await taskApi.autoLogin()
+    autoToken.value = res.token
+  } catch {
+    autoToken.value = ''
+    ElMessage.error('ESB Token 自动获取失败')
+  } finally {
+    tokenLoading.value = false
+  }
+}
+
+// ── 生成 ─────────────────────────────────────────────────────────
+
+function emptyRow(): PreviewRow {
+  return {
+    vehNo: '', userName: '', userPhone: '',
+    rescueAddress: '', rescueCountyCode: '', rescueLon: '', rescueLat: '',
+    expdestAddress: '', expdestCountyCode: '', expdestLon: '', expdestLat: '',
+    distanceKm: 0, status: 'pending', caseId: '', message: '',
+  }
+}
+
+function ownerOf(): Pick<PreviewRow, 'vehNo' | 'userName' | 'userPhone'> {
+  if (!form.randomOwner) {
+    return { vehNo: form.vehNo, userName: form.userName, userPhone: form.userPhone }
+  }
+  return {
+    vehNo: randomPlate(form.platePrefix),
+    userName: randomName(),
+    userPhone: randomPhone(),
+  }
+}
+
+/** 在地市范围内随机撒点，逆地理编码拿到真实地址 + 县区代码 */
+async function pickRescuePoint(city: DistrictNode) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const point = randomPointInCircle(city.center, form.spreadKm * 1000)
+    const geo = await regeoPoint(point.lon, point.lat)
+    await sleep(AMAP_GAP_MS)
+    if (geo?.address && geo.adcode) return { point, geo }
+  }
+  throw new Error('救援地址生成失败：该范围逆地理编码无结果，可调小撒点半径后重试')
+}
+
+/** 从救援点按目标里程反推目的地，用驾车路径规划校正到 ±15% 以内 */
+async function pickDestination(origin: { lon: string; lat: string }, targetKm: number) {
+  let straightMeters = (targetKm * 1000) / ROAD_FACTOR
+  let bearing = Math.random() * 360
+  let best: { point: { lon: string; lat: string }; km: number } | null = null
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const candidate = offsetPoint(origin.lon, origin.lat, straightMeters, bearing)
+    let actualKm: number
+    try {
+      const route = await planDrivingRoute(origin, candidate)
+      actualKm = route.distance / 1000
+    } catch {
+      // 该方向无可行驾车路线（跨江、越界等），换个方位角再试
+      bearing = (bearing + 90 + Math.random() * 90) % 360
+      await sleep(AMAP_GAP_MS)
+      continue
+    }
+    await sleep(AMAP_GAP_MS)
+
+    if (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm)) {
+      best = { point: candidate, km: actualKm }
+    }
+    if (Math.abs(actualKm - targetKm) / targetKm <= MILEAGE_TOLERANCE) break
+
+    const ratio = Math.min(Math.max(targetKm / actualKm, 0.3), 3)
+    straightMeters = Math.max(300, straightMeters * ratio)
+  }
+
+  if (!best) throw new Error('目的地生成失败：该起点四个方向都规划不出驾车路线')
+
+  const geo = await regeoPoint(best.point.lon, best.point.lat)
+  await sleep(AMAP_GAP_MS)
+  if (!geo?.address || !geo.adcode) throw new Error('目的地生成失败：逆地理编码无结果')
+
+  return { point: best.point, km: best.km, geo }
+}
+
+async function buildRow(city: DistrictNode): Promise<PreviewRow> {
+  const row = { ...emptyRow(), ...ownerOf() }
+
+  const rescue = await pickRescuePoint(city)
+  row.rescueAddress = rescue.geo.address
+  row.rescueCountyCode = rescue.geo.adcode
+  row.rescueLon = rescue.point.lon
+  row.rescueLat = rescue.point.lat
+
+  if (form.withDest) {
+    const jitter = ((Math.random() * 2 - 1) * form.mileageJitter) / 100
+    const targetKm = Math.max(0.5, form.mileageKm * (1 + jitter))
+    const dest = await pickDestination(rescue.point, targetKm)
+    row.expdestAddress = dest.geo.address
+    row.expdestCountyCode = dest.geo.adcode
+    row.expdestLon = dest.point.lon
+    row.expdestLat = dest.point.lat
+    row.distanceKm = dest.km
+  }
+
+  return row
+}
+
+async function generatePreview() {
+  const valid = await formRef.value?.validate().catch(() => false)
+  if (!valid) return
+
+  const city = selectedCity.value
+  if (!city?.center.lon) {
+    ElMessage.warning('地市数据未就绪，请重新选择地市')
+    return
+  }
+
+  generating.value = true
+  aborted.value = false
+  progress.done = 0
+  progress.total = form.count
+  rows.value = []
+  saveCond()
+
+  let failed = 0
+  try {
+    for (let i = 0; i < form.count; i++) {
+      if (aborted.value) break
+      try {
+        rows.value.push(await buildRow(city))
+      } catch (e) {
+        failed++
+        const row = { ...emptyRow(), ...ownerOf() }
+        row.status = 'fail'
+        row.message = e instanceof Error ? e.message : String(e)
+        rows.value.push(row)
+      }
+      progress.done = i + 1
+    }
+  } finally {
+    generating.value = false
+  }
+
+  if (rows.value.length) {
+    condCollapsed.value = true
+    await nextTick()
+    tableCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  if (aborted.value) ElMessage.warning(`已停止，生成 ${rows.value.length} 条`)
+  else if (failed) ElMessage.warning(`生成完成，其中 ${failed} 条失败，可逐行「重新生成」`)
+  else ElMessage.success(`已生成 ${rows.value.length} 条待发订单`)
+}
+
+async function regenerateRow(index: number) {
+  const city = selectedCity.value
+  if (!city?.center.lon) {
+    ElMessage.warning('请先选择地市')
+    return
+  }
+  generating.value = true
+  progress.done = 0
+  progress.total = 1
+  try {
+    rows.value[index] = await buildRow(city)
+    progress.done = 1
+  } catch (e) {
+    const row = rows.value[index]
+    row.status = 'fail'
+    row.message = e instanceof Error ? e.message : String(e)
+  } finally {
+    generating.value = false
+  }
+}
+
+// ── 发单 ─────────────────────────────────────────────────────────
+
+/** 从建单返回中提取生成的订单号（caseId），兼容对象/字符串等形态 */
+function extractCaseId(data: unknown): string {
+  if (data == null) return ''
+  if (typeof data === 'string' || typeof data === 'number') return String(data)
+  if (typeof data === 'object') {
+    const o = data as Record<string, unknown>
+    const v = o.caseId ?? o.caseNo ?? o.orderNo ?? o.orderId ?? o.id
+    return v == null ? '' : String(v)
+  }
+  return ''
+}
+
+function bodyOf(row: PreviewRow): CreateOrderRequest {
+  return {
+    caseFromOrgId: form.caseFromOrgId!,
+    additionalOrderFlag: 0,
+    rescueType: form.rescueType,
+    rescueCategory: form.rescueCategory,
+    isDragFloor: 0,
+    userName: row.userName,
+    userPhone: Number(row.userPhone),
+    callInPhone: Number(row.userPhone),
+    userType: '0',
+    userVehInfoFromFlag: 1,
+    ...(form.malfunctionDesc && { malfunctionDesc: form.malfunctionDesc }),
+    ...(form.remark && { remark: form.remark }),
+    rescueCountyCode: row.rescueCountyCode,
+    rescueAddress: row.rescueAddress,
+    rescueLon: row.rescueLon,
+    rescueLat: row.rescueLat,
+    ...(row.expdestAddress && {
+      expdestCountyCode: row.expdestCountyCode,
+      expdestAddress: row.expdestAddress,
+      expdestLon: row.expdestLon,
+      expdestLat: row.expdestLat,
+    }),
+    vehNo: row.vehNo,
+    ...(form.carKindCode && { carKindCode: form.carKindCode }),
+    seatCount: form.seatCount,
+    ...(form.autoAssignToOrgId && { autoAssignToOrgId: form.autoAssignToOrgId }),
+  }
+}
+
+async function submitAll() {
+  if (!form.caseFromOrgId) {
+    ElMessage.warning('请先填写来源机构ID')
+    return
+  }
+  if (!autoToken.value) {
+    ElMessage.warning('ESB Token 未获取，请点击「重新获取」')
+    return
+  }
+  const targets = rows.value.filter(sendable)
+  if (!targets.length) {
+    ElMessage.warning('没有可提交的订单')
+    return
+  }
+
+  submitting.value = true
+  aborted.value = false
+  progress.done = 0
+  progress.total = targets.length
+
+  let ok = 0
+  let fail = 0
+  try {
+    for (const row of targets) {
+      if (aborted.value) break
+      row.status = 'sending'
+      row.message = ''
+      try {
+        const data = await taskApi.createOrder(bodyOf(row), autoToken.value)
+        row.caseId = extractCaseId(data)
+        row.status = 'ok'
+        row.message = row.caseId ? '' : '已提交，但返回中没有订单号'
+        ok++
+      } catch (e) {
+        row.status = 'fail'
+        row.message = e instanceof Error ? e.message : String(e)
+        fail++
+      }
+      progress.done++
+      if (form.sendIntervalMs > 0) await sleep(form.sendIntervalMs)
+    }
+  } finally {
+    submitting.value = false
+  }
+
+  const tail = aborted.value ? '（已中止）' : ''
+  if (fail) ElMessage.warning(`发单完成${tail}：成功 ${ok} 单，失败 ${fail} 单`)
+  else ElMessage.success(`发单完成${tail}：成功 ${ok} 单`)
+}
+
+async function copyCaseIds() {
+  const ids = rows.value.filter((r) => r.caseId).map((r) => r.caseId)
+  if (!ids.length) return
+  try {
+    await navigator.clipboard.writeText(ids.join('\n'))
+    ElMessage.success(`已复制 ${ids.length} 个订单号`)
+  } catch {
+    ElMessage.error('复制失败，请手动选择复制')
+  }
+}
+
+// ── 统计 / 杂项 ──────────────────────────────────────────────────
+
+/** 可提交：已生成出地址、且尚未提交成功（失败的可重发） */
+function sendable(row: PreviewRow): boolean {
+  return !!row.rescueAddress && (row.status === 'pending' || row.status === 'fail')
+}
+
+const stat = computed(() => {
+  const list = rows.value
+  return {
+    pending: list.filter((r) => r.status === 'pending').length,
+    ok: list.filter((r) => r.status === 'ok').length,
+    fail: list.filter((r) => r.status === 'fail').length,
+    sendable: list.filter(sendable).length,
+  }
+})
+
+const progressPercent = computed(() =>
+  progress.total ? Math.round((progress.done / progress.total) * 100) : 0,
+)
+
+function statusType(status: RowStatus) {
+  if (status === 'ok') return 'success'
+  if (status === 'fail') return 'danger'
+  if (status === 'sending') return 'warning'
+  return 'info'
+}
+
+function statusText(status: RowStatus) {
+  return { pending: '待发', sending: '发送中', ok: '成功', fail: '失败' }[status]
+}
+
+function resetAll() {
+  rows.value = []
+  progress.done = 0
+  progress.total = 0
+  ElMessage.success('已清空预览，条件保留')
+}
+
+function saveCond() {
+  localStorage.setItem(COND_KEY, JSON.stringify(form))
+}
+
+function loadCond() {
+  try {
+    const raw = localStorage.getItem(COND_KEY)
+    if (!raw) return
+    const saved = JSON.parse(raw) as Partial<typeof form>
+    // 地市依赖懒加载出来的行政区缓存，刷新后无法直接还原，需重新选择
+    delete saved.cityPath
+    Object.assign(form, saved)
+  } catch {}
+}
+
+onMounted(async () => {
+  loadCond()
+  await nextTick()
+  condReady.value = true
+  if (!autoToken.value) fetchToken()
+})
+</script>
+
+<style scoped>
+.mo { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; }
+.mo-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.mo-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+.mo-head-right { display: flex; align-items: center; gap: 8px; }
+
+.mo-cond { padding: 18px 20px; }
+.mo-cond-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.mo-cond :deep(.el-form-item) { margin-bottom: 14px; }
+.mo-hint { margin-left: 10px; font-size: 12px; color: var(--rc-text-3); }
+
+.mo-table-card { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.mo-table-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 18px; border-bottom: 1px solid var(--rc-border);
+}
+.mo-table-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mo-table-card :deep(.el-table) { flex: 1; }
+.mo-sub { font-size: 11px; color: var(--rc-text-3); }
+</style>
