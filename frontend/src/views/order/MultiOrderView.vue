@@ -188,6 +188,10 @@
         >
           <span class="rc-mono">{{ progress.done }} / {{ progress.total }}</span>
         </el-progress>
+        <div v-if="queueHint" class="mo-queue-hint">
+          <el-icon class="is-loading"><Loading /></el-icon>
+          <span>{{ queueHint }}</span>
+        </div>
       </el-form>
     </div>
 
@@ -344,8 +348,11 @@
               <div class="mo-hint" style="margin-left: 0">
                 派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token。
                 <template v-if="sim.autoTechnicianFlow && activeTechs.length">
-                  一位技师同时只能有一个执行中的任务，所以这批最多同时模拟
-                  <b>{{ activeTechs.length }}</b> 单，轮转会给每单分配不同技师。
+                  一位技师同时只能有一个执行中的任务，所以每批最多
+                  <b>{{ activeTechs.length }}</b> 单；选中
+                  <b>{{ selectedRows.length }}</b> 单将分
+                  <b>{{ Math.ceil(selectedRows.length / activeTechs.length) }}</b>
+                  批依次执行，前一批跑完（技师空出来）才启动下一批。
                 </template>
               </div>
             </el-form-item>
@@ -1127,13 +1134,6 @@ async function simulateSelected() {
       ElMessage.warning('自动技师流程需要技师 App token，请把「令牌来源」选成技师或轮转')
       return
     }
-    // 外部平台：一位技师同时只能有一个执行中的任务
-    if (targets.length > techList.length) {
-      ElMessage.warning(
-        `同一技师同时只能有一个执行中的任务：当前可用 ${techList.length} 位技师，一批最多模拟 ${techList.length} 单`,
-      )
-      return
-    }
   } else if (sim.tokenSource !== 'auto' && !techList.length) {
     ElMessage.warning('技师 Token 未获取，请重新选择令牌来源')
     return
@@ -1146,23 +1146,43 @@ async function simulateSelected() {
   progress.done = 0
   progress.total = targets.length
 
+  // 一位技师同时只能有一个执行中的任务，所以每批最多放 techList.length 单，
+  // 跑完一批再放下一批；没开自动技师流程时不受这个限制，一次放完。
+  const waveSize = sim.autoTechnicianFlow && techList.length ? techList.length : targets.length
+  const waves: PreviewRow[][] = []
+  for (let i = 0; i < targets.length; i += waveSize) {
+    waves.push(targets.slice(i, i + waveSize))
+  }
+
   let ok = 0
   let fail = 0
   try {
-    for (const [index, row] of targets.entries()) {
+    for (const [waveIndex, wave] of waves.entries()) {
       if (aborted.value) break
-      try {
-        await simulateRow(row, techList.length ? techList[index % techList.length] : null)
-        ok++
-      } catch (e) {
-        row.simStatus = 'failed'
-        row.simMessage = e instanceof Error ? e.message : String(e)
-        fail++
+
+      for (const [slot, row] of wave.entries()) {
+        if (aborted.value) break
+        try {
+          await simulateRow(row, techList.length ? techList[slot % techList.length] : null)
+          ok++
+        } catch (e) {
+          row.simStatus = 'failed'
+          row.simMessage = e instanceof Error ? e.message : String(e)
+          fail++
+        }
+        progress.done++
+        if (sim.gapMs > 0) await sleep(sim.gapMs)
       }
-      progress.done++
-      if (sim.gapMs > 0) await sleep(sim.gapMs)
+
+      startSimPolling()
+      // 还有后续批次时，等这一批跑完（技师才会空出来）
+      if (waveIndex < waves.length - 1 && !aborted.value) {
+        const remaining = targets.length - (waveIndex + 1) * waveSize
+        await waitForWave(wave, remaining)
+      }
     }
   } finally {
+    queueHint.value = ''
     simulating.value = false
     tableRef.value?.clearSelection()
   }
@@ -1172,6 +1192,34 @@ async function simulateSelected() {
   const tail = aborted.value ? '（已中止）' : ''
   if (fail) ElMessage.warning(`模拟启动完成${tail}：成功 ${ok} 单，失败 ${fail} 单`)
   else ElMessage.success(`已启动 ${ok} 个模拟任务${tail}，可在「任务管理」查看进度`)
+}
+
+/** 排队等待时给用户的进度提示 */
+const queueHint = ref('')
+
+/** 一批最长等多久（兜底，避免某单卡死后永远排下去） */
+const WAVE_TIMEOUT_MS = 60 * 60 * 1000
+
+/** 等这一批的任务都不再运行——任务跑完 100% 时技师流程也走完了，技师随之空出来 */
+async function waitForWave(wave: PreviewRow[], remaining: number) {
+  const deadline = Date.now() + WAVE_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (aborted.value) return
+    const pending = wave.filter(
+      (r) =>
+        r.simStatus === 'running' &&
+        (r.taskState === '' || r.taskState === 'running' || r.taskState === 'paused'),
+    )
+    if (!pending.length) {
+      queueHint.value = ''
+      return
+    }
+    const progressText = pending.map((r) => `${r.caseId} ${r.taskProgress}%`).join('、')
+    queueHint.value = `等待 ${progressText} 跑完，还有 ${remaining} 单排队中…`
+    await sleep(5000)
+  }
+  queueHint.value = ''
+  ElMessage.warning('等待上一批超时，继续启动后续订单')
 }
 
 // ── 轮询已启动任务的进度与技师流程节点 ────────────────────────────
@@ -1336,6 +1384,10 @@ onMounted(async () => {
   color: var(--rc-success); background: var(--rc-success-soft); border-color: var(--rc-success);
 }
 .mo-sim-alert { margin-bottom: 12px; }
+.mo-queue-hint {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px;
+  font-size: 12px; color: var(--rc-text-2);
+}
 .mo-sim-tip {
   font-size: 13px; line-height: 1.7; color: var(--rc-text-2);
   background: var(--rc-surface-2); border: 1px solid var(--rc-border);

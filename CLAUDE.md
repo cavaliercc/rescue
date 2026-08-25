@@ -213,9 +213,12 @@ app-login response (`acctId`/`realName`) and locks those fields, and 自动技�
 **轮转（多技师）** is the fourth 令牌来源 option and the one to use for a real batch: it app-logs-in every
 technician in `TECH_OPTIONS` (hu, chen) and hands row *i* technician *i % n* — that technician's jisId goes into
 the dispatch **and** their App token onto the task, so signer and dispatchee always match. Because of the
-one-task-per-technician rule the page refuses a batch larger than the number of technicians it holds tokens for
-(currently 2); adding a third technician means adding credentials under `external.rescue.app-login.*`, a `tech`
-value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+one-task-per-technician rule a batch is split into **waves** of `activeTechs.length` rows: a wave is started,
+then the page waits (polling, with the queue hint under the progress bar) until none of its tasks is still
+running before releasing the next one — one technician and five orders simply means five waves, run back to
+back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
+technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
+a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 
 ### Two-Token Pattern (Frontend)
 
