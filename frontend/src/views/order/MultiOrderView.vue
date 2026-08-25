@@ -275,6 +275,7 @@
                 v-if="row.uploadStatus !== 'none'"
                 size="small" effect="plain" type="info" class="ml-1"
               >{{ uploadText(row.uploadStatus) }}</el-tag>
+              <div v-if="row.simTech" class="mo-sub">技师：{{ row.simTech }}</div>
               <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
               <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
               <div v-if="row.uploadMessage" class="mo-sub" :title="row.uploadMessage">{{ row.uploadMessage }}</div>
@@ -308,10 +309,10 @@
         取任务号 → 规划路线 → 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span>。
       </div>
       <el-alert
-        v-if="sim.autoTechnicianFlow && sim.tokenSource === 'auto'"
+        v-if="sim.autoTechnicianFlow && !activeTechs.length"
         type="warning" :closable="false" show-icon class="mo-sim-alert"
         title="自动技师流程需要技师 App token"
-        description="用坐席 token 签收会被外部平台拒绝（登录的技师编号与派发的技师编号不符），请把令牌来源选成一位技师。"
+        description="用坐席 token 签收会被外部平台拒绝（登录的技师编号与派发的技师编号不符），请把令牌来源选成技师或轮转。"
       />
       <el-form :model="sim" label-width="130px" size="default">
         <el-row :gutter="16">
@@ -321,14 +322,22 @@
                 <el-radio value="auto">坐席</el-radio>
                 <el-radio value="hu">胡伟技师</el-radio>
                 <el-radio value="chen">陈123456技师</el-radio>
+                <el-radio value="rotate">轮转（多技师）</el-radio>
               </el-radio-group>
               <el-tag v-if="techLoading" type="info" size="small" class="ml-2">获取中…</el-tag>
-              <el-tag v-else-if="sim.tokenSource !== 'auto' && techToken" type="success" size="small" class="ml-2">
-                已获取：{{ sim.jisName }} / {{ sim.jisId }}
-              </el-tag>
-              <el-tag v-else-if="sim.tokenSource !== 'auto'" type="danger" size="small" class="ml-2">未获取</el-tag>
+              <template v-else-if="sim.tokenSource !== 'auto'">
+                <el-tag
+                  v-for="t in activeTechs" :key="t.key"
+                  type="success" size="small" class="ml-2"
+                >{{ t.jisName || t.label }} / {{ t.jisId }}</el-tag>
+                <el-tag v-if="!activeTechs.length" type="danger" size="small" class="ml-2">未获取</el-tag>
+              </template>
               <div class="mo-hint" style="margin-left: 0">
-                派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token
+                派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token。
+                <template v-if="sim.autoTechnicianFlow && activeTechs.length">
+                  一位技师同时只能有一个执行中的任务，所以这批最多同时模拟
+                  <b>{{ activeTechs.length }}</b> 单，轮转会给每单分配不同技师。
+                </template>
               </div>
             </el-form-item>
           </el-col>
@@ -339,12 +348,20 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="技师ID" required>
-              <el-input v-model="sim.jisId" :disabled="sim.tokenSource !== 'auto'" placeholder="调度技师用（jisId）" />
+              <el-input
+                v-model="sim.jisId"
+                :disabled="sim.tokenSource !== 'auto'"
+                :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '调度技师用（jisId）'"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="技师姓名">
-              <el-input v-model="sim.jisName" :disabled="sim.tokenSource !== 'auto'" placeholder="选填" />
+              <el-input
+                v-model="sim.jisName"
+                :disabled="sim.tokenSource !== 'auto'"
+                :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '选填'"
+              />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -457,6 +474,7 @@ interface PreviewRow {
   simMessage: string
   uploadStatus: UploadStatus
   uploadMessage: string
+  simTech: string
 }
 
 const COND_KEY = 'multiOrderCond'
@@ -591,6 +609,7 @@ function emptyRow(): PreviewRow {
     distanceKm: 0, status: 'pending', caseId: '', message: '',
     simStatus: 'none', simTaskId: '', simMessage: '',
     uploadStatus: 'none', uploadMessage: '',
+    simTech: '',
   }
 }
 
@@ -866,11 +885,34 @@ function loadTaskFormConfig(): Record<string, unknown> {
 }
 const taskCfg = loadTaskFormConfig()
 
-/** 调用身份：坐席 token，还是某位技师的 App token（与单任务模拟页一致） */
-type TokenSource = 'auto' | 'hu' | 'chen'
+/** 调用身份：坐席 token、某位技师的 App token，或多技师轮转 */
+type TokenSource = 'auto' | 'hu' | 'chen' | 'rotate'
+type TechKey = 'hu' | 'chen'
 
-const techToken = ref('')
+interface Tech {
+  key: TechKey
+  label: string
+  token: string
+  jisId: string
+  jisName: string
+}
+
+const TECH_OPTIONS: Array<{ key: TechKey; label: string }> = [
+  { key: 'hu', label: '胡伟技师' },
+  { key: 'chen', label: '陈123456技师' },
+]
+
+const techs = reactive<Record<string, Tech>>({})
 const techLoading = ref(false)
+
+/** 当前可用于跑技师流程的身份；外部平台限制一位技师同时只能有一个执行中任务 */
+const activeTechs = computed<Tech[]>(() => {
+  if (sim.tokenSource === 'auto') return []
+  if (sim.tokenSource === 'rotate') {
+    return TECH_OPTIONS.map((t) => techs[t.key]).filter(Boolean)
+  }
+  return techs[sim.tokenSource] ? [techs[sim.tokenSource]] : []
+})
 
 const sim = reactive({
   tokenSource: 'auto' as TokenSource,
@@ -909,36 +951,50 @@ function openSimDialog() {
     return
   }
   simDialogVisible.value = true
-  if (sim.tokenSource !== 'auto' && !techToken.value) onTokenSourceChange()
+  if (sim.tokenSource !== 'auto' && !activeTechs.value.length) onTokenSourceChange()
+}
+
+async function loginTech(key: TechKey): Promise<void> {
+  const res = await taskApi.appLogin(key)
+  const user = res.user as Record<string, unknown> | undefined
+  techs[key] = {
+    key,
+    label: TECH_OPTIONS.find((t) => t.key === key)?.label ?? key,
+    token: res.token,
+    jisId: String(user?.acctId ?? ''),
+    jisName: String(user?.realName ?? ''),
+  }
 }
 
 /**
  * 切换令牌来源。选技师时取其 App token，并用登录返回的 acctId/realName 覆盖技师ID与姓名——
- * 外部平台要求签收人与派单技师一致，两者必须同源。
+ * 外部平台要求签收人与派单技师一致，两者必须同源。轮转模式下每单各自带一位技师。
  */
 async function onTokenSourceChange() {
-  if (sim.tokenSource === 'auto') {
-    techToken.value = ''
-    return
-  }
+  Object.keys(techs).forEach((k) => delete techs[k])
+  if (sim.tokenSource === 'auto') return
+
+  const keys: TechKey[] =
+    sim.tokenSource === 'rotate' ? TECH_OPTIONS.map((t) => t.key) : [sim.tokenSource]
+
   techLoading.value = true
   try {
-    const res = await taskApi.appLogin(sim.tokenSource)
-    techToken.value = res.token
-    const user = res.user as Record<string, unknown> | undefined
-    if (user?.acctId) sim.jisId = String(user.acctId)
-    if (user?.realName) sim.jisName = String(user.realName)
-    ElMessage.success(`技师 Token 已获取，技师ID/姓名已同步为 ${sim.jisName || sim.jisId}`)
+    for (const key of keys) await loginTech(key)
+    if (sim.tokenSource !== 'rotate') {
+      const tech = techs[sim.tokenSource]
+      if (tech.jisId) sim.jisId = tech.jisId
+      if (tech.jisName) sim.jisName = tech.jisName
+      ElMessage.success(`技师 Token 已获取，技师ID/姓名已同步为 ${tech.jisName || tech.jisId}`)
+    } else {
+      ElMessage.success(`已获取 ${activeTechs.value.length} 位技师的 Token，将按单轮流分配`)
+    }
   } catch {
-    techToken.value = ''
+    Object.keys(techs).forEach((k) => delete techs[k])
     ElMessage.error('技师 Token 获取失败')
   } finally {
     techLoading.value = false
   }
 }
-
-/** 任务用的 token：技师流程必须用技师身份，否则外部平台拒绝签收 */
-const taskToken = computed(() => (sim.tokenSource === 'auto' ? autoToken.value : techToken.value))
 
 /** 按订单号查任务列表，取外部任务号（workId） */
 async function fetchWorkId(caseId: string, token?: string): Promise<string> {
@@ -961,11 +1017,16 @@ async function queryOrderWithRetry(caseId: string) {
   }
 }
 
-async function simulateRow(row: PreviewRow) {
+async function simulateRow(row: PreviewRow, tech: Tech | null) {
   row.simStatus = 'preparing'
   row.simMessage = ''
+  row.simTech = tech ? tech.jisName || tech.jisId : '坐席'
   // 派单、调度是坐席动作，用坐席 token；任务里存的 token 供技师流程和 GPS 上报用
   const token = autoToken.value || undefined
+  // 一位技师同时只能有一个执行中任务，所以派给谁、用谁的身份签收，都取本单分到的这位
+  const jisId = tech?.jisId || sim.jisId
+  const jisName = tech?.jisName || sim.jisName
+  const taskToken = tech?.token || autoToken.value
 
   // 1. 查订单拿当前状态
   const detail = await queryOrderWithRetry(row.caseId)
@@ -978,7 +1039,7 @@ async function simulateRow(row: PreviewRow) {
   }
   if (!Number.isNaN(status) && status <= 10) {
     await taskApi.dispatch(row.caseId, {
-      rescueJsId: sim.jisId,
+      rescueJsId: jisId,
       rescueVehId: sim.vehId ? Number(sim.vehId) : undefined,
       realRescueCategory: String(form.rescueCategory),
       dataTransMethod: 0,
@@ -1012,13 +1073,13 @@ async function simulateRow(row: PreviewRow) {
     interval: sim.interval,
     routePoints: points,
     workId: workId || undefined,
-    jisId: sim.jisId || undefined,
-    jisName: sim.jisName || undefined,
+    jisId: jisId || undefined,
+    jisName: jisName || undefined,
     vehId: sim.vehId || undefined,
     vehNo: row.vehNo || undefined,
     companyName: sim.companyName || undefined,
     companyId: detail.caseFromOrgId ?? form.caseFromOrgId,
-    esbToken: taskToken.value || undefined,
+    esbToken: taskToken || undefined,
     autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
     uploadPhotos: sim.uploadPhotos,
   })
@@ -1037,19 +1098,29 @@ async function simulateSelected() {
     ElMessage.warning('没有可模拟的订单')
     return
   }
-  if (!sim.jisId) {
-    ElMessage.warning('请填写技师ID')
+  // 选了技师（含轮转）时技师ID由登录返回带出，只有走坐席身份才需要手填
+  if (!activeTechs.value.length && !sim.jisId) {
+    ElMessage.warning('请填写技师ID，或把「令牌来源」选成技师 / 轮转')
     return
   }
   if (!autoToken.value) {
     ElMessage.warning('ESB Token 未获取，请点击「重新获取」')
     return
   }
-  if (sim.autoTechnicianFlow && sim.tokenSource === 'auto') {
-    ElMessage.warning('自动技师流程需要技师 App token，请把「令牌来源」选成一位技师')
-    return
-  }
-  if (sim.tokenSource !== 'auto' && !techToken.value) {
+  const techList = activeTechs.value
+  if (sim.autoTechnicianFlow) {
+    if (!techList.length) {
+      ElMessage.warning('自动技师流程需要技师 App token，请把「令牌来源」选成技师或轮转')
+      return
+    }
+    // 外部平台：一位技师同时只能有一个执行中的任务
+    if (targets.length > techList.length) {
+      ElMessage.warning(
+        `同一技师同时只能有一个执行中的任务：当前可用 ${techList.length} 位技师，一批最多模拟 ${techList.length} 单`,
+      )
+      return
+    }
+  } else if (sim.tokenSource !== 'auto' && !techList.length) {
     ElMessage.warning('技师 Token 未获取，请重新选择令牌来源')
     return
   }
@@ -1064,10 +1135,10 @@ async function simulateSelected() {
   let ok = 0
   let fail = 0
   try {
-    for (const row of targets) {
+    for (const [index, row] of targets.entries()) {
       if (aborted.value) break
       try {
-        await simulateRow(row)
+        await simulateRow(row, techList.length ? techList[index % techList.length] : null)
         ok++
       } catch (e) {
         row.simStatus = 'failed'

@@ -1,5 +1,6 @@
 package com.rescue.service;
 
+import com.rescue.util.ExternalRetCode;
 import com.rescue.controller.ExternalAuthController;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -203,11 +204,6 @@ public class CaseFileService {
     }
 
     private static boolean isRetCodeSuccess(Object retCode) {
-        if (retCode == null) return false;
-        try {
-            return Integer.parseInt(String.valueOf(retCode).trim()) >= 0;
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        return ExternalRetCode.isSuccess(retCode);
     }
 }

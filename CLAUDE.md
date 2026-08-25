@@ -109,7 +109,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 
 ### External API Integration
 
-`ExternalRescueApiService` calls `sos.jsecode.com` using `RestTemplate`. All calls forward the `X-Esb-Token` request header as `esb-token` to the external service. Responses use `retCode`/`retMsg` (not `code`/`msg`) — `retCode < 0` = error; `retCode >= 0` (including `retCode=1`) = success.
+`ExternalRescueApiService` calls `sos.jsecode.com` using `RestTemplate`. All calls forward the `X-Esb-Token` request header as `esb-token` to the external service. Responses use `retCode`/`retMsg` (not `code`/`msg`), and the single place that decides success is `ExternalRetCode.isSuccess`: **only `0` and `1` are success** (every observed success is `retCode=1` / `Operate Successful!`). Do not go back to "`>= 0` means success" — `retCode=10001` 「任务状态已变更，请刷新列表」 is an *error* that slipped through that rule and made `jisArrive` report success, marking the task `arrived` while the platform had moved on.
 
 `ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
 
@@ -133,7 +133,7 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 
 - **Persistence & restart**: `start`/`pause`/`resume`/`stop` and every report tick write status + `currentPointIndex` + serialized `logsJson`/`routePointsJson` to `rescue_task`. On boot, `@PostConstruct init()` reloads all rows with `status='running'` and reschedules them, so tasks survive a restart.
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
-- **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度.
+- **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.
 - **Photo upload after completion**: `uploadPhotos=true` (column `rescue_task.upload_photos`) makes `triggerComplete` hand the case to `CaseFileService` once jisComplete succeeds. Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
 
 ### RescueCase Status Codes
@@ -206,6 +206,13 @@ jisId and answers `登录的技师编号与派发的技师编号不符，不能�
 caseStatus=30 while GPS reporting happily continues. So 令牌来源 picks the token stored on the task (used by the
 auto technician flow and by `uploadAppCurPosition`), selecting a technician overwrites 技师ID/姓名 from the
 app-login response (`acctId`/`realName`) and locks those fields, and 自动技师流程 + 坐席 is refused up front.
+
+**轮转（多技师）** is the fourth 令牌来源 option and the one to use for a real batch: it app-logs-in every
+technician in `TECH_OPTIONS` (hu, chen) and hands row *i* technician *i % n* — that technician's jisId goes into
+the dispatch **and** their App token onto the task, so signer and dispatchee always match. Because of the
+one-task-per-technician rule the page refuses a batch larger than the number of technicians it holds tokens for
+(currently 2); adding a third technician means adding credentials under `external.rescue.app-login.*`, a `tech`
+value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 
 ### Two-Token Pattern (Frontend)
 

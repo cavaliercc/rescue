@@ -1,5 +1,6 @@
 package com.rescue.service;
 
+import com.rescue.util.ExternalRetCode;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
 import com.rescue.dto.rescue.TechnicianActionRequest;
 import lombok.RequiredArgsConstructor;
@@ -146,7 +147,7 @@ public class ExternalRescueApiService {
             log.info("External API response [{}]: {}", url, result);
             if (result != null) {
                 Object retCode = result.get("retCode");
-                if (retCode instanceof Number && ((Number) retCode).intValue() < 0) {
+                if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
                     String retMsg = result.getOrDefault("retMsg", "未知错误").toString();
                     throw new RuntimeException("外部接口返回错误 [" + retCode + "]: " + retMsg);
                 }

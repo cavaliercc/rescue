@@ -1,5 +1,6 @@
 package com.rescue.controller;
 
+import com.rescue.util.ExternalRetCode;
 import com.rescue.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -109,12 +110,7 @@ public class ExternalOrderController {
     private String baseUrl;
 
     private static boolean isRetCodeSuccess(Object retCode) {
-        if (retCode == null) return false;
-        try {
-            return Integer.parseInt(String.valueOf(retCode).trim()) >= 0;
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        return ExternalRetCode.isSuccess(retCode);
     }
 
     @GetMapping("/ping")
