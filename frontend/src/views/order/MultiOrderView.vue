@@ -176,12 +176,12 @@
 
         <el-form-item>
           <el-button type="primary" :loading="generating" @click="generatePreview">生成预览</el-button>
-          <el-button v-if="generating || submitting" type="danger" plain @click="aborted = true">停止</el-button>
-          <el-button :disabled="generating || submitting" @click="resetAll">重置</el-button>
+          <el-button v-if="busy" type="danger" plain @click="aborted = true">停止</el-button>
+          <el-button :disabled="busy" @click="resetAll">重置</el-button>
         </el-form-item>
 
         <el-progress
-          v-if="generating || submitting"
+          v-if="busy"
           :percentage="progressPercent"
           :status="aborted ? 'exception' : undefined"
           :stroke-width="10"
@@ -199,31 +199,50 @@
           <span class="rc-badge rc-badge--idle"><span class="rc-dot"></span>待发 {{ stat.pending }}</span>
           <span class="rc-badge rc-badge--running"><span class="rc-dot"></span>成功 {{ stat.ok }}</span>
           <span class="rc-badge rc-badge--danger"><span class="rc-dot"></span>失败 {{ stat.fail }}</span>
+          <span v-if="stat.simulating" class="rc-badge rc-badge--info"><span class="rc-dot"></span>模拟中 {{ stat.simulating }}</span>
           <el-button
             type="primary" size="small"
             :loading="submitting"
-            :disabled="generating || !stat.sendable"
+            :disabled="generating || simulating || !stat.sendable"
             @click="submitAll"
           >
             提交 {{ stat.sendable }} 单
           </el-button>
+          <el-button
+            type="success" size="small"
+            :loading="simulating"
+            :disabled="generating || submitting || !selectedRows.length"
+            @click="openSimDialog"
+          >
+            模拟选中 {{ selectedRows.length }} 单
+          </el-button>
           <el-button size="small" :disabled="!stat.ok" @click="copyCaseIds">复制订单号</el-button>
-          <el-button size="small" :disabled="!rows.length || generating || submitting" @click="rows = []">清空</el-button>
+          <el-button v-if="stat.simulating" size="small" @click="router.push('/task')">去任务管理</el-button>
+          <el-button size="small" :disabled="!rows.length || busy" @click="rows = []">清空</el-button>
         </div>
       </div>
 
-      <el-table :data="rows" border stripe size="small" style="flex: 1" max-height="480">
+      <el-table
+        ref="tableRef"
+        :data="rows" border stripe size="small" style="flex: 1" max-height="480"
+        @selection-change="selectedRows = $event"
+      >
+        <el-table-column type="selection" width="46" :selectable="canSimulate" />
         <el-table-column type="index" width="50" />
         <el-table-column prop="vehNo" label="车牌号" width="100" />
-        <el-table-column prop="userName" label="用户" width="80" />
-        <el-table-column prop="userPhone" label="手机" width="115" />
-        <el-table-column label="救援地址" min-width="200" show-overflow-tooltip>
+        <el-table-column label="车主" width="115" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div>{{ row.userName }}</div>
+            <div class="mo-sub rc-mono">{{ row.userPhone }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="救援地址" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.rescueAddress }}</div>
             <div class="mo-sub rc-mono">{{ row.rescueCountyCode }} · {{ row.rescueLon }},{{ row.rescueLat }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="目的地" min-width="200" show-overflow-tooltip>
+        <el-table-column label="目的地" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="row.expdestAddress">
               <div>{{ row.expdestAddress }}</div>
@@ -232,33 +251,41 @@
             <span v-else class="mo-sub">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="里程" width="90" align="right">
+        <el-table-column label="里程" width="80" align="right">
           <template #default="{ row }">
             <span v-if="row.distanceKm" class="rc-mono">{{ row.distanceKm.toFixed(1) }} km</span>
             <span v-else class="mo-sub">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="发单" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+            <div v-if="row.caseId" class="mo-sub rc-mono">{{ row.caseId }}</div>
+            <div v-else-if="row.message" class="mo-sub">{{ row.message }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="订单号 / 说明" min-width="180" show-overflow-tooltip>
+        <el-table-column label="模拟" min-width="140">
           <template #default="{ row }">
-            <span v-if="row.caseId" class="rc-mono">{{ row.caseId }}</span>
-            <span v-else class="mo-sub">{{ row.message || '—' }}</span>
+            <template v-if="row.simStatus === 'none'">
+              <span class="mo-sub">—</span>
+            </template>
+            <template v-else>
+              <el-tag size="small" :type="simTagType(row.simStatus)">{{ simText(row.simStatus) }}</el-tag>
+              <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
+              <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
+            </template>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ $index }">
             <el-button
               link size="small" type="primary"
-              :disabled="generating || submitting"
+              :disabled="busy"
               @click="regenerateRow($index)"
             >重新生成</el-button>
             <el-button
               link size="small" type="danger"
-              :disabled="generating || submitting"
+              :disabled="busy"
               @click="rows.splice($index, 1)"
             >删除</el-button>
           </template>
@@ -268,12 +295,80 @@
         </template>
       </el-table>
     </div>
+
+    <!-- 模拟参数 -->
+    <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px">
+      <div class="mo-sim-tip">
+        将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
+        取任务号 → 规划路线 → 启动 GPS 模拟。
+      </div>
+      <el-form :model="sim" label-width="130px" size="default">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="救援机构ID" required>
+              <el-input v-model="sim.rescueOrgId" placeholder="未派单时用它派给救援公司" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="技师ID" required>
+              <el-input v-model="sim.jisId" placeholder="调度技师用（jisId）" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="技师姓名">
+              <el-input v-model="sim.jisName" placeholder="选填" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="救援车辆ID">
+              <el-input v-model="sim.vehId" placeholder="选填" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="所属公司名称">
+              <el-input v-model="sim.companyName" placeholder="选填" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="预计到达(分钟)">
+              <el-input-number v-model="sim.estArrDur" :min="1" :max="600" controls-position="right" class="w-full" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="速度(km/h)">
+              <el-input-number v-model="sim.speed" :min="5" :max="200" :step="10" controls-position="right" class="w-full" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="上报间隔(秒)">
+              <el-input-number v-model="sim.interval" :min="5" :max="600" :step="5" controls-position="right" class="w-full" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="启动间隔(ms)">
+              <el-input-number v-model="sim.gapMs" :min="0" :max="10000" :step="500" controls-position="right" class="w-full" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="自动技师流程">
+              <el-switch v-model="sim.autoTechnicianFlow" />
+              <span class="mo-hint">签收/到达/开始/完成按进度自动触发</span>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <template #footer>
+        <el-button @click="simDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="simulating" @click="simulateSelected">开始模拟</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onMounted } from 'vue'
-import type { CascaderProps, FormInstance, FormRules } from 'element-plus'
+import { useRouter } from 'vue-router'
+import type { CascaderProps, FormInstance, FormRules, TableInstance } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
 import type { CreateOrderRequest } from '@/types/task'
@@ -285,6 +380,7 @@ import {
   offsetPoint,
   randomPointInCircle,
   planDrivingRoute,
+  resampleRoute,
   type DistrictNode,
 } from '@/utils/amap'
 
@@ -298,6 +394,8 @@ const MILEAGE_TOLERANCE = 0.15
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 type RowStatus = 'pending' | 'sending' | 'ok' | 'fail'
+/** 模拟状态：未开始 / 准备中（派单调度规划）/ 已启动 / 启动失败 */
+type SimStatus = 'none' | 'preparing' | 'running' | 'failed'
 
 interface PreviewRow {
   vehNo: string
@@ -315,9 +413,17 @@ interface PreviewRow {
   status: RowStatus
   caseId: string
   message: string
+  simStatus: SimStatus
+  simTaskId: string
+  simMessage: string
 }
 
 const COND_KEY = 'multiOrderCond'
+const SIM_KEY = 'multiOrderSim'
+/** 单任务模拟页存的配置，用来给批量模拟参数做默认值 */
+const TASK_FORM_KEY = 'task_form_config'
+
+const router = useRouter()
 
 const formRef = ref<FormInstance>()
 const rows = ref<PreviewRow[]>([])
@@ -325,8 +431,10 @@ const tableCardRef = ref<HTMLElement>()
 const condCollapsed = ref(false)
 const generating = ref(false)
 const submitting = ref(false)
+const simulating = ref(false)
 const aborted = ref(false)
 const progress = reactive({ done: 0, total: 0 })
+const busy = computed(() => generating.value || submitting.value || simulating.value)
 
 const form = reactive({
   cityPath: [] as string[],
@@ -440,6 +548,7 @@ function emptyRow(): PreviewRow {
     rescueAddress: '', rescueCountyCode: '', rescueLon: '', rescueLat: '',
     expdestAddress: '', expdestCountyCode: '', expdestLon: '', expdestLat: '',
     distanceKm: 0, status: 'pending', caseId: '', message: '',
+    simStatus: 'none', simTaskId: '', simMessage: '',
   }
 }
 
@@ -700,6 +809,202 @@ async function copyCaseIds() {
   }
 }
 
+// ── 任务模拟（勾选若干单，依次跑完派单→调度→启动 GPS 模拟） ─────────
+
+const tableRef = ref<TableInstance>()
+const selectedRows = ref<PreviewRow[]>([])
+const simDialogVisible = ref(false)
+
+function loadTaskFormConfig(): Record<string, unknown> {
+  try {
+    return JSON.parse(localStorage.getItem(TASK_FORM_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+const taskCfg = loadTaskFormConfig()
+
+const sim = reactive({
+  rescueOrgId: String(taskCfg.rescueOrgId ?? ''),
+  jisId: String(taskCfg.jisId ?? ''),
+  jisName: String(taskCfg.jisName ?? ''),
+  vehId: String(taskCfg.vehId ?? ''),
+  companyName: String(taskCfg.companyName ?? ''),
+  estArrDur: Number(taskCfg.estArrDur ?? 20),
+  speed: 60,
+  interval: 30,
+  gapMs: 1000,
+  autoTechnicianFlow: true,
+})
+
+function saveSim() {
+  localStorage.setItem(SIM_KEY, JSON.stringify(sim))
+}
+
+function loadSim() {
+  try {
+    const raw = localStorage.getItem(SIM_KEY)
+    if (raw) Object.assign(sim, JSON.parse(raw))
+  } catch {}
+}
+
+/** 只有发单成功、且带目的地（能规划路线）、尚未启动模拟的行可以勾选 */
+function canSimulate(row: PreviewRow): boolean {
+  return row.status === 'ok' && !!row.caseId && !!row.expdestAddress && row.simStatus !== 'running'
+}
+
+function openSimDialog() {
+  if (!selectedRows.value.filter(canSimulate).length) {
+    ElMessage.warning('请先勾选已发单成功的订单')
+    return
+  }
+  simDialogVisible.value = true
+}
+
+/** 按订单号查任务列表，取外部任务号（workId） */
+async function fetchWorkId(caseId: string, token?: string): Promise<string> {
+  const res = await taskApi.queryTaskListByCaseId(caseId, token)
+  const raw = res as Record<string, unknown>
+  const list = Array.isArray(res) ? res : (raw?.list ?? raw?.records ?? raw?.data ?? [])
+  const first = Array.isArray(list) && list.length ? (list[0] as Record<string, unknown>) : null
+  if (!first) return ''
+  const workId = first.rescueTaskId ?? first.taskId ?? first.workId ?? first.id
+  return workId == null ? '' : String(workId)
+}
+
+/** 建单后外部平台可能还没落库，查订单失败时重试一次 */
+async function queryOrderWithRetry(caseId: string) {
+  try {
+    return await taskApi.queryOrder(caseId)
+  } catch {
+    await sleep(2000)
+    return await taskApi.queryOrder(caseId)
+  }
+}
+
+async function simulateRow(row: PreviewRow) {
+  row.simStatus = 'preparing'
+  row.simMessage = ''
+  const token = autoToken.value || undefined
+
+  // 1. 查订单拿当前状态
+  const detail = await queryOrderWithRetry(row.caseId)
+  const status = Number(detail.caseStatus)
+
+  // 2. 按状态补齐流程：<10 未派单先派给救援公司，=10 已派单直接调度技师
+  if (!Number.isNaN(status) && status < 10) {
+    if (!sim.rescueOrgId) throw new Error('订单未派单，但没有填救援机构ID')
+    await taskApi.agentAssign(row.caseId, Number(sim.rescueOrgId), token)
+  }
+  if (!Number.isNaN(status) && status <= 10) {
+    await taskApi.dispatch(row.caseId, {
+      rescueJsId: sim.jisId,
+      rescueVehId: sim.vehId ? Number(sim.vehId) : undefined,
+      realRescueCategory: String(form.rescueCategory),
+      dataTransMethod: 0,
+      projectUnit: '',
+      estArrDur: sim.estArrDur,
+      carOwnerObjection: 0,
+    }, token)
+  }
+
+  // 3. 取外部任务号（自动技师流程依赖它）
+  let workId = ''
+  try {
+    workId = await fetchWorkId(row.caseId, token)
+  } catch {
+    // 拿不到任务号不阻塞启动，只是自动技师流程会跳过
+  }
+
+  // 4. 规划路线并按速度/间隔重采样
+  const origin = { lon: row.rescueLon, lat: row.rescueLat }
+  const destination = { lon: row.expdestLon, lat: row.expdestLat }
+  const route = await planDrivingRoute(origin, destination)
+  const points = resampleRoute(route.points, (sim.speed / 3.6) * sim.interval)
+  if (!points.length) throw new Error('路线采样点为空，请调低速度或间隔')
+
+  // 5. 启动 GPS 模拟
+  const result = await taskApi.start({
+    caseId: row.caseId,
+    origin: { address: row.rescueAddress, ...origin },
+    destination: { address: row.expdestAddress, ...destination },
+    speed: sim.speed,
+    interval: sim.interval,
+    routePoints: points,
+    workId: workId || undefined,
+    jisId: sim.jisId || undefined,
+    jisName: sim.jisName || undefined,
+    vehId: sim.vehId || undefined,
+    vehNo: row.vehNo || undefined,
+    companyName: sim.companyName || undefined,
+    companyId: detail.caseFromOrgId ?? form.caseFromOrgId,
+    esbToken: token,
+    autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
+  })
+
+  row.simTaskId = result.taskId
+  row.simStatus = 'running'
+}
+
+async function simulateSelected() {
+  const targets = selectedRows.value.filter(canSimulate)
+  if (!targets.length) {
+    ElMessage.warning('没有可模拟的订单')
+    return
+  }
+  if (!sim.jisId) {
+    ElMessage.warning('请填写技师ID')
+    return
+  }
+  if (!autoToken.value) {
+    ElMessage.warning('ESB Token 未获取，请点击「重新获取」')
+    return
+  }
+
+  saveSim()
+  simDialogVisible.value = false
+  simulating.value = true
+  aborted.value = false
+  progress.done = 0
+  progress.total = targets.length
+
+  let ok = 0
+  let fail = 0
+  try {
+    for (const row of targets) {
+      if (aborted.value) break
+      try {
+        await simulateRow(row)
+        ok++
+      } catch (e) {
+        row.simStatus = 'failed'
+        row.simMessage = e instanceof Error ? e.message : String(e)
+        fail++
+      }
+      progress.done++
+      if (sim.gapMs > 0) await sleep(sim.gapMs)
+    }
+  } finally {
+    simulating.value = false
+    tableRef.value?.clearSelection()
+  }
+
+  const tail = aborted.value ? '（已中止）' : ''
+  if (fail) ElMessage.warning(`模拟启动完成${tail}：成功 ${ok} 单，失败 ${fail} 单`)
+  else ElMessage.success(`已启动 ${ok} 个模拟任务${tail}，可在「任务管理」查看进度`)
+}
+
+function simTagType(status: SimStatus) {
+  if (status === 'running') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'preparing') return 'warning'
+  return 'info'
+}
+
+function simText(status: SimStatus) {
+  return { none: '未模拟', preparing: '准备中', running: '模拟中', failed: '启动失败' }[status]
+}
+
 // ── 统计 / 杂项 ──────────────────────────────────────────────────
 
 /** 可提交：已生成出地址、且尚未提交成功（失败的可重发） */
@@ -714,6 +1019,7 @@ const stat = computed(() => {
     ok: list.filter((r) => r.status === 'ok').length,
     fail: list.filter((r) => r.status === 'fail').length,
     sendable: list.filter(sendable).length,
+    simulating: list.filter((r) => r.simStatus === 'running' || r.simStatus === 'preparing').length,
   }
 })
 
@@ -756,6 +1062,7 @@ function loadCond() {
 
 onMounted(async () => {
   loadCond()
+  loadSim()
   await nextTick()
   condReady.value = true
   if (!autoToken.value) fetchToken()
@@ -781,4 +1088,9 @@ onMounted(async () => {
 .mo-table-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mo-table-card :deep(.el-table) { flex: 1; }
 .mo-sub { font-size: 11px; color: var(--rc-text-3); }
+.mo-sim-tip {
+  font-size: 13px; line-height: 1.7; color: var(--rc-text-2);
+  background: var(--rc-surface-2); border: 1px solid var(--rc-border);
+  border-radius: var(--rc-radius-sm); padding: 10px 12px; margin-bottom: 16px;
+}
 </style>

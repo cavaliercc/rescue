@@ -172,6 +172,15 @@ Preview-then-submit: rows land in a table (per-row 重新生成 / 删除), then 
 submission both honour the 停止 button. Conditions (not the city, which depends on lazy-loaded district data)
 persist to `localStorage.multiOrderCond`.
 
+**Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
+table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
+(救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
+then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
+→ `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
+→ `POST /api/task/start`. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
+The 模拟 column shows 准备中/模拟中/启动失败 + taskId; progress is then watched on 任务管理. Dialog defaults are
+seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
+
 ### Two-Token Pattern (Frontend)
 
 `TaskView.vue` manages two separate tokens stored in `localStorage`:
