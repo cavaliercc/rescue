@@ -469,15 +469,16 @@ html.dark .rc-eyebrow {
   transition: transform 0.18s var(--rc-ease), box-shadow 0.18s var(--rc-ease), filter 0.18s;
 }
 .el-button:active:not(:disabled) { transform: scale(0.97); }
-.el-button--primary {
+/* 文字按钮（link / text）与朴素按钮（plain）不能套实心渐变，否则字会糊在色块里 */
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   box-shadow: 0 8px 20px -8px rgba(37, 99, 235, 0.65);
 }
-html.dark .el-button--primary {
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   background: linear-gradient(135deg, #2563eb, #3b82f6);
   border-color: transparent;
   box-shadow: var(--rc-glow-primary);
 }
-html.dark .el-button--primary:hover {
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover {
   filter: brightness(1.08);
 }
 

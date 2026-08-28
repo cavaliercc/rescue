@@ -53,6 +53,18 @@ const router = createRouter({
           component: () => import('@/views/order/OrderQueryView.vue'),
         },
         {
+          path: 'vehicle-supplier',
+          name: 'SupplierVehicle',
+          meta: { title: '供应商车辆' },
+          component: () => import('@/views/vehicle/SupplierVehicleView.vue'),
+        },
+        {
+          path: 'vehicle-platform',
+          name: 'PlatformVehicle',
+          meta: { title: '车辆审批' },
+          component: () => import('@/views/vehicle/PlatformVehicleView.vue'),
+        },
+        {
           path: 'supplier-account',
           name: 'SupplierAccount',
           meta: { title: '供应商账号' },

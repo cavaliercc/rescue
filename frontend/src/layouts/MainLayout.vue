@@ -53,6 +53,14 @@
           <el-icon><Search /></el-icon>
           <template #title>订单查询</template>
         </el-menu-item>
+        <el-menu-item index="/vehicle-supplier">
+          <el-icon><Van /></el-icon>
+          <template #title>供应商车辆</template>
+        </el-menu-item>
+        <el-menu-item index="/vehicle-platform">
+          <el-icon><Stamp /></el-icon>
+          <template #title>车辆审批</template>
+        </el-menu-item>
         <el-menu-item index="/supplier-account">
           <el-icon><User /></el-icon>
           <template #title>供应商账号</template>

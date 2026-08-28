@@ -232,6 +232,37 @@ back. 停止 breaks out of the wait, and a wave that never finishes is abandoned
 technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
 a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 
+### 供应商车辆管理（SupplierVehicleView `/vehicle-supplier` + PlatformVehicleView `/vehicle-platform`）
+
+按《供应商车辆管理0821.docx》复刻的**纯前端**模块：不调后端、不碰 SOS 平台，数据全部存
+`localStorage.vehicle_records`（`{ seq, vehicles }`），两侧页面读写同一份，所以「供应商提交 → 平台待审批 →
+通过/退回」在浏览器里能真实跑通。首次进入自动播种约 33 辆（`stores/vehicle.ts` 的 `seed()`），保证每个子页都有数据。
+
+- **数据模型** `types/vehicle.ts`：`approvalStatus` 只有 `not_updated | pending | rejected | approved` 四个存储值，
+  **「已过期」是算出来的**（`utils/vehicle.ts` 的 `expiryOf`：年检或任一已投保险种到期），所以过期车辆自动从
+  「未更新/审批通过」移入「已过期」子页，不需要人工改状态；审批中/被退回的车辆留在原子页（流程未走完）。
+  临期阈值 `EXPIRING_DAYS = 30`（文档的「1 个月」）。
+- **枚举** `constants/vehicle.ts`：车型分类（路修车/平板拖车/全落地板拖车/吊车/随车吊/叉车/地库专用拖车/其他改装特种车辆）
+  自带 `tonnage: none|select|input` 规则与默认服务项目——平板拖车吨位是 3/5/8/10 下拉且区分黄蓝牌，路修车/叉车等不填吨位；
+  三种保单（交强险/商业险/货物险）各自可选「无」；`SUPPLIERS` 是静态供应商名录（平台侧省市区级联的数据源，不走高德）；
+  `CURRENT_SUPPLIER = SUPPLIERS[0]` 是供应商侧的演示身份，`CURRENT_MANAGER` 是平台侧审批人署名。
+- **一键造数** `utils/vehicleMock.ts` + `VehicleGenDialog.vue`：条数 / 供应商 / 审批状态 / 临期比例 / 过期比例，
+  车牌前缀跟随供应商所在地市，吨位与服务项目按车型规则匹配，**附件是内联 SVG 占位图**（`placeholderImage`，
+  不做真实文件上传，也没有图像识别）；「未更新」车辆故意只给零星附件，对应文档的「请补充证照及相关附件」。
+  造数条件存 `localStorage.vehicle_gen_opts`。
+- **供应商侧**：三张临期提醒卡 + 五个子页（未更新/审批中/被退回/审批通过/已过期），查询条件车牌号码 + 服务项目
+  （已过期页多一个过期类型）。提交审批前会用 `missingForSubmit` 校验，缺件时提示并直接打开编辑弹窗。
+  新增/编辑弹窗有两个提交口：**保存（不提交）**留在「未更新」，**提交审批**进「审批中」；审批通过的车辆基本信息锁定
+  （`lockBasic`），只能改保单/年检/附件，改完重新进待审批。
+  工作台提醒进来的 `?soon=inspection|policy` 是**跨子页**的临期筛选（横幅 + 返回子页视图），`?tab=` 直接切子页。
+- **平台侧**：五个子页（待审批/被退回/审批通过/未更新/已过期），查询多「供应商（省市区级联 + 名称）」，
+  审批弹窗按文档还原（左基础信息 + 保单表格 + 审批备注，右附件预览），**不通过必须填退回原因**；
+  审批通过/未更新/已过期页可禁用（`disabled`，状态列显示「已停用」）与删除。
+- **仪表盘**：`DashboardView` 增加四张提醒卡（年检临期 / 保单临期 / 未更新 → 供应商侧，待审批 → 平台侧），
+  计数来自 `useVehicleStore().reminders`。
+- **表格** `components/vehicle/VehicleTable.vue` 两侧共用（`show-supplier` 控制供应商列，操作列走插槽）。
+  注意 `console.css` 把 `--el-table-tr-bg-color` 设成了透明，固定列会透出下层文字，组件里用 `--vt-cell-bg` 补了不透明底色。
+
 ### Two-Token Pattern (Frontend)
 
 `TaskView.vue` manages two separate tokens stored in `localStorage`:
