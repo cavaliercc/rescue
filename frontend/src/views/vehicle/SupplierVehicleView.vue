@@ -374,7 +374,8 @@ async function onFormSubmit(vehicle: VehicleRecord) {
 
     ElMessage.success(formMode.value === 'create' ? '新增成功' : '保存成功')
     formVisible.value = false
-    activeTab.value = 'pending'
+    // 实测新增后车辆落在「未更新」（approveStatus=0），不是待审批；编辑则留在当前子页
+    if (formMode.value === 'create') activeTab.value = 'not_updated'
     await reload()
   } catch {
     // 报错由 axios 拦截器提示

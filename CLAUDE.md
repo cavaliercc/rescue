@@ -283,7 +283,15 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 - **代理商视图要附带 `provinceCode`/`cityCode`/`countyCode`**（取自 `rescueCompanyList`）——本系统的坐席就是代理商
 - 平台**没有单独的「提交审批」接口**，`add`/`modify` 本身即提交，前端不发 `approveStatus`
 
-**仍未实跑**：以上写接口只做到「按平台自己的客户端对齐」，没有真正调用过一次（写操作被沙箱拦下）。
+**已实跑验证**（2026-08-31，一键造数往 companyId=1057 造了 8 辆，vehId 14792/14793/14807-14812）：
+读回 vehId 14807 的详情确认三处拼法都对——3 条保单全部落库（保单号仍是造数生成的
+`J2027…/P2026…/H2025…`）说明 `policyListJson` 正确，保单与证照的 `policyUrl`/`fileUrl` 都有值说明
+`jqFile`/`syFile`/`hwFile`、`vehFile`/`mainFile`/`copyFile` 六个 part 名正确。
+**新增后车辆落在 `approveStatus=0`（未更新）**，不是直接进待审批。
+
+新增/编辑弹窗按平台表单编排成四段——**车辆基本信息 / 保单信息 / 年检信息 / 其他**，右侧六个附件槽位；
+保单切「无」时，该险种的字段与对应的保单附件槽位一起隐藏（与 v3.0 同步）。
+未上传的槽位显示「提交时生成」，因为证照是后端生成的占位图，不做真实选文件。
 
 **一键造数**按「车辆信息新增」表单的字段生成后逐条 `POST /add`：车型/服务项目取平台字典，
 年检与保单日期按临期/过期比例分布，六张证照由后端生成占位图。
