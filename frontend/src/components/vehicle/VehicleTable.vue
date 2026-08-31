@@ -1,7 +1,7 @@
 <template>
   <div class="vt">
-    <el-table :data="pagedRows" v-loading="loading" border stripe size="small" class="vt-table" max-height="560">
-      <el-table-column prop="vehicleNo" label="车辆编号" width="130" fixed />
+    <el-table :data="rows" v-loading="loading" border stripe size="small" class="vt-table" max-height="560">
+      <el-table-column prop="vehicleNo" label="车辆ID" width="96" fixed />
       <el-table-column v-if="showSupplier" label="供应商" min-width="200" show-overflow-tooltip>
         <template #default="{ row }">
           <div class="vt-sup">{{ row.supplier.name }}</div>
@@ -34,7 +34,7 @@
             v-for="line in policyLines(row)"
             :key="line.label"
             class="vt-policy"
-            :class="{ 'is-expired': line.expired, 'is-soon': line.soon }"
+            :class="{ 'is-expired': line.expired || policyExpired(row), 'is-soon': line.soon }"
           >
             <span class="vt-policy-k">{{ line.label }}：</span>{{ line.text }}
           </div>
@@ -47,8 +47,8 @@
       </el-table-column>
       <el-table-column label="状态" width="112" align="center">
         <template #default="{ row }">
-          <el-tag :type="toneType(expiryOf(row).tone)" size="small" effect="dark" round>
-            {{ expiryOf(row).label }}
+          <el-tag :type="statusOf(row).type" size="small" effect="dark" round>
+            {{ statusOf(row).label }}
           </el-tag>
         </template>
       </el-table-column>
@@ -67,59 +67,61 @@
     </el-table>
 
     <div class="vt-pager">
-      <span class="vt-total rc-mono">共 {{ rows.length }} 辆</span>
+      <span class="vt-total rc-mono">共 {{ total }} 辆</span>
       <el-pagination
-        v-model:current-page="page"
-        v-model:page-size="pageSize"
+        :current-page="page"
+        :page-size="pageSize"
         :page-sizes="[10, 20, 50]"
-        :total="rows.length"
+        :total="total"
         layout="sizes, prev, pager, next, jumper"
         background
         small
+        @update:current-page="(v: number) => emit('update:page', v)"
+        @update:page-size="(v: number) => emit('update:pageSize', v)"
       />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
 import type { VehicleRecord } from '@/types/vehicle'
-import { expiryOf, policyLines } from '@/utils/vehicle'
+import { EXPIRE_INSPECTION, EXPIRE_POLICY } from '@/utils/vehicleMapper'
+import { policyLines } from '@/utils/vehicle'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
+    /** 当前页的数据；分页在服务端做，这里不再切片 */
     rows: VehicleRecord[]
+    total: number
+    page: number
+    pageSize: number
     showSupplier?: boolean
     loading?: boolean
     actionWidth?: number
     emptyText?: string
   }>(),
-  { showSupplier: false, loading: false, actionWidth: 130, emptyText: '暂无车辆数据，点击「一键造数」生成' },
+  { showSupplier: false, loading: false, actionWidth: 130, emptyText: '暂无车辆数据' },
 )
 
-const page = ref(1)
-const pageSize = ref(10)
+const emit = defineEmits<{ 'update:page': [number]; 'update:pageSize': [number] }>()
 
-const pagedRows = computed(() =>
-  props.rows.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
-)
+/** 过期与否由平台算好（expireType/expireTypeDesc），前端不再自己比日期 */
+function expireCodes(row: VehicleRecord): string[] {
+  return (row.expireType || '').split(',').map((c) => c.trim()).filter(Boolean)
+}
 
-// 筛选条件变化导致行数变少时，停留在空白页会看不到数据
-watch(
-  () => props.rows.length,
-  () => {
-    const maxPage = Math.max(1, Math.ceil(props.rows.length / pageSize.value))
-    if (page.value > maxPage) page.value = maxPage
-  },
-)
-
-function toneType(tone: string) {
-  return tone === 'success' ? 'success' : tone === 'warning' ? 'warning' : tone === 'danger' ? 'danger' : 'info'
+function statusOf(row: VehicleRecord): { label: string; type: 'success' | 'danger' | 'info' } {
+  if (row.expireTypeDesc) return { label: row.expireTypeDesc, type: 'danger' }
+  if (expireCodes(row).length) return { label: '已过期', type: 'danger' }
+  return { label: '正常', type: 'success' }
 }
 
 function inspectionClass(row: VehicleRecord) {
-  const e = expiryOf(row)
-  return { 'is-expired': e.inspectionExpired, 'is-soon': e.inspectionSoon }
+  return { 'is-expired': expireCodes(row).includes(EXPIRE_INSPECTION) }
+}
+
+function policyExpired(row: VehicleRecord) {
+  return expireCodes(row).includes(EXPIRE_POLICY)
 }
 </script>
 

@@ -82,12 +82,12 @@
         </div>
         <div class="vd-files">
           <button
-            v-for="a in vehicle.attachments"
-            :key="a.key"
+            v-for="(a, i) in vehicle.attachments"
+            :key="a.key + i"
             type="button"
             class="vd-file"
-            :class="{ 'is-active': a.key === currentKey }"
-            @click="currentKey = a.key"
+            :class="{ 'is-active': i === currentIndex }"
+            @click="currentIndex = i"
           >
             <el-icon :size="13"><Document /></el-icon>
             <span class="vd-file-name">{{ a.fileName }}</span>
@@ -110,9 +110,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { EXPIRING_DAYS, POLICY_KINDS } from '@/constants/vehicle'
-import type { AttachmentKey, VehicleRecord } from '@/types/vehicle'
-import { daysUntil, expiryOf } from '@/utils/vehicle'
+import { POLICY_KINDS } from '@/constants/vehicle'
+import type { VehicleRecord } from '@/types/vehicle'
+import { EXPIRE_INSPECTION, EXPIRE_POLICY } from '@/utils/vehicleMapper'
 
 const props = defineProps<{
   modelValue: boolean
@@ -127,24 +127,28 @@ const emit = defineEmits<{
 }>()
 
 const remark = ref('')
-const currentKey = ref<AttachmentKey | ''>('')
+const currentIndex = ref(0)
 
 watch(
   () => props.vehicle,
-  (v) => {
+  () => {
     remark.value = ''
-    currentKey.value = v?.attachments[0]?.key ?? ''
+    currentIndex.value = 0
   },
   { immediate: true },
 )
 
-const current = computed(
-  () => props.vehicle?.attachments.find((a) => a.key === currentKey.value) ?? null,
-)
+const current = computed(() => props.vehicle?.attachments[currentIndex.value] ?? null)
 
-const expiry = computed(() =>
-  props.vehicle ? expiryOf(props.vehicle) : { inspectionExpired: false, inspectionSoon: false } as ReturnType<typeof expiryOf>,
+/** 过期与否用平台算好的 expireType，不再本地比日期 */
+const expireCodes = computed(() =>
+  (props.vehicle?.expireType || '').split(',').map((c) => c.trim()).filter(Boolean),
 )
+const expiry = computed(() => ({
+  inspectionExpired: expireCodes.value.includes(EXPIRE_INSPECTION),
+  inspectionSoon: false,
+  policyExpired: expireCodes.value.includes(EXPIRE_POLICY),
+}))
 
 const policyRows = computed(() => {
   const v = props.vehicle
@@ -154,9 +158,8 @@ const policyRows = computed(() => {
     if (!p.insured) {
       return { label: k.label, policyNo: '—', company: '—', startAt: '—', endAt: '未投保', expired: false, soon: false, state: '未投保' }
     }
-    const days = daysUntil(p.endAt)
-    const expired = days !== null && days < 0
-    const soon = days !== null && days >= 0 && days <= EXPIRING_DAYS
+    const expired = expiry.value.policyExpired
+    const soon = false
     return {
       label: k.label,
       policyNo: p.policyNo || '—',

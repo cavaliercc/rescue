@@ -18,8 +18,12 @@
           </div>
           <el-row :gutter="16">
             <el-col :span="12">
-              <el-form-item label="车辆编号" required>
-                <el-input v-model="form.vehicleNo" disabled placeholder="系统生成" />
+              <el-form-item label="车辆编号">
+                <el-input
+                  :model-value="form.vehId ? String(form.vehId) : ''"
+                  disabled
+                  placeholder="新增时由平台自动生成"
+                />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -34,15 +38,15 @@
             </el-col>
             <el-col :span="12">
               <el-form-item label="车辆类型" required>
-                <el-select v-model="form.vehicleType" :disabled="lockBasic" placeholder="请选择" class="w-full" @change="onTypeChange">
-                  <el-option v-for="t in VEHICLE_TYPES" :key="t.label" :label="t.label" :value="t.label" />
+                <el-select v-model="form.vehicleTypeCode" :disabled="lockBasic" placeholder="请选择" class="w-full">
+                  <el-option v-for="t in vehTypes" :key="t.value" :label="t.label" :value="t.value" />
                 </el-select>
               </el-form-item>
             </el-col>
             <el-col :span="12">
               <el-form-item label="车牌颜色" required>
-                <el-select v-model="form.plateColor" :disabled="lockBasic" placeholder="请选择" class="w-full">
-                  <el-option v-for="c in plateColorOptions" :key="c" :label="c" :value="c" />
+                <el-select v-model="form.plateColor" :disabled="lockBasic" placeholder="请选择" class="w-full" filterable allow-create>
+                  <el-option v-for="c in PLATE_COLORS" :key="c" :label="c" :value="c" />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -54,22 +58,8 @@
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="车辆吨位" :required="tonnageMode !== 'none'">
-                <el-select
-                  v-if="tonnageMode === 'select'"
-                  v-model="form.tonnage"
-                  :disabled="lockBasic"
-                  placeholder="请选择"
-                  class="w-full"
-                >
-                  <el-option v-for="t in tonnageOptions" :key="t" :label="`${t} 吨`" :value="t" />
-                </el-select>
-                <el-input
-                  v-else
-                  v-model="form.tonnage"
-                  :disabled="lockBasic || tonnageMode === 'none'"
-                  :placeholder="tonnageMode === 'none' ? '该车型无需填写' : '请输入吨位'"
-                />
+              <el-form-item label="车辆吨位">
+                <el-input v-model="form.tonnage" :disabled="lockBasic" placeholder="按行驶证填写，如 8" />
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -79,8 +69,8 @@
             </el-col>
             <el-col :span="24">
               <el-form-item label="服务项目" required>
-                <el-select v-model="form.serviceItems" multiple collapse-tags collapse-tags-tooltip placeholder="请选择服务项目" class="w-full">
-                  <el-option v-for="s in SERVICE_ITEMS" :key="s" :label="s" :value="s" />
+                <el-select v-model="form.serviceCategoryCodes" multiple collapse-tags collapse-tags-tooltip placeholder="请选择服务项目" class="w-full">
+                  <el-option v-for="c in categories" :key="c.value" :label="c.label" :value="c.value" />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -155,46 +145,35 @@
       <!-- 右：附件资料 -->
       <div class="vf-right">
         <div class="vf-section">附件资料</div>
-        <div class="vf-slots">
+        <div v-if="form.attachments.length" class="vf-slots">
           <button
-            v-for="slot in ATTACHMENT_SLOTS"
-            :key="slot.key"
+            v-for="(file, i) in form.attachments"
+            :key="file.key + i"
             type="button"
-            class="vf-slot"
-            :class="{ 'is-filled': !!attachmentOf(slot.key), 'is-active': previewKey === slot.key }"
-            @click="onSlotClick(slot.key, slot.label)"
+            class="vf-slot is-filled"
+            :class="{ 'is-active': previewIndex === i }"
+            @click="previewIndex = i"
           >
-            <img v-if="attachmentOf(slot.key)" :src="attachmentOf(slot.key)!.url" :alt="slot.label" />
-            <template v-else>
-              <el-icon :size="18"><Plus /></el-icon>
-              <span class="vf-slot-tip">点击上传</span>
-            </template>
-            <span class="vf-slot-name" :class="{ 'is-required': slot.required }">{{ slot.label }}</span>
+            <img :src="file.url" :alt="file.label" />
+            <span class="vf-slot-name">{{ file.label }}</span>
           </button>
         </div>
+        <div v-else class="vf-empty">平台上还没有该车辆的证照附件</div>
 
         <div class="vf-preview">
           <img v-if="previewAttachment" :src="previewAttachment.url" :alt="previewAttachment.label" />
           <div v-else class="vf-preview-empty">
-            <span>点击对应的预览图</span>
-            <span class="vf-preview-sub">点击空白格上传图片</span>
+            <span>暂无可预览的证照</span>
+            <span class="vf-preview-sub">提交时会自动附带占位图</span>
           </div>
         </div>
-        <div v-if="previewAttachment" class="vf-preview-foot">
-          <span class="vf-file rc-mono">{{ previewAttachment.fileName }}</span>
-          <span>
-            <el-button link type="primary" size="small" @click="replaceAttachment(previewAttachment.key, previewAttachment.label)">重新上传</el-button>
-            <el-button link type="danger" size="small" @click="removeAttachment(previewAttachment.key)">删除</el-button>
-          </span>
-        </div>
-        <div class="vf-note">演示环境：附件为占位图，点击槽位即模拟上传一张。</div>
+        <div class="vf-note">提交时由后端生成占位证照（车辆照片 / 行驶证正副本）一并上传到平台。</div>
       </div>
     </div>
 
     <template #footer>
       <el-button @click="close(false)">取消</el-button>
-      <el-button v-if="canSaveDraft" @click="emitSubmit('draft')">保存（不提交）</el-button>
-      <el-button type="primary" @click="emitSubmit('submit')">提交审批</el-button>
+      <el-button type="primary" :loading="submitting" @click="emitSubmit('submit')">提交</el-button>
     </template>
   </el-dialog>
 </template>
@@ -202,12 +181,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  ATTACHMENT_SLOTS, INSURERS, OWNERSHIPS, PLATE_COLORS, POLICY_KINDS,
-  SERVICE_ITEMS, VEHICLE_TYPES,
-} from '@/constants/vehicle'
-import type { AttachmentKey, VehicleRecord } from '@/types/vehicle'
-import { placeholderImage } from '@/utils/vehicle'
+import { INSURERS, OWNERSHIPS, POLICY_KINDS } from '@/constants/vehicle'
+import { PLATE_COLORS } from '@/utils/vehicleMock'
+import type { VehicleRecord } from '@/types/vehicle'
 
 const props = defineProps<{
   modelValue: boolean
@@ -216,6 +192,11 @@ const props = defineProps<{
   mode: 'create' | 'edit'
   /** 审批通过的车辆：基本信息锁定 */
   lockBasic?: boolean
+  /** 平台字典 RESCUE_VEH_TYPE */
+  vehTypes: Array<{ value: string; label: string }>
+  /** 平台字典 RESCUE_CATEGORY */
+  categories: Array<{ value: string; label: string }>
+  submitting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -224,99 +205,45 @@ const emit = defineEmits<{
 }>()
 
 const form = ref<VehicleRecord | null>(null)
-const previewKey = ref<AttachmentKey | ''>('')
+const previewIndex = ref(0)
 
 const title = computed(() => (props.mode === 'create' ? '车辆信息新增' : '车辆信息编辑'))
-/** 只有还没进审批流程的车辆才允许存草稿 */
-const canSaveDraft = computed(
-  () => form.value?.approvalStatus === 'not_updated' || props.mode === 'create',
-)
 
 watch(
   () => props.vehicle,
   (v) => {
     form.value = v ? JSON.parse(JSON.stringify(v)) : null
-    previewKey.value = v?.attachments[0]?.key ?? ''
+    previewIndex.value = 0
   },
   { immediate: true },
 )
 
-const currentType = computed(() => VEHICLE_TYPES.find((t) => t.label === form.value?.vehicleType))
-const tonnageMode = computed(() => currentType.value?.tonnage ?? 'none')
-const tonnageOptions = computed(() => currentType.value?.options ?? [])
-const plateColorOptions = computed(() => currentType.value?.plateColors ?? PLATE_COLORS)
+const previewAttachment = computed(() => form.value?.attachments[previewIndex.value] ?? null)
 
-function onTypeChange() {
-  if (!form.value) return
-  const type = currentType.value
-  form.value.tonnage = ''
-  if (type) {
-    // 换车型时带出该车型的默认服务项目，用户仍可再改
-    form.value.serviceItems = [...type.services]
-    if (type.plateColors && !type.plateColors.includes(form.value.plateColor)) form.value.plateColor = ''
-  }
+/** 提交前把字典 code 回填成中文名，列表和详情展示用 */
+function syncLabels(v: VehicleRecord) {
+  v.vehicleType = props.vehTypes.find((t) => t.value === v.vehicleTypeCode)?.label || v.vehicleType
+  v.serviceItems = (v.serviceCategoryCodes || []).map(
+    (code) => props.categories.find((c) => c.value === code)?.label || code,
+  )
 }
 
-function attachmentOf(key: AttachmentKey) {
-  return form.value?.attachments.find((a) => a.key === key) ?? null
-}
-
-const previewAttachment = computed(() => (previewKey.value ? attachmentOf(previewKey.value) : null))
-
-function slotHue(key: AttachmentKey): number {
-  const idx = ATTACHMENT_SLOTS.findIndex((s) => s.key === key)
-  return (idx * 47 + 205) % 360
-}
-
-function onSlotClick(key: AttachmentKey, label: string) {
-  if (attachmentOf(key)) {
-    previewKey.value = key
-    return
-  }
-  replaceAttachment(key, label)
-}
-
-function replaceAttachment(key: AttachmentKey, label: string) {
-  if (!form.value) return
-  const plate = form.value.plateNo || form.value.vehicleNo
-  const file = {
-    key,
-    label,
-    fileName: `${plate}_${label}.${key === 'photo' ? 'jpg' : 'png'}`,
-    url: placeholderImage(label, plate, slotHue(key)),
-  }
-  const idx = form.value.attachments.findIndex((a) => a.key === key)
-  if (idx === -1) form.value.attachments.push(file)
-  else form.value.attachments[idx] = file
-  previewKey.value = key
-}
-
-function removeAttachment(key: AttachmentKey) {
-  if (!form.value) return
-  form.value.attachments = form.value.attachments.filter((a) => a.key !== key)
-  previewKey.value = form.value.attachments[0]?.key ?? ''
-}
-
-/** 提交审批要求资料齐全；存草稿只要有车牌即可 */
 function validate(action: 'draft' | 'submit'): string {
   const v = form.value
   if (!v) return '数据异常'
   if (!v.plateNo) return '请填写车牌号'
   if (action === 'draft') return ''
   if (!v.vin) return '请填写车架号'
-  if (!v.vehicleType) return '请选择车辆类型'
+  if (!v.vehicleTypeCode) return '请选择车辆类型'
   if (!v.plateColor) return '请选择车牌颜色'
-  if (tonnageMode.value !== 'none' && !v.tonnage) return '请填写车辆吨位'
-  if (!v.serviceItems.length) return '请选择服务项目'
+  if (!(v.serviceCategoryCodes || []).length) return '请选择服务项目'
   if (!v.inspectionExpireAt) return '请选择年检有效期'
   for (const kind of POLICY_KINDS) {
     const p = v.policies[kind.key]
     if (!p.insured) continue
     if (kind.required && (!p.policyNo || !p.startAt || !p.endAt)) return `请补全${kind.label}的保单号与有效期`
-    if (p.insured && p.startAt && p.endAt && p.startAt >= p.endAt) return `${kind.label}的保单结束时间必须晚于开始时间`
+    if (p.startAt && p.endAt && p.startAt >= p.endAt) return `${kind.label}的保单结束时间必须晚于开始时间`
   }
-  const missing = ATTACHMENT_SLOTS.filter((s) => s.required && !attachmentOf(s.key)).map((s) => s.label)
-  if (missing.length) return `请上传：${missing.join('、')}`
   return ''
 }
 
@@ -326,7 +253,9 @@ function emitSubmit(action: 'draft' | 'submit') {
     ElMessage.warning(error)
     return
   }
-  emit('submit', JSON.parse(JSON.stringify(form.value)), action)
+  const payload: VehicleRecord = JSON.parse(JSON.stringify(form.value))
+  syncLabels(payload)
+  emit('submit', payload, action)
 }
 
 function close(value: boolean) {

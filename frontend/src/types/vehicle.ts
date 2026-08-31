@@ -48,17 +48,23 @@ export interface SupplierRef {
 
 export interface VehicleRecord {
   id: string
-  /** 车辆编号，形如 CL2026080001 */
+  /** 平台主键，读回来的车辆才有；本地新建的为 undefined */
+  vehId?: number
+  /** 车辆编号；平台没有这个字段，读回来的用 vehId 顶替 */
   vehicleNo: string
   plateNo: string
   /** 车架号 VIN，17 位 */
   vin: string
   vehicleType: string
+  /** 平台字典 RESCUE_VEH_TYPE 的 key，提交时用它而不是中文名 */
+  vehicleTypeCode?: string
   plateColor: string
   /** 车辆吨位(T)；路修车/叉车等车型为空 */
   tonnage: string
   ownership: '自有' | '外挂'
   serviceItems: string[]
+  /** 服务项目对应的 RESCUE_CATEGORY 字典 key，提交时是逗号串 */
+  serviceCategoryCodes?: string[]
   /** 特殊救援资质 */
   specialQualification: boolean
   /** 车主（行驶证正本获取） */
@@ -68,9 +74,17 @@ export interface VehicleRecord {
   policies: Record<PolicyKind, VehiclePolicy>
   attachments: VehicleAttachment[]
   supplier: SupplierRef
+  /** 平台的 companyId，筛选与提交都用它 */
+  companyId?: number
   approvalStatus: VehicleApprovalStatus
+  /** 平台的 recStatus 原值；0/1 的确切含义未实测确认，界面上不据此显示停用 */
+  recStatus?: number
   /** 平台侧可禁用；禁用后仍在列表里，但标记为停用 */
   disabled: boolean
+  /** 平台算好的过期标记：1=年检过期 2=保单过期，逗号分隔 */
+  expireType?: string
+  /** 平台给的过期描述，如「保单过期」，页面直接显示，不再本地推导 */
+  expireTypeDesc?: string
   /** 提交审批时间 */
   submittedAt: string
   /** 审批时间 */

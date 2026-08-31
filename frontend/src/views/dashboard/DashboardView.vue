@@ -151,6 +151,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useVehicleStore } from '@/stores/vehicle'
 
+
 const router = useRouter()
 const go = (path: string) => router.push(path)
 
@@ -218,6 +219,8 @@ function tick() {
 onMounted(() => {
   tick()
   timer = window.setInterval(tick, 1000)
+  // 提醒数量来自平台的 expireReminder/count 与 waitApproveCount
+  vehicleStore.loadReminders()
 })
 onUnmounted(() => timer && window.clearInterval(timer))
 </script>
