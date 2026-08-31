@@ -117,6 +117,7 @@
       :lock-basic="lockBasic"
       :veh-types="store.vehTypes"
       :categories="store.categories"
+      :plate-prefix="currentPlatePrefix"
       :submitting="submitting"
       @submit="onFormSubmit"
     />
@@ -189,6 +190,12 @@ const lockBasic = ref(false)
 const currentCompanyName = computed(
   () => store.companies.find((c) => c.companyId === companyId.value)?.companyName || '未选择供应商',
 )
+
+/** 弹窗里一键生成数据时的车牌前缀，跟随当前供应商所在地市 */
+const currentPlatePrefix = computed(() => {
+  const c = store.companies.find((x) => x.companyId === companyId.value)
+  return platePrefixOf(c?.provinceName || '', c?.cityName || '')
+})
 
 const soonTitle = computed(() =>
   soonMode.value === 'inspection' ? '年检即将过期（1个月）' : '保单即将过期（1个月）',

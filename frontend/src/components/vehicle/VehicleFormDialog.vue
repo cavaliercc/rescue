@@ -12,7 +12,19 @@
       <!-- 左：基本信息 / 保单信息 / 年检信息 / 其他 -->
       <el-scrollbar class="vf-left">
         <el-form :model="form" label-width="92px" size="default" label-position="right">
-          <div class="vf-section">车辆基本信息</div>
+          <div class="vf-section vf-section--row">
+            <span>车辆基本信息</span>
+            <el-button
+              v-if="canGenerate"
+              link
+              type="primary"
+              size="small"
+              @click="fillRandom"
+            >
+              <el-icon class="vf-gen-icon"><MagicStick /></el-icon>
+              {{ generatedOnce ? '重新生成' : '一键生成数据' }}
+            </el-button>
+          </div>
           <el-row :gutter="20">
             <el-col :span="12">
               <el-form-item label="车辆编号">
@@ -205,7 +217,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { OWNERSHIPS, POLICY_KINDS } from '@/constants/vehicle'
-import { PLATE_COLORS } from '@/utils/vehicleMock'
+import { PLATE_COLORS, makeDraft } from '@/utils/vehicleMock'
 import type { AttachmentKey, PolicyKind, VehicleRecord } from '@/types/vehicle'
 
 const props = defineProps<{
@@ -219,6 +231,8 @@ const props = defineProps<{
   vehTypes: Array<{ value: string; label: string }>
   /** 平台字典 RESCUE_CATEGORY */
   categories: Array<{ value: string; label: string }>
+  /** 车牌前缀，跟随供应商所在地市；一键生成数据时用 */
+  platePrefix?: string
   submitting?: boolean
 }>()
 
@@ -239,17 +253,56 @@ const SLOTS: Array<{ key: AttachmentKey; label: string; policy?: PolicyKind }> =
 
 const form = ref<VehicleRecord | null>(null)
 const previewKey = ref<AttachmentKey | ''>('')
+const generatedOnce = ref(false)
 
 const title = computed(() => (props.mode === 'create' ? '车辆信息新增' : '车辆信息编辑'))
+
+/** 只有新增（且基本信息未锁定）才给一键生成，避免误改平台上已有的车 */
+const canGenerate = computed(() => props.mode === 'create' && !props.lockBasic)
 
 watch(
   () => props.vehicle,
   (v) => {
     form.value = v ? JSON.parse(JSON.stringify(v)) : null
     previewKey.value = v?.attachments[0]?.key ?? ''
+    generatedOnce.value = false
   },
   { immediate: true },
 )
+
+/**
+ * 一键生成数据：把表单填满，生成完仍可逐项手改再提交。
+ * 只动车辆本身的字段，供应商（companyId / supplier）与 vehId 保持不变；
+ * 证照不在这里生成——提交时由后端按槽位生成占位图。
+ */
+function fillRandom() {
+  if (!form.value) return
+  const draft = makeDraft({
+    vehTypes: props.vehTypes,
+    categories: props.categories,
+    companyId: form.value.companyId ?? 0,
+    companyName: form.value.supplier.name,
+    platePrefix: props.platePrefix || '苏A',
+    health: 'normal',
+  })
+  Object.assign(form.value, {
+    plateNo: draft.plateNo,
+    vin: draft.vin,
+    vehicleType: draft.vehicleType,
+    vehicleTypeCode: draft.vehicleTypeCode,
+    plateColor: draft.plateColor,
+    tonnage: draft.tonnage,
+    ownership: draft.ownership,
+    serviceItems: draft.serviceItems,
+    serviceCategoryCodes: draft.serviceCategoryCodes,
+    specialQualification: draft.specialQualification,
+    ownerName: draft.ownerName,
+    inspectionExpireAt: draft.inspectionExpireAt,
+    policies: draft.policies,
+  })
+  generatedOnce.value = true
+  ElMessage.success('已生成一组数据，可继续手动修改后提交')
+}
 
 const visibleSlots = computed(() =>
   SLOTS.filter((s) => !s.policy || form.value?.policies[s.policy]?.insured),
@@ -320,6 +373,8 @@ function close(value: boolean) {
   content: ''; position: absolute; left: 0; top: 2px; bottom: 2px; width: 3px;
   border-radius: 2px; background: var(--rc-primary);
 }
+.vf-section--row { display: flex; align-items: center; justify-content: space-between; padding-right: 4px; }
+.vf-gen-icon { margin-right: 3px; }
 .vf-req { color: var(--rc-danger); margin-right: 2px; }
 .w-full { width: 100%; }
 .vf-radio-box :deep(.el-radio) { margin-right: 8px; }
