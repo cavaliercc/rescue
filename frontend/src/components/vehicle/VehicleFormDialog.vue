@@ -12,6 +12,31 @@
       <!-- 左：基本信息 / 保单信息 / 年检信息 / 其他 -->
       <el-scrollbar class="vf-left">
         <el-form :model="form" label-width="92px" size="default" label-position="right">
+          <div class="vf-section">供应商信息</div>
+          <el-row :gutter="20">
+            <el-col :span="12">
+              <el-form-item label="companyId" required>
+                <el-input-number
+                  v-model="form.companyId"
+                  :min="1"
+                  :controls="false"
+                  :disabled="lockBasic"
+                  placeholder="请输入 companyId"
+                  class="w-full vf-num"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="供应商">
+                <el-input
+                  :model-value="matchedCompanyName"
+                  disabled
+                  placeholder="按 companyId 匹配，仅作核对"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+
           <div class="vf-section vf-section--row">
             <span>车辆基本信息</span>
             <el-button
@@ -233,6 +258,8 @@ const props = defineProps<{
   categories: Array<{ value: string; label: string }>
   /** 车牌前缀，跟随供应商所在地市；一键生成数据时用 */
   platePrefix?: string
+  /** 供应商名录，按 companyId 反查名称便于核对 */
+  companies?: Array<{ companyId: number; companyName: string }>
   submitting?: boolean
 }>()
 
@@ -315,6 +342,15 @@ function fileOf(key: AttachmentKey) {
 
 const previewFile = computed(() => (previewKey.value ? fileOf(previewKey.value) : null))
 
+/** 录入 companyId 后回显供应商名，避免填错公司 */
+const matchedCompanyName = computed(() => {
+  const id = form.value?.companyId
+  if (!id) return ''
+  return (props.companies || []).find((c) => c.companyId === id)?.companyName
+    || form.value?.supplier.name
+    || ''
+})
+
 /** 提交前把字典 code 回填成中文名，列表和详情展示用 */
 function syncLabels(v: VehicleRecord) {
   v.vehicleType = props.vehTypes.find((t) => t.value === v.vehicleTypeCode)?.label || v.vehicleType
@@ -326,6 +362,7 @@ function syncLabels(v: VehicleRecord) {
 function validate(): string {
   const v = form.value
   if (!v) return '数据异常'
+  if (!v.companyId) return '请输入 companyId'
   if (!v.plateNo) return '请输入车牌号'
   if (!v.vin) return '请输入车架号'
   if (!v.vehicleTypeCode) return '请选择车辆类型'
@@ -378,6 +415,7 @@ function close(value: boolean) {
 .vf-req { color: var(--rc-danger); margin-right: 2px; }
 .w-full { width: 100%; }
 .vf-radio-box :deep(.el-radio) { margin-right: 8px; }
+.vf-num :deep(.el-input__inner) { text-align: left; }
 
 .vf-policy { border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); padding: 10px 12px; margin-bottom: 12px; }
 .vf-policy-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }

@@ -118,6 +118,7 @@
       :veh-types="store.vehTypes"
       :categories="store.categories"
       :plate-prefix="currentPlatePrefix"
+      :companies="store.companies"
       :submitting="submitting"
       @submit="onFormSubmit"
     />
