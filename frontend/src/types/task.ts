@@ -81,6 +81,7 @@ export interface OrderDetail {
   rescueCountyName: string
   caseFromOrgId: number
   rescueType: number
+  rescueCategory?: number
   rescueCategoryName: string
   caseStatusName: string
   rescueJsName?: string

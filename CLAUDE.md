@@ -113,7 +113,22 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 
 `ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
 
-**Auto image upload** lives in `CaseFileService`. For each required sample-image type (`requiredFlag=1` from `getRescueSampleImage`, currently 7 for `rescueCategory=1`/`rescueResult=36`) it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
+`supplierDispatch` carries **`realRescueCategory`（实际救援项目）and the platform overwrites the case's
+救援项目 with it**, so it must always be the case's own `rescueCategory` read back from the order
+(`MultiOrderView.dispatchCategoryOf` falls back to the queried `detail`, `TaskView.resolveRescueCategory` uses
+`orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select is
+the deliberate override: 保持订单原项目 (`sim.dispatchCategory === ''`, the default) keeps each row's own
+project, picking a category means intentionally rewriting it on the platform. Both used to send a fixed value — the batch page sent
+the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently turned 搭电/换胎 cases into 拖车 on dispatch.
+`agentAssign` only sends caseId + rescueOrgId and never touches the project.
+
+**Auto image upload** lives in `CaseFileService`. The required set is **per 救援项目**: `queryCaseInfo` reads
+`caseFromOrgId` **and `rescueCategory`** off `queryOrderByCaseId` (after dispatch that field already holds the
+project actually dispatched, see `realRescueCategory` above) and passes the category to `getRescueSampleImage`
+— measured on 2026-08-26: 拖车 `1` → 7 required (`2,202,4,101,108,102,3`), 换胎 `2` → 6 (`…,104,105,…`),
+搭电 `3` → 8 (`…,501,10301,10302,502,…`). `companyId=2200` and `rescueResult=36` are still fixed in the URL.
+A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
+For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
 
 Two callers: `POST /api/external/caseFile/autoUpload` (manual, from 单任务模拟) and `TaskService.triggerComplete` when the task was started with `uploadPhotos=true` — the latter runs on `CaseFileService`'s own 2-thread executor so a 30 s upload never blocks the report scheduler. **Timing matters**: uploading the completion photo set while the case is only 技师已签收 has been observed to make the platform treat the case as complete and skip 到达/开始, so photos must go up *after* jisComplete, never during the run.
 
@@ -190,8 +205,9 @@ persist to `localStorage.multiOrderCond`.
 **Simulating an order this page did not create**: the 待发列表 header has an order-number box — paste one or
 several caseIds (comma/space separated) and each is pulled through `GET /api/external/order/{caseId}` and added
 as an 已有订单 row carrying the platform's own 车牌/车主/救援地址/目的地. Such rows never take part in 发单
-(`sendable()` only picks pending/failed ones); an order with no destination is added but not selectable, with the
-reason spelled out in the 发单 column. Ids that fail to resolve stay in the box so they can be retried.
+(`sendable()` only picks pending/failed ones); an order with no destination is still selectable (the simulation
+randomises a terminus for it, see below) and says so in the 发单 column, while one with no rescue coordinates
+cannot be simulated at all. Ids that fail to resolve stay in the box so they can be retried.
 
 Import also reads back **who the case is already dispatched to** (`dispatchJisId` from
 `queryRescueTaskListByCaseId`) and shows it on the row. That technician is then binding: the wave planner hands
@@ -199,10 +215,10 @@ such a row exactly that technician instead of the round-robin pick, and a batch 
 technician has no token is refused up front (`X 已派给 胡伟，请把「令牌来源」切到这位技师`) rather than failing
 later at jisSign with 技师编号不符. Rows already past 已派单 also skip agent-assign/dispatch entirely.
 
-**Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
-table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
-(令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
-then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
+**Batch simulation**: successfully created rows (they need a caseId and rescue coordinates — `canSimulate`) can
+be ticked in the table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
+(令牌来源 / 救援机构ID / 调度项目 / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 随机终点里程 / 自动技师流程),
+then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
 → `POST /api/task/start` (carrying `uploadPhotos` from the 完成后上传照片 switch, on by default). The photos
 themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
@@ -213,6 +229,14 @@ The 模拟 column shows 准备中/模拟中/启动失败 + taskId, and once a ba
 row alongside the task state and progress. That matters because the technician steps fire asynchronously in the
 backend and a failure only reaches the log — a row sitting at 已跑完 100% with four dark nodes is the tell. Dialog defaults are
 seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
+
+**Orders with no destination**: 救援项目 outside `CATEGORIES_NEED_DEST` (搭电, 换胎, 送油 …) auto-switch the
+目的地 toggle off, so the created order genuinely has no `expdest*` — and GPS simulation needs a route.
+`ensureDestination` therefore invents one at simulation time: it reuses `pickDestination` to pick a point
+随机终点里程 (default 5 km) away from the rescue point, driving-route-corrected like any generated destination.
+It runs **before** agent-assign/dispatch so a failure to find one leaves the case untouched rather than stranded
+at 已调度, the terminus is only ever sent to `/api/task/start` (never back to the platform, where the case stays
+destination-less), and the row marks it with a 随机终点 tag so the 里程 column is not mistaken for a real one.
 
 **Two identities, do not mix them up**: 派单/调度 are operator actions and go out with the 坐席 token from
 `/api/external/auth/login`, but 技师签收/到达/开始/完成 must go out with that technician's **App** token

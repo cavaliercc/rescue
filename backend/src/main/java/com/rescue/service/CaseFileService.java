@@ -32,6 +32,8 @@ import java.util.concurrent.Executors;
 public class CaseFileService {
 
     private static final int SAMPLE_IMAGE_RETRIES = 3;
+    /** 订单上读不到救援项目时的兜底（平台上最常见的拖车） */
+    private static final String FALLBACK_RESCUE_CATEGORY = "1";
     /** 外部平台对连续上传有限流，每张之间留出间隔 */
     private static final long UPLOAD_GAP_MS = 3000;
 
@@ -87,10 +89,13 @@ public class CaseFileService {
             throw new IllegalStateException("获取外部认证 token 失败");
         }
 
-        String caseFromOrgId = queryCaseFromOrgId(caseId, esbToken);
-        List<Map<String, Object>> imageConfigList = querySampleImageConfig(esbToken);
+        // 必传照片按救援项目而定：调度技师时报的 realRescueCategory 已经把订单的项目覆盖成
+        // 实际调度的项目，所以直接读订单当前的值，搭电/换胎的单就不会按拖车那套传
+        CaseInfo caseInfo = queryCaseInfo(caseId, esbToken);
+        log.info("[photo] caseId={} 救援项目={} 取必传照片配置", caseId, caseInfo.rescueCategory());
+        List<Map<String, Object>> imageConfigList = querySampleImageConfig(caseInfo.rescueCategory(), esbToken);
         if (imageConfigList.isEmpty()) {
-            throw new IllegalStateException("不需要上传照片，或者获取配置为空");
+            return "救援项目 " + caseInfo.rescueCategory() + " 没有配置必传照片，无需上传";
         }
 
         File[] photos = new File(photoDir).listFiles();
@@ -126,7 +131,7 @@ public class CaseFileService {
                 uploadBody.add("imgFile", new FileSystemResource(photo));
                 uploadBody.add("caseId", caseId);
                 uploadBody.add("taskId", workId);
-                uploadBody.add("caseFromOrgId", caseFromOrgId);
+                uploadBody.add("caseFromOrgId", caseInfo.caseFromOrgId());
                 uploadBody.add("fileType", pictureType);
 
                 ResponseEntity<Map> resp = restTemplate.exchange(
@@ -144,11 +149,17 @@ public class CaseFileService {
             }
         }
 
+        if (totalRequired == 0) {
+            return "救援项目 " + caseInfo.rescueCategory() + " 没有必传照片，无需上传";
+        }
         return "成功上传 " + successCount + " / " + totalRequired + " 张必传照片";
     }
 
+    /** 上传照片要用到的订单信息：归属机构 + 当前（即调度后的）救援项目 */
+    private record CaseInfo(String caseFromOrgId, String rescueCategory) {}
+
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private String queryCaseFromOrgId(String caseId, String token) {
+    private CaseInfo queryCaseInfo(String caseId, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("esb-token", token);
@@ -161,7 +172,12 @@ public class CaseFileService {
                 Map<String, Object> detail = (Map<String, Object>) body.get("detail");
                 if (detail != null) {
                     String orgId = String.valueOf(detail.get("caseFromOrgId"));
-                    if (!"null".equals(orgId)) return orgId;
+                    Object category = detail.get("rescueCategory");
+                    if (!"null".equals(orgId)) {
+                        return new CaseInfo(orgId, category == null
+                                ? FALLBACK_RESCUE_CATEGORY
+                                : String.valueOf(category));
+                    }
                 }
             }
         } catch (Exception e) {
@@ -171,8 +187,9 @@ public class CaseFileService {
     }
 
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> querySampleImageConfig(String token) {
-        String url = baseUrl + "/api/oms/getRescueSampleImage?companyId=2200&rescueCategory=1&rescueResult=36";
+    private List<Map<String, Object>> querySampleImageConfig(String rescueCategory, String token) {
+        String url = baseUrl + "/api/oms/getRescueSampleImage"
+                + "?companyId=2200&rescueCategory=" + rescueCategory + "&rescueResult=36";
         HttpHeaders headers = new HttpHeaders();
         headers.set("esb-token", token);
 

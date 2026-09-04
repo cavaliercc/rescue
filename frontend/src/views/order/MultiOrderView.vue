@@ -260,10 +260,13 @@
         <el-table-column label="目的地" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <template v-if="row.expdestAddress">
-              <div>{{ row.expdestAddress }}</div>
+              <div>
+                <el-tag v-if="row.destSimulated" size="small" type="warning" effect="plain" class="mr-1">随机终点</el-tag>
+                {{ row.expdestAddress }}
+              </div>
               <div class="mo-sub rc-mono">{{ row.expdestCountyCode }} · {{ row.expdestLon }},{{ row.expdestLat }}</div>
             </template>
-            <span v-else class="mo-sub">—</span>
+            <span v-else class="mo-sub">— 模拟时随机</span>
           </template>
         </el-table-column>
         <el-table-column label="里程" width="80" align="right">
@@ -332,7 +335,7 @@
     <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px">
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线 → 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span>。
+        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span>。
       </div>
       <el-alert
         v-if="sim.autoTechnicianFlow && !activeTechs.length"
@@ -373,6 +376,20 @@
           <el-col :span="12">
             <el-form-item label="救援机构ID" required>
               <el-input v-model="sim.rescueOrgId" placeholder="未派单时用它派给救援公司" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="调度项目">
+              <el-select v-model="sim.dispatchCategory" class="w-full">
+                <el-option label="保持订单原项目" :value="''" />
+                <el-option
+                  v-for="c in RESCUE_CATEGORIES" :key="c.value"
+                  :label="c.label" :value="c.value"
+                />
+              </el-select>
+              <span class="mo-hint" style="margin-left: 0">
+                调度技师时的「实际救援项目」，平台会按它覆盖订单项目；选具体项目就是有意改单
+              </span>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -427,6 +444,19 @@
             <el-form-item label="自动技师流程">
               <el-switch v-model="sim.autoTechnicianFlow" />
               <span class="mo-hint">签收/到达/开始/完成按进度自动触发</span>
+            </el-form-item>
+          </el-col>
+          <el-col :span="24">
+            <el-form-item label="随机终点里程(km)">
+              <el-input-number
+                v-model="sim.randomDestKm"
+                :min="0.5" :max="100" :step="1" :precision="1"
+                controls-position="right" style="width: 150px"
+              />
+              <span class="mo-hint">
+                只对没有目的地的单生效（搭电、换胎等非拖吊项目）：从救援点按这个里程随机一个终点跑轨迹，
+                终点只进 GPS 上报，不回写平台
+              </span>
             </el-form-item>
           </el-col>
           <el-col :span="24">
@@ -495,6 +525,8 @@ interface PreviewRow {
   expdestLon: string
   expdestLat: string
   distanceKm: number
+  /** true = 这单本身没有目的地，终点是模拟时随机生成的，只用来跑轨迹 */
+  destSimulated: boolean
   status: RowStatus
   caseId: string
   message: string
@@ -643,7 +675,7 @@ function emptyRow(): PreviewRow {
     vehNo: '', userName: '', userPhone: '',
     rescueAddress: '', rescueCountyCode: '', rescueLon: '', rescueLat: '',
     expdestAddress: '', expdestCountyCode: '', expdestLon: '', expdestLat: '',
-    distanceKm: 0, status: 'pending', caseId: '', message: '',
+    distanceKm: 0, destSimulated: false, status: 'pending', caseId: '', message: '',
     simStatus: 'none', simTaskId: '', simMessage: '',
     uploadStatus: 'none', uploadMessage: '',
     simTech: '', imported: false, dispatchedJisId: '', dispatchedJisName: '',
@@ -928,9 +960,13 @@ function rowFromOrder(detail: OrderDetail, caseId: string): PreviewRow {
   row.expdestAddress = detail.destAddress ?? ''
   row.expdestLon = detail.destLon ?? ''
   row.expdestLat = detail.destLat ?? ''
-  row.message = detail.destAddress
-    ? (detail.caseStatusName ?? '')
-    : `${detail.caseStatusName ?? ''}（无目的地，不能模拟）`.trim()
+  // 没有救援坐标就真的没法规划路线；只缺目的地的单模拟时会就近随机一个终点
+  const note = !row.rescueLon || !row.rescueLat
+    ? '（无救援坐标，不能模拟）'
+    : detail.destAddress
+      ? ''
+      : '（无目的地，模拟时随机终点）'
+  row.message = `${detail.caseStatusName ?? ''}${note}`.trim()
   return row
 }
 
@@ -1043,6 +1079,8 @@ const activeTechs = computed<Tech[]>(() => {
 const sim = reactive({
   tokenSource: 'auto' as TokenSource,
   rescueOrgId: String(taskCfg.rescueOrgId ?? ''),
+  /** 调度时报给平台的实际救援项目：'' = 用订单自己的，不改动 */
+  dispatchCategory: '' as number | '',
   jisId: String(taskCfg.jisId ?? ''),
   jisName: String(taskCfg.jisName ?? ''),
   vehId: String(taskCfg.vehId ?? ''),
@@ -1050,6 +1088,7 @@ const sim = reactive({
   estArrDur: Number(taskCfg.estArrDur ?? 20),
   speed: 60,
   interval: 30,
+  randomDestKm: 5,
   gapMs: 1000,
   autoTechnicianFlow: true,
   uploadPhotos: true,
@@ -1066,9 +1105,18 @@ function loadSim() {
   } catch {}
 }
 
-/** 只有发单成功、且带目的地（能规划路线）、尚未启动模拟的行可以勾选 */
+/**
+ * 只有发单成功、带救援坐标（路线起点）、尚未启动模拟的行可以勾选。
+ * 没有目的地不再拦着——模拟时 ensureDestination 会就近随机一个终点。
+ */
 function canSimulate(row: PreviewRow): boolean {
-  return row.status === 'ok' && !!row.caseId && !!row.expdestAddress && row.simStatus !== 'running'
+  return (
+    row.status === 'ok' &&
+    !!row.caseId &&
+    !!row.rescueLon &&
+    !!row.rescueLat &&
+    row.simStatus !== 'running'
+  )
 }
 
 function openSimDialog() {
@@ -1143,6 +1191,36 @@ async function queryOrderWithRetry(caseId: string) {
   }
 }
 
+/**
+ * 保证这一行有个能规划路线的终点。搭电、换胎等非拖吊项目的单在平台上就没有目的地，
+ * 这里按「随机终点里程」从救援点随机一个（同样走驾车路径规划校正），只用来产出 GPS
+ * 轨迹——不回传平台，那单在平台上依旧是无目的地的。
+ */
+async function ensureDestination(row: PreviewRow, origin: { lon: string; lat: string }) {
+  if (row.expdestLon && row.expdestLat) return
+  try {
+    const dest = await pickDestination(origin, Math.max(0.5, sim.randomDestKm))
+    row.expdestAddress = dest.geo.address
+    row.expdestCountyCode = dest.geo.adcode
+    row.expdestLon = dest.point.lon
+    row.expdestLat = dest.point.lat
+    row.distanceKm = dest.km
+    row.destSimulated = true
+  } catch (e) {
+    throw new Error(`该单无目的地，随机终点生成失败：${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+/**
+ * 调度带的「实际救援项目」。平台按这个值覆盖订单的救援项目，所以默认回填这单自己的
+ * （不能拿页面的生成条件——导入单、改过条件的单都会对不上）；只有在对话框里显式选了
+ * 某个项目时才按那个报，也就是有意改单。
+ */
+function dispatchCategoryOf(detail: OrderDetail): number {
+  if (sim.dispatchCategory !== '') return sim.dispatchCategory
+  return detail.rescueCategory ?? form.rescueCategory
+}
+
 async function simulateRow(row: PreviewRow, tech: Tech | null) {
   row.simStatus = 'preparing'
   row.simMessage = ''
@@ -1153,6 +1231,11 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   const jisId = tech?.jisId || sim.jisId
   const jisName = tech?.jisName || sim.jisName
   const taskToken = tech?.token || autoToken.value
+
+  // 没有目的地的单先就近随机一个终点。放在派单/调度之前：生成不出来就整单失败，
+  // 不会把订单留在「已调度」上进退不得
+  const origin = { lon: row.rescueLon, lat: row.rescueLat }
+  await ensureDestination(row, origin)
 
   // 1. 查订单拿当前状态
   const detail = await queryOrderWithRetry(row.caseId)
@@ -1167,7 +1250,7 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
     await taskApi.dispatch(row.caseId, {
       rescueJsId: jisId,
       rescueVehId: sim.vehId ? Number(sim.vehId) : undefined,
-      realRescueCategory: String(form.rescueCategory),
+      realRescueCategory: String(dispatchCategoryOf(detail)),
       dataTransMethod: 0,
       projectUnit: '',
       estArrDur: sim.estArrDur,
@@ -1184,7 +1267,6 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   }
 
   // 4. 规划路线并按速度/间隔重采样
-  const origin = { lon: row.rescueLon, lat: row.rescueLat }
   const destination = { lon: row.expdestLon, lat: row.expdestLat }
   const route = await planDrivingRoute(origin, destination)
   const points = resampleRoute(route.points, (sim.speed / 3.6) * sim.interval)

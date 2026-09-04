@@ -1368,6 +1368,23 @@ async function doAgentAssign(): Promise<boolean> {
   }
 }
 
+/**
+ * 调度要带的「实际救援项目」。平台按这个值覆盖订单的救援项目，写死或猜错就会把
+ * 搭电、换胎的单改成拖车，所以取订单自己的；手点调度时订单还没查过就补查一次。
+ */
+async function resolveRescueCategory(caseId: string): Promise<string | undefined> {
+  const cached = orderSummary.value?.caseId === caseId ? orderSummary.value.rescueCategory : undefined
+  if (cached != null) return String(cached)
+  try {
+    const detail = await taskApi.queryOrder(caseId)
+    orderSummary.value = detail
+    return detail.rescueCategory == null ? undefined : String(detail.rescueCategory)
+  } catch {
+    // 查不到就不带这个字段，宁可让平台保持原样，也别把项目改错
+    return undefined
+  }
+}
+
 async function doDispatch(): Promise<boolean> {
   if (!canRescueAction.value) {
     ElMessage.warning('请先填写订单号')
@@ -1382,7 +1399,7 @@ async function doDispatch(): Promise<boolean> {
     await taskApi.dispatch(form.caseId, {
       rescueJsId: form.jisId,
       rescueVehId: form.vehId ? Number(form.vehId) : undefined,
-      realRescueCategory: '1',
+      realRescueCategory: await resolveRescueCategory(form.caseId),
       dataTransMethod: 0,
       projectUnit: '',
       estArrDur: form.estArrDur,
