@@ -70,6 +70,12 @@ const router = createRouter({
           meta: { title: '供应商账号' },
           component: () => import('@/views/order/SupplierAccountView.vue'),
         },
+        {
+          path: 'report',
+          name: 'Report',
+          meta: { title: '报备' },
+          component: () => import('@/views/report/ReportView.vue'),
+        },
       ],
     },
     {

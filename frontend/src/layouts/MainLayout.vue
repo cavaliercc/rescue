@@ -65,6 +65,10 @@
           <el-icon><User /></el-icon>
           <template #title>供应商账号</template>
         </el-menu-item>
+        <el-menu-item index="/report">
+          <el-icon><Memo /></el-icon>
+          <template #title>报备</template>
+        </el-menu-item>
       </el-menu>
 
       <div v-if="!isCollapsed" class="sidebar-foot">
