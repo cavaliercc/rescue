@@ -38,6 +38,21 @@ public class RescueTask {
     private Integer companyId;
     private String appVersion;
     private String esbToken;
+
+    /** 订单的服务类型（rescueType）与救援项目名称，模拟报备匹配场景 / 渲染模板用 */
+    private Integer rescueType;
+    private String rescueCategoryName;
+
+    /** 模拟报备：命中的场景（空 = 本任务不报备）、触发阶段、供应商说明文字、录入值、是否同步平台 */
+    private Long reportSceneId;
+    private String reportTrigger;
+    private String reportRemark;
+    private String reportInputValue;
+    private Boolean reportSyncPlatform;
+    private Boolean reportDone;
+    private Long reportRecordId;
+    /** 场景名 / 未命中原因等给前端看的一句话 */
+    private String reportMessage;
     
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

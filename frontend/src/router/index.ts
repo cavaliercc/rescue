@@ -76,6 +76,12 @@ const router = createRouter({
           meta: { title: '报备' },
           component: () => import('@/views/report/ReportView.vue'),
         },
+        {
+          path: 'report-scene',
+          name: 'ReportScene',
+          meta: { title: '报备场景配置' },
+          component: () => import('@/views/report/ReportSceneView.vue'),
+        },
       ],
     },
     {

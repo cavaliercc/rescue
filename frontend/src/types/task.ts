@@ -24,6 +24,18 @@ export interface TaskStartParams {
   esbToken?: string
   autoTechnicianFlow?: boolean
   uploadPhotos?: boolean
+  /** 订单服务类型 / 项目名，模拟报备匹配场景、渲染模板用 */
+  rescueType?: number
+  rescueCategoryName?: string
+  /** 模拟报备：指定场景或按类型匹配，到 reportTrigger 阶段由后端提交 */
+  reportEnabled?: boolean
+  reportSceneId?: number
+  reportCategoryId?: number
+  reportRandom?: boolean
+  reportTrigger?: string
+  reportRemark?: string
+  reportInputValue?: string
+  reportSyncPlatform?: boolean
 }
 
 export interface TaskStartResult {
@@ -50,6 +62,13 @@ export interface TaskStatus {
   arrived?: boolean
   started?: boolean
   completed?: boolean
+  reportEnabled?: boolean
+  reportMessage?: string
+  reportDone?: boolean
+  reportReply?: string
+  reportCustomerNotified?: boolean
+  reportCsIntervene?: boolean
+  reportRecordId?: number
 }
 
 export interface ReportLog {

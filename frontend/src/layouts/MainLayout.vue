@@ -69,6 +69,10 @@
           <el-icon><Memo /></el-icon>
           <template #title>报备</template>
         </el-menu-item>
+        <el-menu-item index="/report-scene">
+          <el-icon><Setting /></el-icon>
+          <template #title>报备场景配置</template>
+        </el-menu-item>
       </el-menu>
 
       <div v-if="!isCollapsed" class="sidebar-foot">

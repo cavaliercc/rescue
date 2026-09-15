@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rescue.dto.rescue.TechnicianActionRequest;
 import com.rescue.dto.task.TaskStartRequest;
+import com.rescue.entity.ReportScene;
 import com.rescue.entity.RescueTask;
 import com.rescue.mapper.RescueTaskMapper;
 import lombok.Data;
@@ -54,6 +55,14 @@ public class TaskService {
         private boolean arrived;
         private boolean started;
         private boolean completed;
+        /** 模拟报备：是否挂了场景、场景/未命中说明、是否已提交、系统回复、是否报备客户、客服是否介入 */
+        private boolean reportEnabled;
+        private String reportMessage;
+        private boolean reportDone;
+        private String reportReply;
+        private boolean reportCustomerNotified;
+        private boolean reportCsIntervene;
+        private Long reportRecordId;
     }
 
     @Data
@@ -77,6 +86,8 @@ public class TaskService {
 
     private final ExternalRescueApiService externalApi;
     private final CaseFileService caseFileService;
+    private final ReportSceneService reportSceneService;
+    private final ReportSimulationService reportSimulationService;
     private final RescueTaskMapper taskMapper;
     private final ThreadPoolTaskScheduler taskScheduler;
     private final ObjectMapper objectMapper;
@@ -161,6 +172,12 @@ public class TaskService {
         entity.setCompanyId(req.getCompanyId());
         entity.setAppVersion(req.getAppVersion());
         entity.setEsbToken(req.getEsbToken());
+        entity.setRescueType(req.getRescueType());
+        entity.setRescueCategoryName(req.getRescueCategoryName());
+        entity.setReportDone(false);
+        if (Boolean.TRUE.equals(req.getReportEnabled())) {
+            resolveReportScene(entity, req, autoTechnicianFlow);
+        }
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         
@@ -184,6 +201,7 @@ public class TaskService {
         if (autoTechnicianFlow) {
             triggerSign(ctx);
         }
+        fireReportIfDue(ctx, REPORT_STAGE_START);
 
         scheduleNext(ctx);
 
@@ -447,6 +465,7 @@ public class TaskService {
         if (tryWithRetry("jisSign", ctx, () -> externalApi.technicianSign(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setSigned(true);
             updateTaskProgressInDb(ctx);
+            fireReportIfDue(ctx, "signed");
         }
     }
 
@@ -454,6 +473,7 @@ public class TaskService {
         if (tryWithRetry("jisArrive", ctx, () -> externalApi.technicianArrive(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setArrived(true);
             updateTaskProgressInDb(ctx);
+            fireReportIfDue(ctx, "arrived");
         }
     }
 
@@ -461,6 +481,7 @@ public class TaskService {
         if (tryWithRetry("jisStart", ctx, () -> externalApi.technicianStart(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setStarted(true);
             updateTaskProgressInDb(ctx);
+            fireReportIfDue(ctx, "started");
         }
     }
 
@@ -473,6 +494,72 @@ public class TaskService {
             if (Boolean.TRUE.equals(entity.getUploadPhotos())) {
                 caseFileService.uploadRequiredPhotosAsync(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken());
             }
+            fireReportIfDue(ctx, "completed");
+        }
+    }
+
+    // ── 模拟报备 ─────────────────────────────────────────────────
+
+    private static final String REPORT_STAGE_START = "start";
+
+    /**
+     * 启动时把报备场景定下来：前端指定了场景就用它，否则在给定类型下按订单来源 / 服务类型匹配。
+     * 没命中不算启动失败，只在状态里说明原因。没开自动技师流程就没有签收/到达那些阶段，触发点退回到启动。
+     */
+    private void resolveReportScene(RescueTask entity, TaskStartRequest req, boolean autoTechnicianFlow) {
+        ReportScene scene = null;
+        if (req.getReportSceneId() != null) {
+            scene = reportSceneService.getScene(req.getReportSceneId());
+            if (scene == null) {
+                entity.setReportMessage("指定的报备场景不存在");
+                return;
+            }
+        } else {
+            scene = reportSceneService.match(req.getReportCategoryId(), req.getCompanyId(), req.getRescueType(),
+                    Boolean.TRUE.equals(req.getReportRandom()));
+            if (scene == null) {
+                entity.setReportMessage("没有适用于该订单来源/服务类型的报备场景");
+                return;
+            }
+        }
+        String trigger = req.getReportTrigger() == null || req.getReportTrigger().isBlank()
+                ? REPORT_STAGE_START : req.getReportTrigger();
+        if (!autoTechnicianFlow && !REPORT_STAGE_START.equals(trigger)) trigger = REPORT_STAGE_START;
+        entity.setReportSceneId(scene.getId());
+        entity.setReportTrigger(trigger);
+        entity.setReportRemark(req.getReportRemark());
+        entity.setReportInputValue(req.getReportInputValue());
+        entity.setReportSyncPlatform(Boolean.TRUE.equals(req.getReportSyncPlatform()));
+        entity.setReportMessage(reportSceneService.scenePath(scene));
+    }
+
+    /** 到了任务上配置的触发阶段就把报备交给 ReportSimulationService（异步），只提交一次 */
+    private void fireReportIfDue(TaskContext ctx, String stage) {
+        RescueTask entity = ctx.getEntity();
+        if (entity.getReportSceneId() == null || Boolean.TRUE.equals(entity.getReportDone())) return;
+        if (!stage.equals(entity.getReportTrigger())) return;
+        entity.setReportDone(true); // 先占位，免得下一拍再触发一次
+        updateTaskProgressInDb(ctx);
+        reportSimulationService.simulateAsync(ReportSimulationService.fromTask(entity, stage), rec -> {
+            entity.setReportRecordId(rec.getId());
+            updateTaskProgressInDb(ctx);
+        });
+    }
+
+    private void fillReportStatus(TaskStatus s, RescueTask entity) {
+        s.setReportEnabled(entity.getReportSceneId() != null);
+        s.setReportMessage(entity.getReportMessage());
+        s.setReportDone(Boolean.TRUE.equals(entity.getReportDone()));
+        s.setReportRecordId(entity.getReportRecordId());
+        if (entity.getReportRecordId() != null) {
+            try {
+                var rec = reportSimulationService.getRecord(entity.getReportRecordId());
+                if (rec != null) {
+                    s.setReportReply(rec.getSystemReply());
+                    s.setReportCustomerNotified(Boolean.TRUE.equals(rec.getNotifyCustomer()));
+                    s.setReportCsIntervene(Boolean.TRUE.equals(rec.getCsIntervene()));
+                }
+            } catch (Exception ignored) {}
         }
     }
 
@@ -547,6 +634,7 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        fillReportStatus(s, entity);
         return s;
     }
     
@@ -585,6 +673,7 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        fillReportStatus(s, entity);
         return s;
     }
 }

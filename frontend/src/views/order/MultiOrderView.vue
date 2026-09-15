@@ -304,6 +304,18 @@
                 {{ taskStateText(row.taskState) }} {{ row.taskProgress }}%
               </div>
               <div v-if="row.simTech" class="mo-sub">技师：{{ row.simTech }}</div>
+              <div v-if="row.reportEnabled || row.reportMessage" class="mo-report">
+                <el-tag
+                  size="small" effect="plain"
+                  :type="row.reportEnabled ? (row.reportDone ? 'success' : 'warning') : 'danger'"
+                >{{ row.reportEnabled ? (row.reportDone ? '已报备' : '待报备') : '未报备' }}</el-tag>
+                <span class="mo-sub" :title="row.reportMessage">{{ row.reportMessage }}</span>
+              </div>
+              <div v-if="row.reportDone && row.reportReply" class="mo-sub">
+                回复：{{ row.reportReply }}
+                <el-tag v-if="row.reportCustomerNotified" size="small" type="success" effect="plain" class="ml-1">已报备客户</el-tag>
+                <el-tag v-if="row.reportCsIntervene" size="small" type="danger" effect="plain" class="ml-1">客服介入</el-tag>
+              </div>
               <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
               <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
               <div v-if="row.uploadMessage" class="mo-sub" :title="row.uploadMessage">{{ row.uploadMessage }}</div>
@@ -335,7 +347,7 @@
     <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px">
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span>。
+        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
       </div>
       <el-alert
         v-if="sim.autoTechnicianFlow && !activeTechs.length"
@@ -469,6 +481,72 @@
             </el-form-item>
           </el-col>
         </el-row>
+
+        <el-divider content-position="left">
+          模拟报备
+          <el-tag v-if="reportConfigLoading" size="small" type="info" class="ml-2">配置加载中…</el-tag>
+        </el-divider>
+        <el-row :gutter="16">
+          <el-col :span="24">
+            <el-form-item label="模拟报备">
+              <el-switch v-model="sim.reportEnabled" />
+              <span class="mo-hint">
+                供应商在救援过程中提交一次报备；后端按场景配置产出系统回复、报备客户信息与客服沟通异常，
+                记录在「报备场景配置 → 模拟记录」
+              </span>
+            </el-form-item>
+          </el-col>
+          <template v-if="sim.reportEnabled">
+            <el-col :span="12">
+              <el-form-item label="报备类型">
+                <el-cascader
+                  v-model="sim.reportCategoryPath"
+                  :options="reportCategoryOptions"
+                  :props="{ checkStrictly: true, expandTrigger: 'hover' }"
+                  clearable class="w-full"
+                  placeholder="全部类型（按来源/服务类型匹配）"
+                  @change="sim.reportSceneId = ''"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="场景">
+                <el-select v-model="sim.reportSceneId" class="w-full" filterable>
+                  <el-option label="自动匹配（按订单来源 / 服务类型）" :value="''" />
+                  <el-option
+                    v-for="sc in reportSceneOptions" :key="sc.id"
+                    :label="sc.name" :value="sc.id!"
+                  />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="触发时机">
+                <el-radio-group v-model="sim.reportTrigger">
+                  <el-radio v-for="t in REPORT_TRIGGERS" :key="t.value" :value="t.value" :disabled="t.value !== 'start' && !sim.autoTechnicianFlow">
+                    {{ t.label }}
+                  </el-radio>
+                </el-radio-group>
+                <el-checkbox v-if="sim.reportSceneId === ''" v-model="sim.reportRandom" class="ml-3">多个场景都适用时随机挑</el-checkbox>
+                <span v-if="!sim.autoTechnicianFlow" class="mo-hint" style="margin-left: 0">没开自动技师流程就没有签收/到达等阶段，只能启动后立即报备</span>
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="说明文字">
+                <el-input v-model="sim.reportRemark" placeholder="供应商录入的说明文字（空则按场景自动生成；预约时间/金额按录入类型随机）" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="24">
+              <el-form-item label="同步到平台">
+                <el-switch v-model="sim.reportSyncPlatform" />
+                <span class="mo-hint">
+                  同时用该单的技师/坐席 token 往平台提交一条供应商值班记录（addCaseDutyInfoBySupply）；
+                  默认只在本系统内模拟
+                </span>
+              </el-form-item>
+            </el-col>
+          </template>
+        </el-row>
       </el-form>
       <template #footer>
         <el-button @click="simDialogVisible = false">取消</el-button>
@@ -486,6 +564,7 @@ import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
 import type { CreateOrderRequest, OrderDetail, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
+import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
 import {
   fetchDistrict,
@@ -544,6 +623,13 @@ interface PreviewRow {
   taskState: TaskState | ''
   taskProgress: number
   flow: { signed: boolean; arrived: boolean; started: boolean; completed: boolean }
+  /** 模拟报备：任务上是否挂了场景、场景/未命中说明、是否已提交及结果 */
+  reportEnabled: boolean
+  reportMessage: string
+  reportDone: boolean
+  reportReply: string
+  reportCustomerNotified: boolean
+  reportCsIntervene: boolean
 }
 
 const COND_KEY = 'multiOrderCond'
@@ -681,6 +767,8 @@ function emptyRow(): PreviewRow {
     simTech: '', imported: false, dispatchedJisId: '', dispatchedJisName: '',
     taskState: '', taskProgress: 0,
     flow: { signed: false, arrived: false, started: false, completed: false },
+    reportEnabled: false, reportMessage: '', reportDone: false, reportReply: '',
+    reportCustomerNotified: false, reportCsIntervene: false,
   }
 }
 
@@ -1092,7 +1180,68 @@ const sim = reactive({
   gapMs: 1000,
   autoTechnicianFlow: true,
   uploadPhotos: true,
+  /** 模拟报备：类型路径（[一级] 或 [一级, 二级]，空 = 全部）、指定场景（'' = 自动匹配）、触发阶段等 */
+  reportEnabled: false,
+  reportCategoryPath: [] as number[],
+  reportSceneId: '' as number | '',
+  reportRandom: false,
+  reportTrigger: 'signed',
+  reportRemark: '',
+  reportSyncPlatform: false,
 })
+
+// ── 报备场景配置（给对话框的类型 / 场景下拉） ────────────────────
+
+const reportCategories = ref<ReportCategory[]>([])
+const reportScenes = ref<ReportScene[]>([])
+const reportConfigLoading = ref(false)
+
+async function loadReportConfig() {
+  if (reportCategories.value.length) return
+  reportConfigLoading.value = true
+  try {
+    const cfg = await reportApi.config()
+    reportCategories.value = cfg.categories
+    reportScenes.value = cfg.scenes
+  } catch {
+    // 配置拉不到时对话框里只是没得选，开关仍可关
+  } finally {
+    reportConfigLoading.value = false
+  }
+}
+
+const reportCategoryOptions = computed(() =>
+  reportCategories.value
+    .filter((c) => !c.parentId)
+    .map((l1) => ({
+      value: l1.id, label: l1.name,
+      children: reportCategories.value.filter((c) => c.parentId === l1.id).map((l2) => ({ value: l2.id, label: l2.name })),
+    })),
+)
+
+/** 选中类型范围内的启用场景；没选类型 = 全部 */
+const reportSceneOptions = computed(() => {
+  const path = sim.reportCategoryPath
+  let ids: number[] | null = null
+  if (path.length === 2) ids = [path[1]]
+  else if (path.length === 1) ids = reportCategories.value.filter((c) => c.parentId === path[0]).map((c) => c.id)
+  return reportScenes.value.filter((s) => s.enabled && (!ids || ids.includes(s.categoryId)))
+})
+
+/** 传给后端的报备参数；没开就一个都不带 */
+function reportParamsOf() {
+  if (!sim.reportEnabled) return {}
+  const path = sim.reportCategoryPath
+  return {
+    reportEnabled: true,
+    reportSceneId: sim.reportSceneId === '' ? undefined : sim.reportSceneId,
+    reportCategoryId: sim.reportSceneId === '' && path.length ? path[path.length - 1] : undefined,
+    reportRandom: sim.reportRandom,
+    reportTrigger: sim.autoTechnicianFlow ? sim.reportTrigger : 'start',
+    reportRemark: sim.reportRemark || undefined,
+    reportSyncPlatform: sim.reportSyncPlatform,
+  }
+}
 
 function saveSim() {
   localStorage.setItem(SIM_KEY, JSON.stringify(sim))
@@ -1125,6 +1274,7 @@ function openSimDialog() {
     return
   }
   simDialogVisible.value = true
+  loadReportConfig()
   if (sim.tokenSource !== 'auto' && !activeTechs.value.length) onTokenSourceChange()
 }
 
@@ -1290,10 +1440,20 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
     esbToken: taskToken || undefined,
     autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
     uploadPhotos: sim.uploadPhotos,
+    rescueType: detail.rescueType,
+    rescueCategoryName: detail.rescueCategoryName,
+    ...reportParamsOf(),
   })
 
   row.simTaskId = result.taskId
   row.simStatus = 'running'
+  // 报备场景在启动时就定下来了，轮询第一拍前先把状态拉一次，好让行上立刻显示命中的场景
+  row.reportEnabled = false
+  row.reportMessage = ''
+  row.reportDone = false
+  row.reportReply = ''
+  row.reportCustomerNotified = false
+  row.reportCsIntervene = false
 
   // 照片由后端在 jisComplete 成功后自己上传，这里只标记该单挂了这个开关
   row.uploadStatus = sim.uploadPhotos ? 'armed' : 'none'
@@ -1495,6 +1655,12 @@ async function pollSimStatus() {
         started: !!status.started,
         completed: !!status.completed,
       }
+      row.reportEnabled = !!status.reportEnabled
+      row.reportMessage = status.reportMessage ?? ''
+      row.reportDone = !!status.reportDone
+      row.reportReply = status.reportReply ?? ''
+      row.reportCustomerNotified = !!status.reportCustomerNotified
+      row.reportCsIntervene = !!status.reportCsIntervene
       if (status.state === 'running' || status.state === 'paused') stillRunning = true
     }
     if (!stillRunning) stopSimPolling()
@@ -1617,6 +1783,8 @@ onMounted(async () => {
   color: var(--rc-success); background: var(--rc-success-soft); border-color: var(--rc-success);
 }
 .mo-sim-alert { margin-bottom: 12px; }
+.mo-report { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+.mo-report .mo-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
 .mo-queue-hint {
   display: flex; align-items: center; gap: 6px; margin-top: 8px;
   font-size: 12px; color: var(--rc-text-2);

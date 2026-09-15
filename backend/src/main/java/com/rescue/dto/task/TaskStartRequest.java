@@ -26,6 +26,21 @@ public class TaskStartRequest {
     private Boolean autoTechnicianFlow;
     private Boolean uploadPhotos;
 
+    // 订单信息（模拟报备匹配场景 / 渲染报备客户模板用）
+    private Integer rescueType;
+    private String rescueCategoryName;
+
+    // 模拟报备：指定场景，或给一个类型（一级/二级，空 = 全部）让后端按来源/服务类型匹配
+    private Boolean reportEnabled;
+    private Long reportSceneId;
+    private Long reportCategoryId;
+    private Boolean reportRandom;
+    /** start / signed / arrived / started / completed */
+    private String reportTrigger;
+    private String reportRemark;
+    private String reportInputValue;
+    private Boolean reportSyncPlatform;
+
     @Data
     public static class CoordPoint {
         private String address;

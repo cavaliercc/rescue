@@ -67,7 +67,8 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue, SupplierAccountView.vue
+              OrderQueryView.vue, SupplierAccountView.vue;
+              report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -105,6 +106,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET | `/api/routes/list` | JWT | List saved routes (in-memory) |
 | POST | `/api/routes/save` | JWT | Save route |
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
+| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
 ### External API Integration
@@ -255,6 +257,40 @@ running before releasing the next one — one technician and five orders simply 
 back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
 technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
 a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+
+### 模拟报备（ReportSceneView `/report-scene` + 批量任务模拟的「模拟报备」段）
+
+按《报备.xlsx》做的供应商报备规则引擎，全部在本系统内：**平台上并没有「报备类型/场景」这套配置**，
+平台的供应商报备只是 `oms/caseDuty/addCaseDutyInfoBySupply`（multipart `remarkType`/`caseId`/`remark`，
+供应商调度端的「新增异常报备」），所以系统回复、报备客户、客服介入都是这里模拟出来的，
+只有开了 **同步到平台** 才会真的往平台提交一条值班记录（`remarkType` 取场景的 `platformRemarkType`，空 = 8 沟通）。
+
+- **表**：`report_category`（两级，`parent_id` 空 = 一级）、`report_scene`（挂二级下）、`report_record`（模拟结果），
+  另给 `rescue_task` 加了 `report_*` / `rescue_type` / `rescue_category_name` 列——都在
+  `backend/src/main/resources/db/rescue_report.sql`，老库手工执行一次（ALTER 都是 IF NOT EXISTS）。
+  文件名必须排在 `rescue_case.sql` 之后（initdb 按字母序跑，ALTER 依赖 `rescue_task` 已建）。
+- **默认数据**：`ReportSceneService.SEED` 是 xlsx 的整理版，库里一条分类都没有时开机自动灌入，
+  页面「恢复默认」= 清空重灌。xlsx「机构控制」一列（人保/非人保…）没法直接变成客户 ID，
+  灌入时都按「全部来源」并把说明放进场景 `note`，需要时在页面上用平台客户名录（`/api/oms/company/list/vip`，
+  经 `GET /api/report/customers` 代理）细化成 适用客户 / 排除客户。「客服相关操作」写着向甲方报备的 = 报备客户。
+- **场景字段**：`sourceMode` all/include/exclude + `sourceOrgIdsJson`（caseFromOrgId 数组）；
+  `serviceTypesJson`（rescueType 数组，空 = 全部；0 事故 1 故障 2 代为驾驶——2 是需求单列的，平台建单只有 0/1）；
+  `inputType` none/customer/book_time/subsidy/crane_quote/trap_bargain；`systemReply`；`notifyCustomer` + `customerTemplate`
+  （token：`{workId} {caseId} {vehNo} {category} {remark} {scene} {scenePath} {bookTime} {amount} {jisName} {now}`）；`csIntervene`。
+- **匹配**：`ReportSceneService.match(categoryId, orgId, rescueType, random)`——categoryId 可以是一级（展开到其下二级）或空；
+  多个适用按 `sort_no` 取第一个，`random=true` 随机。**在任务启动时就定下场景**（`TaskService.resolveReportScene`），
+  没命中不算启动失败，只把原因写进 `report_message`，状态里 `reportEnabled=false` + 该说明，行上显示「未报备」。
+- **触发**：`reportTrigger` start/signed/arrived/started/completed，对应 `TaskService.fireReportIfDue` 在启动和四个 jis* 成功后各查一次；
+  没开自动技师流程就没有后四个阶段，后端会把触发点改回 start。提交走 `ReportSimulationService`
+  自己的 2 线程执行器（同步平台是网络调用），`report_done` 先置 true 占位避免重复触发，完成后回填 `report_record_id`。
+- **模拟内容**：录入值按类型随机（预约时间 = 现在 +1~24h 整/半点；补贴 50~300；吊车 800~3000；困境议价 200~800），
+  `remark` = 「<录入类型>：<值>；说明：<文字>」，客服介入时 `cs_abnormal` = 「客服沟通异常｜场景路径｜订单｜车牌｜供应商报备」
+  且记录状态 `cs_pending`，在「模拟记录」页可点「客服处理」变 `cs_handled`。
+- **前端**：批量对话框把 `reportEnabled/reportSceneId|reportCategoryId/reportRandom/reportTrigger/reportRemark/reportSyncPlatform`
+  连同订单的 `rescueType`/`rescueCategoryName` 一起塞进 `POST /api/task/start`（`TaskController` 手工映射，加字段两边都要改）；
+  `/api/task/status/all` 多了 `reportEnabled/reportMessage/reportDone/reportReply/reportCustomerNotified/reportCsIntervene`，
+  行上据此显示 待报备/已报备/未报备 + 回复 + 已报备客户/客服介入。`ReportSceneView` 的「手动模拟报备」走 `POST /api/report/simulate`，
+  不依赖任务，方便单独试某个场景。
 
 ### 供应商车辆管理（SupplierVehicleView `/vehicle-supplier` + PlatformVehicleView `/vehicle-platform`）
 
