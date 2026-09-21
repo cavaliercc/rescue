@@ -107,6 +107,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST | `/api/routes/save` | JWT | Save route |
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
+| GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（大类/二级/场景/客户分支，见「平台报备配置」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
 ### External API Integration
@@ -260,10 +261,14 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 
 ### 模拟报备（ReportSceneView `/report-scene` + 批量任务模拟的「模拟报备」段）
 
-按《报备.xlsx》做的供应商报备规则引擎，全部在本系统内：**平台上并没有「报备类型/场景」这套配置**，
-平台的供应商报备只是 `oms/caseDuty/addCaseDutyInfoBySupply`（multipart `remarkType`/`caseId`/`remark`，
-供应商调度端的「新增异常报备」），所以系统回复、报备客户、客服介入都是这里模拟出来的，
-只有开了 **同步到平台** 才会真的往平台提交一条值班记录（`remarkType` 取场景的 `platformRemarkType`，空 = 8 沟通）。
+按《报备.xlsx》做的供应商报备规则引擎，**跑在本系统自己的表上**：匹配、系统回复、报备客户、客服介入都是这里模拟
+出来的，只有开了 **同步到平台** 才会真的往平台提交一条供应商值班记录
+（`oms/caseDuty/addCaseDutyInfoBySupply`，multipart `remarkType`/`caseId`/`remark`，供应商调度端的「新增异常报备」；
+`remarkType` 取场景的 `platformRemarkType`，空 = 8 沟通）。
+
+⚠️ 这里以前写着「平台上并没有『报备类型/场景』这套配置」——**那是错的**：平台有整套配置和真实报备记录接口
+（见下节「平台报备配置」）。本地这套仍然独立存在，模拟报备只认本地的 `report_category`/`report_scene`，
+改平台配置不会影响模拟结果，反之亦然。
 
 - **表**：`report_category`（两级，`parent_id` 空 = 一级）、`report_scene`（挂二级下）、`report_record`（模拟结果），
   另给 `rescue_task` 加了 `report_*` / `rescue_type` / `rescue_category_name` 列——都在
@@ -291,6 +296,71 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   `/api/task/status/all` 多了 `reportEnabled/reportMessage/reportDone/reportReply/reportCustomerNotified/reportCsIntervene`，
   行上据此显示 待报备/已报备/未报备 + 回复 + 已报备客户/客服介入。`ReportSceneView` 的「手动模拟报备」走 `POST /api/report/simulate`，
   不依赖任务，方便单独试某个场景。
+
+### 平台报备配置（ReportSceneView `/report-scene` 的「平台配置」页）
+
+平台**自己就有**一整套报备配置，层级比本地多一级：**大类 → 二级分类 → 场景 → 客户分支（明细）**。
+前三级是同一种分类节点（`categoryLevel` 0/1/2，靠 `parentCategoryId` 串），
+规则字段（适用客户 / 适用类型 / 录入类型 / 系统回复 / 报备客户 / 客服介入）**全部挂在客户分支上**——
+本地 `report_scene` 的一条 ≈ 平台的「场景 + 一条客户分支」。
+
+后端 `ProblemReportCfgController`（`/api/external/report-cfg/**`）原样转发，写法同 `VehicleManageController`
+（缓存坐席 token、401 刷新重试一次、`retCode=4098` 当空结果放行）：
+
+| 前端 | 外部平台 | 说明 |
+|---|---|---|
+| `GET /category/tree` | `problem/category/listTwoLevelTree` | 只有大类 + 二级，**场景不在里面** |
+| `GET /scene/tree?categoryId=` | `problem/detail/listSceneTreeByCategoryId` | 某二级下的场景 + 各场景 `customerBranchList` |
+| `POST /category/add` | `problem/category/add` | 传不传 `parentCategoryId` 决定建的是大类 / 二级 / 场景 |
+| `POST /category/update` | `PUT problem/category/update` | 改名 |
+| `DELETE /category/{id}` | `problem/category/delete/{id}` | |
+| `POST /detail/save` | `problem/detail/addOrUpdateList` | **数组**；带 `detailId` 更新、不带新增 |
+| `POST /detail/{id}/enable\|disable` | `PATCH problem/detail/enable\|disable/{id}` | 客户分支启停 |
+| `DELETE /detail/{id}` | `problem/detail/delete/{id}` | |
+| `POST /dict` | `getDictItemList` | 录入类型字典 `PROBLEM_REPORT_INPUT_TYPE` |
+| `GET /app/categories?companyId=&rescueType=` | `problem/detail/listCategoryByCompanyIdForApp` | 供应商报备提交页看到的三级树，用来核对配置对某客户/服务类型是否生效 |
+
+**语义以平台自己的前端为准**（`~/.openclaw/workspace/rescue/web-refactoring/v3.0` 的
+`src/api/oms/problemReport.ts` + `src/views/system/problemReportCfgManage/`）。要点：
+
+- **PATCH 走单独的 RestTemplate**：主 `restTemplate` 用 JDK 的 `HttpURLConnection`，它不认 PATCH
+  （`Invalid HTTP method: PATCH`），所以 `RestTemplateConfig` 多了一个 `patchRestTemplate`（`JdkClientHttpRequestFactory`，
+  超时/代理一致），主 bean 标了 `@Primary`；项目里没有 `lombok.config`，`@RequiredArgsConstructor` 不会把
+  `@Qualifier` 抄到构造参数上，所以那个 controller 手写构造器。
+- **新增分类不回传新编号**，场景/分类编号只能从树上重拉，所以每次写完都重新拉树。
+- 客户分支按「场景 + `branchName`」建节点，**同场景内重名会互相覆盖**，页面提交前挡了重名。
+- 回读时 `applyCompanyIdList` 是**字符串数组**（`["1069"]`），提交要数字；适用类型只有 `0` 事故 / `1` 故障
+  （没有代为驾驶），不勾 = 提交 `[0,1]`。
+- 录入类型是字典，实测只有 `-1` 文本说明 / `0` 预约时间 / `1` 补贴（v3.0 注释里还提过 `2` 吊车报价 / `4` 困境议价，
+  平台随时会加），所以前端不写死，从 `/dict` 取。
+- 报备客户模板的占位符是**平台后台**替换的（`{workId} {SDAAServerNo} {vehNo} {category} {remark} {destAddress} {bookTime}`），
+  与本地模拟报备的那套 token 不是一回事。
+- 真实报备记录接口是 `POST oms/problemReport/record/add`（还有
+  `problemReport/record/failTemplateMsg/{caseId}` 与 `PATCH problemReport/record/handSendMsg/{recordId}`），
+  目前**没有接**——本系统的模拟报备仍走本地 + 值班记录。
+
+**已实跑验证**（2026-09-21，经后端代理走完 建大类→建二级→建场景→建分支→停用/启用→更新→改名→删分支→删场景→删二级→删大类
+并清理干净）：更新带 `detailId` 是原地改（分支数不变），停用后 `recStatus=0`，三级删除都生效；
+另跑了一次「两个场景 + 一次 `detail/save` 提交两条分支」，确认跨场景批量保存各归各位。
+
+**一键生成**（`components/report/ReportGenDialog.vue` + `PlatformCfgPanel.onGenerate`）：选「生成到」哪一层
+（大类 / 二级分类 / 场景 / 客户分支）+ 数量，**缺的上级自动补建**——选中大类就直接在它下面生成，没选中大类
+先建一个大类再往下走；生成场景时缺大类 / 缺二级都会补（弹窗里的「生成位置」把这几步先摆出来）。
+平台新增不回传编号，所以每补一层都要重拉一次按名字把编号捞回来（`addCategoryAndFind`）。
+- **名称来源** 两种：`local`（默认）从本地《报备.xlsx》配置里挑**还没推上平台**的名字，连带把该场景的
+  适用客户 / 服务类型 / 录入类型 / 系统回复 / 报备客户模板 / 客服介入 照搬成客户分支——等于「把本地配置推上平台」；
+  `mock` 则是 `前缀+层级+序号`。本地的 **exclude（排除客户）平台没有对应语义**，按全部客户建并把原样写进 `branchRemark`；
+  本地 `inputType` 按 `none/customer→-1, book_time→0, subsidy→1, crane_quote→2, trap_bargain→4` 映射，
+  映射结果不在平台字典里就回落 -1。
+- 同一层重名会被平台当成同一个节点，所以名字都过 `uniquify()`（重了挂 `-2`/`-3`）。
+- 生成场景时「配客户分支」默认开——**场景下没有分支，规则不生效**（字段全在分支上）。
+  N 个场景的分支**一次 `detail/save` 提交**（每项自带 `categoryId`），实测能各自落到自己的场景下。
+
+前端：`api/reportCfg.ts`（接口 + 平台字段类型 + 模板片段）、`components/report/PlatformCfgPanel.vue`
+（左分类树 / 右场景+客户分支表 + 增删改弹窗 + 一键生成）、`components/report/ReportGenDialog.vue`，
+挂在 `ReportSceneView` 的第一个 tab「平台配置」（默认页），本地那套挪到「本地场景（模拟用）」tab，
+页头的 刷新 / 恢复默认 只在本地 tab 显示。客户名录复用 `GET /api/report/customers`，
+一键生成的本地数据来自 `GET /api/report/config`。
 
 ### 供应商车辆管理（SupplierVehicleView `/vehicle-supplier` + PlatformVehicleView `/vehicle-platform`）
 

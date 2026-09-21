@@ -7,14 +7,19 @@
       </div>
       <div class="rs-head-right">
         <span v-if="pendingCs" class="rc-badge rc-badge--danger"><span class="rc-dot"></span>待客服处理 {{ pendingCs }}</span>
-        <el-button size="small" :loading="loading" @click="loadConfig">刷新</el-button>
-        <el-button size="small" type="danger" plain @click="resetDefaults">恢复默认（报备.xlsx）</el-button>
+        <el-button v-if="tab === 'config'" size="small" :loading="loading" @click="loadConfig">刷新</el-button>
+        <el-button v-if="tab === 'config'" size="small" type="danger" plain @click="resetDefaults">恢复默认（报备.xlsx）</el-button>
       </div>
     </div>
 
     <el-tabs v-model="tab" class="rs-tabs">
-      <!-- ── 场景配置 ── -->
-      <el-tab-pane label="场景配置" name="config">
+      <!-- ── 平台配置（直连 sos.jsecode.com）── -->
+      <el-tab-pane label="平台配置" name="platform">
+        <PlatformCfgPanel />
+      </el-tab-pane>
+
+      <!-- ── 本地场景配置（模拟报备用）── -->
+      <el-tab-pane label="本地场景（模拟用）" name="config">
         <div class="rs-config">
           <div class="rc-card rs-tree-card">
             <div class="rs-card-head">
@@ -325,6 +330,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import PlatformCfgPanel from '@/components/report/PlatformCfgPanel.vue'
 import {
   reportApi, SERVICE_TYPES, INPUT_TYPES, SOURCE_MODES,
   inputTypeLabel, triggerLabel, parseIntList,
@@ -343,7 +349,7 @@ const TEMPLATE_TOKENS = [
   { label: '技师', token: '{jisName}' },
 ]
 
-const tab = ref<'config' | 'records'>('config')
+const tab = ref<'platform' | 'config' | 'records'>('platform')
 const loading = ref(false)
 const saving = ref(false)
 const categories = ref<ReportCategory[]>([])
