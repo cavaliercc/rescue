@@ -48,6 +48,9 @@ public class RescueTask {
     private String reportTrigger;
     private String reportRemark;
     private String reportInputValue;
+    /** 补贴类报备的补贴子类型 / 预估里程，空则提交时随机 */
+    private Integer reportSubType;
+    private Double reportMile;
     private Boolean reportSyncPlatform;
     private Boolean reportDone;
     private Long reportRecordId;

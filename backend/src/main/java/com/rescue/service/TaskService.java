@@ -63,6 +63,8 @@ public class TaskService {
         private boolean reportCustomerNotified;
         private boolean reportCsIntervene;
         private Long reportRecordId;
+        /** 同步到平台的结果（「已提交…」/「失败…」），没开同步就是空 */
+        private String reportPlatformResult;
     }
 
     @Data
@@ -529,6 +531,8 @@ public class TaskService {
         entity.setReportTrigger(trigger);
         entity.setReportRemark(req.getReportRemark());
         entity.setReportInputValue(req.getReportInputValue());
+        entity.setReportSubType(req.getReportSubType());
+        entity.setReportMile(req.getReportMile());
         entity.setReportSyncPlatform(Boolean.TRUE.equals(req.getReportSyncPlatform()));
         entity.setReportMessage(reportSceneService.scenePath(scene));
     }
@@ -558,6 +562,7 @@ public class TaskService {
                     s.setReportReply(rec.getSystemReply());
                     s.setReportCustomerNotified(Boolean.TRUE.equals(rec.getNotifyCustomer()));
                     s.setReportCsIntervene(Boolean.TRUE.equals(rec.getCsIntervene()));
+                    s.setReportPlatformResult(rec.getPlatformResult());
                 }
             } catch (Exception ignored) {}
         }

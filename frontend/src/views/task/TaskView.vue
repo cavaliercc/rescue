@@ -30,27 +30,16 @@
         <div class="flex items-start gap-3">
           <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24 pt-1">技师 Token：</span>
           <div class="flex flex-col gap-2 flex-1">
-            <div class="flex items-center gap-2 w-full">
-              <el-tag v-if="techToken" type="success" class="shrink-0">
+            <div v-for="tech in TECHS" :key="tech.key" class="flex items-center gap-2 w-full">
+              <el-tag v-if="techState[tech.key].token" type="success" class="shrink-0">
                 <el-icon class="align-middle"><CircleCheck /></el-icon>
                 已获取
               </el-tag>
-              <el-tag v-else-if="techLoading" type="info" class="shrink-0">获取中…</el-tag>
+              <el-tag v-else-if="techState[tech.key].loading" type="info" class="shrink-0">获取中…</el-tag>
               <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ techHint }}</span>
-              <el-button size="small" :disabled="!techToken" @click="copyTechToken">复制</el-button>
-              <el-button size="small" :loading="techLoading" @click="fetchTechToken">获取胡伟技师token</el-button>
-            </div>
-            <div class="flex items-center gap-2 w-full">
-              <el-tag v-if="chenToken" type="success" class="shrink-0">
-                <el-icon class="align-middle"><CircleCheck /></el-icon>
-                已获取
-              </el-tag>
-              <el-tag v-else-if="chenLoading" type="info" class="shrink-0">获取中…</el-tag>
-              <el-tag v-else type="info" class="shrink-0">未获取</el-tag>
-              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ chenHint }}</span>
-              <el-button size="small" :disabled="!chenToken" @click="copyChenToken">复制</el-button>
-              <el-button size="small" :loading="chenLoading" @click="fetchChenToken">获取陈123456技师token</el-button>
+              <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ techState[tech.key].hint }}</span>
+              <el-button size="small" :disabled="!techState[tech.key].token" @click="copyTech(tech.key)">复制</el-button>
+              <el-button size="small" :loading="techState[tech.key].loading" @click="fetchTech(tech.key)">{{ tech.button }}</el-button>
             </div>
           </div>
         </div>
@@ -100,9 +89,9 @@
     </el-card>
 
     <!-- 主内容区 -->
-    <div class="flex gap-4 items-start">
+    <div class="tv-main flex gap-4 items-start">
       <!-- 左侧：配置表单 -->
-      <el-card class="w-[380px] flex-shrink-0" shadow="never">
+      <el-card class="tv-config w-[380px] flex-shrink-0" shadow="never">
         <template #header>
           <span class="font-semibold text-gray-700 dark:text-gray-200">任务配置</span>
           <el-tag class="ml-2" :type="stateTagType" size="small">{{ stateLabel }}</el-tag>
@@ -406,7 +395,7 @@
       <!-- 右侧：地图 + 状态 + 日志 -->
       <div class="flex-1 min-w-0 flex flex-col gap-4">
         <!-- 地图 -->
-        <el-card shadow="never" body-style="padding: 0; height: 580px;">
+        <el-card class="tv-map" shadow="never" body-style="padding: 0;">
           <MapPicker
             :origin="mapOrigin"
             :destination="mapDest"
@@ -524,7 +513,7 @@
     </div>
 
     <!-- 保存路线对话框 -->
-    <el-dialog v-model="saveRouteVisible" title="保存路线" width="400px" :close-on-click-modal="false">
+    <el-dialog v-model="saveRouteVisible" title="保存路线" width="400px" :close-on-click-modal="false" append-to-body>
       <el-form @submit.prevent>
         <el-form-item label="路线名称">
           <el-input
@@ -606,73 +595,44 @@ async function copyAutoToken() {
   }
 }
 
-// 救援技师 token（独立功能，仅展示+可复制，不参与下单/GPS 流程）
-const techToken = ref('')
-const techLoading = ref(false)
-const techHint = ref('点击获取技师 token')
+const TECHS = [
+  { key: 'hu' as const, label: '胡伟', button: '获取胡伟技师token', hint: '点击获取技师 token' },
+  { key: 'chen' as const, label: '陈123456', button: '获取陈123456技师token', hint: '点击获取陈123456技师 token' },
+]
+type TechKey = (typeof TECHS)[number]['key']
+const techState = reactive<Record<TechKey, { token: string; loading: boolean; hint: string }>>({
+  hu: { token: '', loading: false, hint: TECHS[0].hint },
+  chen: { token: '', loading: false, hint: TECHS[1].hint },
+})
 
-async function fetchTechToken() {
-  techLoading.value = true
+async function fetchTech(key: TechKey) {
+  const spec = TECHS.find((item) => item.key === key)!
+  const state = techState[key]
+  state.loading = true
   try {
-    const res = await taskApi.appLogin('hu')
-    techToken.value = res.token
-    techHint.value = '胡伟技师登录成功'
-    if (res.user) {
-      const u = res.user as any
-      if (u.acctId) form.jisId = String(u.acctId)
-      if (u.realName) form.jisName = String(u.realName)
-      ElMessage.success('已自动填入技师ID与姓名')
-    }
+    const res = await taskApi.appLogin(key)
+    state.token = res.token
+    state.hint = `${spec.label}技师登录成功`
+    const user = res.user as { acctId?: string | number; realName?: string } | undefined
+    if (user?.acctId) form.jisId = String(user.acctId)
+    if (user?.realName) form.jisName = String(user.realName)
+    if (user?.acctId || user?.realName) ElMessage.success('已自动填入技师ID与姓名')
   } catch (e: unknown) {
-    techToken.value = ''
-    techHint.value = e instanceof Error ? e.message : '获取失败'
-    ElMessage.error('胡伟技师 Token 获取失败')
+    state.token = ''
+    state.hint = e instanceof Error ? e.message : '获取失败'
+    ElMessage.error(`${spec.label}技师 Token 获取失败`)
   } finally {
-    techLoading.value = false
+    state.loading = false
   }
 }
 
-async function copyTechToken() {
-  if (!techToken.value) return
+async function copyTech(key: TechKey) {
+  const spec = TECHS.find((item) => item.key === key)!
+  const token = techState[key].token
+  if (!token) return
   try {
-    await navigator.clipboard.writeText(techToken.value)
-    ElMessage.success('已复制胡伟技师 Token')
-  } catch {
-    ElMessage.error('复制失败，请手动选择复制')
-  }
-}
-
-// 陈123456 技师 token（独立功能，仅展示+可复制）
-const chenToken = ref('')
-const chenLoading = ref(false)
-const chenHint = ref('点击获取陈123456技师 token')
-
-async function fetchChenToken() {
-  chenLoading.value = true
-  try {
-    const res = await taskApi.appLogin('chen')
-    chenToken.value = res.token
-    chenHint.value = '陈123456技师登录成功'
-    if (res.user) {
-      const u = res.user as any
-      if (u.acctId) form.jisId = String(u.acctId)
-      if (u.realName) form.jisName = String(u.realName)
-      ElMessage.success('已自动填入技师ID与姓名')
-    }
-  } catch (e: unknown) {
-    chenToken.value = ''
-    chenHint.value = e instanceof Error ? e.message : '获取失败'
-    ElMessage.error('陈123456技师 Token 获取失败')
-  } finally {
-    chenLoading.value = false
-  }
-}
-
-async function copyChenToken() {
-  if (!chenToken.value) return
-  try {
-    await navigator.clipboard.writeText(chenToken.value)
-    ElMessage.success('已复制陈123456技师 Token')
+    await navigator.clipboard.writeText(token)
+    ElMessage.success(`已复制${spec.label}技师 Token`)
   } catch {
     ElMessage.error('复制失败，请手动选择复制')
   }
@@ -683,8 +643,7 @@ type TokenSource = 'auto' | 'hu' | 'chen'
 const tokenSource = ref<TokenSource>((localStorage.getItem('token_source') as TokenSource) || 'auto')
 function saveTokenSource() { localStorage.setItem('token_source', tokenSource.value) }
 const activeToken = computed(() => {
-  if (tokenSource.value === 'hu') return techToken.value
-  if (tokenSource.value === 'chen') return chenToken.value
+  if (tokenSource.value === 'hu' || tokenSource.value === 'chen') return techState[tokenSource.value].token
   return esbToken.value
 })
 
@@ -743,8 +702,8 @@ async function queryOrder() {
 
     // 按当前状态自动派单/调度：
     //   <10 未派单 → 派给救援公司，成功后紧接着自动调度技师
-    //   =10 已派单 → 直接调度技师
-    //   其余（≥20）保持不变
+    //   10 已派单 / 20 供应商已签收 → 直接调度技师
+    //   其余（≥22 供应商已调度）保持不变
     const status = Number(detail.caseStatus)
     if (Number.isNaN(status)) return
     if (status < 10) {
@@ -754,7 +713,7 @@ async function queryOrder() {
         ElMessage.info('派单成功，继续自动调度技师…')
         if (await doDispatch()) await autoFetchTaskId()
       }
-    } else if (status === 10) {
+    } else if (status < 22) {
       ElMessage.info(`当前「${detail.caseStatusName ?? '已派单'}」，自动调度技师…`)
       if (await doDispatch()) await autoFetchTaskId()
     } else {
@@ -1449,6 +1408,15 @@ async function doDispatch(): Promise<boolean> {
   align-items: center;
   gap: 4px;
   font-variant-numeric: tabular-nums;
+}
+.tv-map :deep(.el-card__body) { height: 580px; }
+
+@media (max-width: 768px) {
+  .tv-main { flex-direction: column; }
+  .tv-config { width: 100% !important; }
+  .tv-map :deep(.el-card__body) { height: 320px; }
+  .task-view :deep(.w-72) { width: 100% !important; }
+  .task-view :deep(.flex) { flex-wrap: wrap; }
 }
 </style>
 

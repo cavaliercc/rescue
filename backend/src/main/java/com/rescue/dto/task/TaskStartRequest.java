@@ -39,6 +39,9 @@ public class TaskStartRequest {
     private String reportTrigger;
     private String reportRemark;
     private String reportInputValue;
+    /** 补贴类：补贴子类型（平台 AllowanceSubType 的 key）与预估里程（公里），空则随机 */
+    private Integer reportSubType;
+    private Double reportMile;
     private Boolean reportSyncPlatform;
 
     @Data

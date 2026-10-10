@@ -1,0 +1,346 @@
+package com.rescue.service;
+
+import com.rescue.controller.ExternalCaller;
+import com.rescue.dto.ApiResponse;
+import com.rescue.util.ExternalRetCode;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 往平台提交一条**真实的**问题报备记录（`POST oms/problemReport/record/add`）。
+ *
+ * 入参按《新增问题报备-各录入类型入参变更记录-20260927》的 v3：
+ * 公共字段 `caseId` + 三级分类 + `problemType` + `detailId`，再按录入类型补
+ * `remark`(-1) / `bookTime`(0) / `subType`+`problemCost`+`mile`+`remark`(>0，补贴类)。
+ *
+ * 三级分类编号和 `detailId` 不是本系统的编号，要从平台按客户 + 服务类型算好的那棵树上取
+ * （`problem/detail/listCategoryByCompanyIdForApp`），所以这里按**本地场景路径的名字**去树上匹配
+ * ——本地配置得先「导入到平台」，名字才对得上。`problemType` 以平台分支的 `typeInCategory` 为准，
+ * 本地那套录入类型（吊车报价 / 困境议价）平台字典里并没有。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ProblemReportRecordService {
+
+    private static final DateTimeFormatter BOOK_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    /** 报备内容最长 200 字 */
+    private static final int REMARK_MAX = 200;
+    /** 分类树按客户 + 服务类型缓存，一批模拟里几十单不必每单都拉 */
+    private static final Duration TREE_TTL = Duration.ofMinutes(5);
+
+    private final RestTemplate restTemplate;
+    /** 取坐席 token + 401 刷新重试，与订单 / 车辆 / 报备配置的代理共用 */
+    private final ExternalCaller externalCaller;
+
+    @Value("${external.rescue.base-url:https://sos.jsecode.com}")
+    private String baseUrl;
+
+    private final Random random = new Random();
+    private final Map<String, CachedTree> treeCache = new ConcurrentHashMap<>();
+
+    /** 一次提交要的东西：场景路径用来在平台树上定位，remark / inputValue 是模拟出来的录入内容 */
+    @Data
+    public static class Submission {
+        private String caseId;
+        /** 订单来源机构 caseFromOrgId，平台按它算适用的配置 */
+        private Integer companyId;
+        /** 0 事故 1 故障 */
+        private Integer rescueType;
+        /** 「一级 / 二级 / 场景」，只用来写失败说明——**别拿它去拆名字**，场景名里本身就带斜杠
+         *  （「修改项目/增加项目（需报备机构）」这种），拆出来的名字对不上平台 */
+        private String scenePath;
+        /** 一级 / 二级 / 场景名，逐级在平台树上匹配 */
+        private String firstName;
+        private String secondName;
+        private String sceneName;
+        private String remark;
+        /** 模拟出来的录入值：预约时间或金额，按平台的录入类型取用 */
+        private String inputValue;
+        /** 补贴类：补贴子类型 / 预估里程（公里），空则随机 */
+        private Integer subType;
+        private Double mile;
+    }
+
+    /** 返回一句给 report_record.platform_result 用的说明 */
+    public String submit(Submission sub) {
+        if (blank(sub.getCaseId())) return "失败：缺少订单号";
+        if (sub.getCompanyId() == null) return "失败：订单没有来源机构(caseFromOrgId)，平台按它算适用配置";
+
+        int rescueType = sub.getRescueType() == null ? 1 : sub.getRescueType();
+        ApiResponse<String> res = externalCaller.call("提交平台报备", token -> {
+            CachedTree tree = loadTree(sub.getCompanyId(), rescueType, token);
+            Target target = locate(tree, sub);
+            if (target == null) {
+                return ApiResponse.ok("失败：平台上没有「" + sub.getScenePath()
+                        + "」，先在报备场景配置里把它导入到平台");
+            }
+            if (blank(target.detailId())) {
+                return ApiResponse.ok("失败：平台场景「" + target.sceneName()
+                        + "」下没有客户分支，规则不生效也没法报备");
+            }
+            // retCode=1 不代表真建了：同一单已有待审批补贴时，补贴类的 add 照样回「新增报备记录成功」，
+            // 记录却不会出现在 record/pageList 里。所以提交前后各查一次，对比 recordId 看是否真的多了一条
+            Set<String> before = recordIds(sub.getCaseId(), token);
+            Map<String, Object> resp = post(buildBody(sub, target, tree), token);
+            Object retCode = resp.get("retCode");
+            if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
+                return ApiResponse.ok("失败 [" + retCode + "] " + resp.getOrDefault("retMsg", ""));
+            }
+            String suffix = "（" + typeLabel(target.problemType()) + "，detailId=" + target.detailId() + "）";
+            Set<String> after = recordIds(sub.getCaseId(), token);
+            if (before != null && after != null) {
+                after.removeAll(before);
+                if (after.isEmpty()) {
+                    return ApiResponse.ok("平台回成功但没查到新记录" + suffix
+                            + "：补贴类在该单已有待审批补贴时会被平台丢弃，换一单或换个场景再试");
+                }
+            }
+            return ApiResponse.ok("已提交" + suffix);
+        });
+        // 网络 / token 这类整体失败由 ExternalCaller 兜底，它的 msg 就是失败原因
+        return res.getData() != null ? res.getData() : "失败：" + res.getMsg();
+    }
+
+    // ── 入参 ────────────────────────────────────────────────────
+
+    /**
+     * 按平台分支的录入类型组装入参。**以平台的 typeInCategory 为准**，
+     * 本地场景的录入类型只用来提供已经模拟好的值（预约时间 / 金额），对不上就现生成一个。
+     */
+    private Map<String, Object> buildBody(Submission sub, Target target, CachedTree tree) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("caseId", sub.getCaseId());
+        body.put("categoryId", target.categoryId());
+        body.put("secondCategoryId", target.secondCategoryId());
+        body.put("thirdCategoryId", target.thirdCategoryId());
+        body.put("detailId", target.detailId());
+        body.put("problemType", target.problemType());
+
+        String remark = trim(blank(sub.getRemark()) ? "【模拟报备】" + target.sceneName() : sub.getRemark());
+        if (target.problemType() == 0) {
+            body.put("bookTime", bookTime(sub.getInputValue()));
+        } else if (target.problemType() > 0) {
+            // 补贴类：subType / problemCost / mile / remark 都必填，金额与里程必须大于 0
+            body.put("subType", sub.getSubType() != null ? sub.getSubType() : pickSubType(tree));
+            body.put("problemCost", amount(sub.getInputValue()));
+            body.put("mile", sub.getMile() != null && sub.getMile() > 0 ? positive(sub.getMile()) : 5 + random.nextInt(46));
+            body.put("remark", remark);
+        } else {
+            body.put("remark", remark);
+        }
+        return body;
+    }
+
+    /** 预约时间：模拟值形如 yyyy-MM-dd HH:mm，补秒；取不到就现在 +1~24h 的整/半点 */
+    private String bookTime(String inputValue) {
+        String v = inputValue == null ? "" : inputValue.trim();
+        if (v.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")) return v + ":00";
+        if (v.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")) return v;
+        return LocalDateTime.now().plusHours(1 + random.nextInt(24))
+                .withMinute(random.nextBoolean() ? 0 : 30).withSecond(0).withNano(0).format(BOOK_TIME);
+    }
+
+    /** 金额：模拟值是正数就用它（可带两位小数），否则 50~300 */
+    private Number amount(String inputValue) {
+        String v = inputValue == null ? "" : inputValue.trim();
+        try {
+            double n = Double.parseDouble(v);
+            if (n > 0) return positive(n);
+        } catch (NumberFormatException ignored) {
+            // 不是数字就随机
+        }
+        return 50 + 50 * random.nextInt(6);
+    }
+
+    /** 整数就按整数传，否则保留两位小数 */
+    private static Number positive(double n) {
+        if (n == Math.rint(n)) return (long) n;
+        return Math.round(n * 100) / 100.0;
+    }
+
+    /** 补贴子类型：取分类接口一起回传的 AllowanceSubType，随机一个 */
+    private Object pickSubType(CachedTree tree) {
+        if (tree.subTypes.isEmpty()) return 3;   // 兜底：3=路桥费承担
+        return tree.subTypes.get(random.nextInt(tree.subTypes.size()));
+    }
+
+    private static String typeLabel(int problemType) {
+        if (problemType == 0) return "预约时间";
+        if (problemType > 0) return "补贴类 problemType=" + problemType;
+        return "文本说明";
+    }
+
+    // ── 在平台树上定位场景 ──────────────────────────────────────
+
+    /** 平台三级分类 + 客户分支明细 */
+    private record Target(String categoryId, String secondCategoryId, String thirdCategoryId,
+                          String detailId, int problemType, String sceneName) {
+    }
+
+    /**
+     * 按一级 / 二级 / 场景的名字逐层找；三级都对得上优先，
+     * 只有场景名对得上时退而求其次（本地改过分类名的情况）
+     */
+    @SuppressWarnings("unchecked")
+    private Target locate(CachedTree tree, Submission sub) {
+        String sceneName = str(sub.getSceneName()).trim();
+        String secondName = str(sub.getSecondName()).trim();
+        String firstName = str(sub.getFirstName()).trim();
+        if (sceneName.isEmpty()) return null;
+
+        Target loose = null;
+        for (Map<String, Object> l1 : tree.list) {
+            for (Map<String, Object> l2 : children(l1)) {
+                for (Map<String, Object> l3 : children(l2)) {
+                    if (!sceneName.equals(name(l3))) continue;
+                    Target t = toTarget(l1, l2, l3);
+                    boolean exact = (firstName.isEmpty() || firstName.equals(name(l1)))
+                            && (secondName.isEmpty() || secondName.equals(name(l2)));
+                    if (exact) return t;
+                    if (loose == null) loose = t;
+                }
+            }
+        }
+        return loose;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Target toTarget(Map<String, Object> l1, Map<String, Object> l2, Map<String, Object> l3) {
+        Object details = l3.get("detailList");
+        String detailId = null;
+        int problemType = -1;
+        // 录入类型取该场景的第一条客户分支，与平台前端一致
+        if (details instanceof List<?> list && !list.isEmpty() && list.get(0) instanceof Map<?, ?> first) {
+            Map<String, Object> branch = (Map<String, Object>) first;
+            detailId = str(branch.get("detailId"));
+            Object type = branch.get("typeInCategory");
+            if (type instanceof Number n) problemType = n.intValue();
+            else if (type != null) {
+                try {
+                    problemType = Integer.parseInt(String.valueOf(type).trim());
+                } catch (NumberFormatException ignored) {
+                    problemType = -1;
+                }
+            }
+        }
+        return new Target(str(l1.get("categoryId")), str(l2.get("categoryId")), str(l3.get("categoryId")),
+                detailId, problemType, name(l3));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> children(Map<String, Object> node) {
+        Object c = node.get("children");
+        return c instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+    }
+
+    private static String name(Map<String, Object> node) {
+        return str(node.get("categoryName")).trim();
+    }
+
+    // ── 平台调用 ────────────────────────────────────────────────
+
+    private record CachedTree(List<Map<String, Object>> list, List<Object> subTypes, long fetchedAt) {
+    }
+
+    @SuppressWarnings("unchecked")
+    private CachedTree loadTree(int companyId, int rescueType, String token) {
+        String key = companyId + ":" + rescueType;
+        CachedTree cached = treeCache.get(key);
+        if (cached != null && System.currentTimeMillis() - cached.fetchedAt < TREE_TTL.toMillis()) {
+            return cached;
+        }
+        String url = baseUrl + "/api/oms/problem/detail/listCategoryByCompanyIdForApp"
+                + "?companyId=" + companyId + "&rescueType=" + rescueType;
+        Map<String, Object> body = exchange(HttpMethod.GET, url, null, token);
+        List<Map<String, Object>> list = body.get("list") instanceof List<?> l
+                ? (List<Map<String, Object>>) l : List.of();
+        List<Object> subTypes = new ArrayList<>();
+        if (body.get("AllowanceSubType") instanceof List<?> subs) {
+            for (Object o : subs) {
+                if (o instanceof Map<?, ?> m && m.get("key") != null) subTypes.add(m.get("key"));
+            }
+        }
+        CachedTree tree = new CachedTree(list, subTypes, System.currentTimeMillis());
+        treeCache.put(key, tree);
+        return tree;
+    }
+
+    /**
+     * 该订单现有报备记录的编号集合；查不到（接口出错）返回 null，调用方就跳过校验，
+     * 不会因为校验本身失败把一次成功的提交误报成失败
+     */
+    @SuppressWarnings("unchecked")
+    private Set<String> recordIds(String caseId, String token) {
+        try {
+            Map<String, Object> resp = exchange(HttpMethod.POST,
+                    baseUrl + "/api/oms/problemReport/record/pageList",
+                    Map.of("caseId", caseId, "pageNum", 1, "pageSize", 50), token);
+            Set<String> ids = new HashSet<>();
+            if (resp.get("list") instanceof List<?> list) {
+                for (Object o : list) {
+                    if (o instanceof Map<?, ?> m && m.get("recordId") != null) ids.add(str(m.get("recordId")));
+                }
+            }
+            return ids;
+        } catch (Exception e) {
+            log.warn("[report] 查订单 {} 的平台报备记录失败，跳过落库校验: {}", caseId, e.getMessage());
+            return null;
+        }
+    }
+
+    private Map<String, Object> post(Map<String, Object> body, String token) {
+        return exchange(HttpMethod.POST, baseUrl + "/api/oms/problemReport/record/add", body, token);
+    }
+
+    /** 平台偶尔 30s 超时，重试一次 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> exchange(HttpMethod method, String url, Object body, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("esb-token", token);
+        HttpEntity<Object> entity = body == null ? new HttpEntity<>(headers) : new HttpEntity<>(body, headers);
+        RuntimeException last = null;
+        for (int i = 0; i < 2; i++) {
+            try {
+                ResponseEntity<Map> resp = restTemplate.exchange(url, method, entity, Map.class);
+                Map<String, Object> out = resp.getBody();
+                return out == null ? Map.of() : out;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("[report] 调平台 {} 第 {} 次失败: {}", url, i + 1, e.getMessage());
+            }
+        }
+        throw last == null ? new IllegalStateException("平台无响应") : last;
+    }
+
+    private static String trim(String s) {
+        String v = s == null ? "" : s.trim();
+        return v.length() > REMARK_MAX ? v.substring(0, REMARK_MAX) : v;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+}

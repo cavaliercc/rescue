@@ -1,5 +1,5 @@
 <template>
-  <el-dialog v-model="visible" title="任务执行日志" width="800px" destroy-on-close>
+  <el-dialog v-model="visible" title="任务执行日志" width="800px" destroy-on-close append-to-body>
     <div class="logs-bar">
       <div class="logs-task">
         <span class="rc-eyebrow">TASK</span>

@@ -7,11 +7,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpStatusCodeException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
-import java.net.SocketTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,8 +20,7 @@ import java.util.Map;
  * 这里把它原样转发出来，供 {@code ReportSceneView} 的「平台配置」页直接读写；
  * 本系统自己那套 {@code report_category}/{@code report_scene}（见 {@link ReportController}）只用于模拟报备的匹配。
  *
- * 转发写法与 {@link VehicleManageController} 一致：统一取 {@link ExternalAuthController#getCachedToken()}，
- * 401 时刷新 token 重试一次。客户分支启停是 PATCH，主 RestTemplate 发不了，走 {@code patchRestTemplate}。
+ * 令牌与 401 重试见 {@link ExternalCaller}。客户分支启停是 PATCH，主 RestTemplate 发不了，走 {@code patchRestTemplate}。
  */
 @Slf4j
 @RestController
@@ -41,17 +37,17 @@ public class ProblemReportCfgController {
     private final RestTemplate restTemplate;
     /** PATCH 用（JDK 的 HttpURLConnection 不支持 PATCH），见 RestTemplateConfig */
     private final RestTemplate patchRestTemplate;
-    private final ExternalAuthController externalAuthController;
+    private final ExternalCaller externalCaller;
 
     // 两个 RestTemplate 只能靠 @Qualifier 区分，而项目里没有 lombok.config，
     // @RequiredArgsConstructor 不会把 @Qualifier 抄到构造参数上（两个都会拿到 @Primary 的那个），
     // 所以这里手写构造器
     public ProblemReportCfgController(RestTemplate restTemplate,
                                       @Qualifier("patchRestTemplate") RestTemplate patchRestTemplate,
-                                      ExternalAuthController externalAuthController) {
+                                      ExternalCaller externalCaller) {
         this.restTemplate = restTemplate;
         this.patchRestTemplate = patchRestTemplate;
-        this.externalAuthController = externalAuthController;
+        this.externalCaller = externalCaller;
     }
 
     @Value("${external.rescue.base-url}")
@@ -148,38 +144,7 @@ public class ProblemReportCfgController {
 
     private ApiResponse<Object> proxy(HttpMethod method, String path, Object body, String action) {
         String url = baseUrl + path;
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
-        }
-        try {
-            return handle(exchange(method, url, body, token), action);
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("[report-cfg] {} 401，刷新 token 后重试", action);
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    return handle(exchange(method, url, body, fresh), action);
-                } catch (Exception ex) {
-                    log.error("[report-cfg] {} 重试失败: {}", action, ex.getMessage());
-                    return ApiResponse.fail(action + "失败: " + ex.getMessage());
-                }
-            }
-            log.error("[report-cfg] {} HTTP 错误 status={}: {}", action, e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail(action + "失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("[report-cfg] {} 网络错误: {}", action, e.getMessage());
-            Throwable cause = e.getCause();
-            return ApiResponse.fail(cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage());
-        } catch (Exception e) {
-            log.error("[report-cfg] {} 失败: {}", action, e.getMessage());
-            return ApiResponse.fail(action + "失败: " + e.getMessage());
-        }
+        return externalCaller.call(action + "失败", token -> handle(exchange(method, url, body, token), action));
     }
 
     private ResponseEntity<Object> exchange(HttpMethod method, String url, Object body, String token) {

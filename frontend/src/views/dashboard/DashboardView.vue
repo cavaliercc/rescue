@@ -204,6 +204,7 @@ const quickLinks = [
   { title: '订单发起', desc: '向 SOS 平台创建救援单', path: '/order', icon: 'DocumentAdd', color: '#10b981', soft: '#ecfdf5' },
   { title: '单任务模拟', desc: '轨迹上报与技师流程', path: '/task-single', icon: 'LocationInformation', color: '#f59e0b', soft: '#fffbeb' },
   { title: '订单查询', desc: '查询工单与生命周期', path: '/order-query', icon: 'Search', color: '#06b6d4', soft: '#ecfeff' },
+  { title: '客户订单查询', desc: '按客户订单号查看订单', path: '/order-customer', icon: 'Tickets', color: '#0891b2', soft: '#ecfeff' },
   { title: '供应商车辆', desc: '车辆资料与年检保单', path: '/vehicle-supplier', icon: 'Van', color: '#8b5cf6', soft: '#f5f3ff' },
   { title: '车辆审批', desc: '平台侧车辆审批与禁用', path: '/vehicle-platform', icon: 'Stamp', color: '#e11d48', soft: '#fff1f2' },
   { title: '供应商账号', desc: '登录令牌与账号管理', path: '/supplier-account', icon: 'User', color: '#0ea5e9', soft: '#f0f9ff' },

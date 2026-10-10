@@ -471,6 +471,9 @@ async function onGenerate(opts: GenOptions) {
 .mr-1 { margin-right: 4px; }
 
 .sv-reminders { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 768px) {
+  .sv-reminders { grid-template-columns: 1fr; }
+}
 .sv-remind {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 14px 16px; cursor: pointer; text-align: left;

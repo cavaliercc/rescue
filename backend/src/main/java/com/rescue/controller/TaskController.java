@@ -43,6 +43,8 @@ public class TaskController {
         req.setReportTrigger((String) body.get("reportTrigger"));
         req.setReportRemark((String) body.get("reportRemark"));
         req.setReportInputValue((String) body.get("reportInputValue"));
+        req.setReportSubType(body.get("reportSubType") instanceof Number n ? n.intValue() : null);
+        req.setReportMile(body.get("reportMile") instanceof Number n ? n.doubleValue() : null);
         req.setReportSyncPlatform(body.get("reportSyncPlatform") instanceof Boolean b ? b : Boolean.FALSE);
 
         @SuppressWarnings("unchecked")

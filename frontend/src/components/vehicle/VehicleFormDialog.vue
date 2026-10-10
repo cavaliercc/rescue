@@ -424,6 +424,11 @@ function close(value: boolean) {
 .vf-policy :deep(.el-form-item) { margin-bottom: 12px; }
 
 .vf-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+
+@media (max-width: 768px) {
+  .vf { grid-template-columns: 1fr; height: auto; }
+  .vf-slots { grid-template-columns: repeat(2, 1fr); }
+}
 .vf-slot {
   position: relative; height: 82px; border: 1px dashed var(--rc-border-strong);
   border-radius: var(--rc-radius-sm); background: var(--rc-surface-2);

@@ -11,11 +11,8 @@ import org.springframework.http.*;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.HttpStatusCodeException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
-import java.net.SocketTimeoutException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +21,7 @@ import java.util.Map;
  * 供应商车辆管理的外部接口代理（`sos.jsecode.com` 的 `/api/oms/vehicle/manage/*`）。
  *
  * 前端不能直连外部平台（跨域 + 坐席 token 在后端缓存），所以这里逐个转发，
- * 统一走 {@link ExternalAuthController#getCachedToken()} 并在 401 时刷新重试一次，
- * 与 {@link ExternalOrderController} 的写法保持一致。
+ * 令牌与 401 重试见 {@link ExternalCaller}。
  */
 @Slf4j
 @RestController
@@ -43,7 +39,7 @@ public class VehicleManageController {
     private static final String MANAGE = OMS + "/vehicle/manage";
 
     private final RestTemplate restTemplate;
-    private final ExternalAuthController externalAuthController;
+    private final ExternalCaller externalCaller;
     private final VehiclePhotoService vehiclePhotoService;
 
     @Value("${external.rescue.base-url}")
@@ -194,38 +190,8 @@ public class VehicleManageController {
     private ApiResponse<Object> send(HttpMethod method, String path, Object body,
                                      MediaType contentType, String action) {
         String url = baseUrl + path;
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
-        }
-        try {
-            return handle(exchange(method, url, body, contentType, token), action);
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("[vehicle] {} 401，刷新 token 后重试", action);
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    return handle(exchange(method, url, body, contentType, fresh), action);
-                } catch (Exception ex) {
-                    log.error("[vehicle] {} 重试失败: {}", action, ex.getMessage());
-                    return ApiResponse.fail(action + "失败: " + ex.getMessage());
-                }
-            }
-            log.error("[vehicle] {} HTTP 错误 status={}: {}", action, e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail(action + "失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("[vehicle] {} 网络错误: {}", action, e.getMessage());
-            Throwable cause = e.getCause();
-            return ApiResponse.fail(cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage());
-        } catch (Exception e) {
-            log.error("[vehicle] {} 失败: {}", action, e.getMessage());
-            return ApiResponse.fail(action + "失败: " + e.getMessage());
-        }
+        return externalCaller.call(action + "失败", token ->
+                handle(exchange(method, url, body, contentType, token), action));
     }
 
     private ResponseEntity<Object> exchange(HttpMethod method, String url, Object body,

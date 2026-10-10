@@ -135,7 +135,7 @@
     </div>
 
     <!-- 分类 / 场景 名称弹窗 -->
-    <el-dialog v-model="nameDialog.visible" :title="nameDialog.title" width="420px">
+    <el-dialog v-model="nameDialog.visible" :title="nameDialog.title" width="420px" append-to-body>
       <el-form label-width="90px">
         <el-form-item label="上级">
           <span>{{ nameDialog.parentLabel || '（大类，无上级）' }}</span>
@@ -151,7 +151,7 @@
     </el-dialog>
 
     <!-- 客户分支弹窗 -->
-    <el-dialog v-model="branchDialog.visible" :title="branchForm.detailId ? '编辑客户分支' : '新增客户分支'" width="760px" top="4vh">
+    <el-dialog v-model="branchDialog.visible" :title="branchForm.detailId ? '编辑客户分支' : '新增客户分支'" width="760px" top="4vh" append-to-body>
       <el-form :model="branchForm" label-width="120px">
         <el-form-item label="所属场景">
           <span>{{ currentPath }} / {{ branchForm.sceneName }}</span>
@@ -235,9 +235,10 @@ import {
   type DictItem, type PlatformBranch, type PlatformCategoryNode, type PlatformScene,
 } from '@/api/reportCfg'
 import {
-  reportApi, parseIntList,
+  reportApi,
   type ReportCustomer, type ReportCategory as LocalCategory, type ReportScene as LocalScene,
 } from '@/api/report'
+import { branchNameOfLocal, toPlatformBranch } from '@/utils/reportMapper'
 import ReportGenDialog, { type GenLevel, type ReportGenOptions } from '@/components/report/ReportGenDialog.vue'
 
 const tree = ref<PlatformCategoryNode[]>([])
@@ -547,11 +548,6 @@ const localReady = computed(() => localCfg.value.categories.length > 0)
 
 const LEVEL_LABEL: Record<GenLevel, string> = { l1: '大类', l2: '二级分类', scene: '场景', branch: '客户分支' }
 
-/** 本地录入类型 -> 平台 typeInCategory；平台字典里没有的码回落到 -1（文本说明） */
-const LOCAL_INPUT_TO_PLATFORM: Record<string, number> = {
-  none: -1, customer: -1, book_time: 0, subsidy: 1, crane_quote: 2, trap_bargain: 4,
-}
-
 async function loadLocalConfig() {
   try {
     localCfg.value = await reportApi.config()
@@ -617,44 +613,20 @@ function localSceneNames(l2Name: string): string[] {
   return pool.map((sc) => sc.name)
 }
 
-/**
- * 客户分支内容：本地来源时整条规则照搬本地场景
- * （本地的「排除客户」平台没有对应语义，按全部客户建，原样写进分支说明）
- */
+/** 客户分支内容：本地来源时整条规则照搬本地场景（映射见 utils/reportMapper） */
 function branchDraft(sceneId: string, sceneName: string, name: string, opts: ReportGenOptions): PlatformBranch {
-  const local = opts.source === 'local'
-    ? localCfg.value.scenes.find((sc) => sc.name === sceneName)
-    : undefined
-  const mapped = local ? (LOCAL_INPUT_TO_PLATFORM[local.inputType] ?? -1) : (inputTypes.value[0]?.value ?? -1)
-  const ways = local
-    ? parseIntList(local.serviceTypesJson).filter((v) => APPLY_WAY_TYPES.some((t) => t.value === v))
-    : []
-  const excluded = local?.sourceMode === 'exclude' ? parseIntList(local.sourceOrgIdsJson) : []
-  const remark = [
-    local?.note ?? '',
-    excluded.length ? `本地为排除客户 ${excluded.join('、')}，平台无此语义，已按全部客户建` : '',
-    local ? '' : '一键生成',
-  ].filter(Boolean).join('；')
-  return {
-    categoryId: sceneId,
+  return toPlatformBranch({
+    sceneId,
     branchName: name,
-    branchRemark: remark.slice(0, 120),
-    applyCompanyIdList: local?.sourceMode === 'include' ? parseIntList(local.sourceOrgIdsJson) : [],
-    applyWayTypeList: ways.length ? ways : APPLY_WAY_TYPES.map((t) => t.value),
-    typeInCategory: inputTypes.value.some((t) => t.value === mapped) ? mapped : -1,
-    systemReply: local?.systemReply ?? '收到，已记录',
-    needReportCustomer: local?.notifyCustomer ? 1 : 0,
-    reportCustomerTemplate: local?.notifyCustomer ? (local.customerTemplate ?? '') : '',
-    needCustomerServiceIntervene: local?.csIntervene ? 1 : 0,
-  }
+    local: opts.source === 'local' ? localCfg.value.scenes.find((sc) => sc.name === sceneName) : undefined,
+    dictCodes: inputTypes.value.map((t) => t.value),
+  })
 }
 
 /** 分支名：本地来源按适用方式取名，否则「前缀+分支+序号」 */
 function branchNamePool(sceneName: string, opts: ReportGenOptions): string[] {
   if (opts.source !== 'local') return []
-  const local = localCfg.value.scenes.find((sc) => sc.name === sceneName)
-  const byMode = { all: '全部客户', include: '适用客户', exclude: '排除客户' } as const
-  return [local ? byMode[local.sourceMode] : '全部客户']
+  return [branchNameOfLocal(localCfg.value.scenes.find((sc) => sc.name === sceneName))]
 }
 
 /** 新建分类后按名字把编号捞回来（平台新增不回传编号） */

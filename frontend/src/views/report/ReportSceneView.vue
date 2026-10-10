@@ -8,6 +8,12 @@
       <div class="rs-head-right">
         <span v-if="pendingCs" class="rc-badge rc-badge--danger"><span class="rc-dot"></span>待客服处理 {{ pendingCs }}</span>
         <el-button v-if="tab === 'config'" size="small" :loading="loading" @click="loadConfig">刷新</el-button>
+        <el-button v-if="tab === 'config'" size="small" @click="openRandomize">
+          <el-icon class="mr-1"><MagicStick /></el-icon>随机规则
+        </el-button>
+        <el-button v-if="tab === 'config'" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
+          导入到平台
+        </el-button>
         <el-button v-if="tab === 'config'" size="small" type="danger" plain @click="resetDefaults">恢复默认（报备.xlsx）</el-button>
       </div>
     </div>
@@ -205,7 +211,7 @@
     </el-tabs>
 
     <!-- 类型弹窗 -->
-    <el-dialog v-model="categoryDialog.visible" :title="categoryDialog.title" width="420px">
+    <el-dialog v-model="categoryDialog.visible" :title="categoryDialog.title" width="420px" append-to-body>
       <el-form label-width="90px">
         <el-form-item label="上级类型">
           <span>{{ categoryDialog.parentId ? categoryName(categoryDialog.parentId) : '（一级）' }}</span>
@@ -221,7 +227,7 @@
     </el-dialog>
 
     <!-- 场景弹窗 -->
-    <el-dialog v-model="sceneDialog.visible" :title="sceneDialog.form.id ? '编辑场景' : '新增场景'" width="760px" top="4vh">
+    <el-dialog v-model="sceneDialog.visible" :title="sceneDialog.form.id ? '编辑场景' : '新增场景'" width="760px" top="4vh" append-to-body>
       <el-form :model="sceneDialog.form" label-width="120px">
         <el-form-item label="所属类型">
           <el-cascader
@@ -281,10 +287,6 @@
           <el-switch v-model="sceneDialog.form.csIntervene" />
           <span class="rs-hint">介入：提交后生成客服沟通异常，记录里标为「客服待处理」</span>
         </el-form-item>
-        <el-form-item label="平台记录类型">
-          <el-input-number v-model="sceneDialog.form.platformRemarkType" :min="1" :max="99" controls-position="right" style="width: 150px" />
-          <span class="rs-hint">同步到平台（值班记录）时的 remarkType，空 = 8 沟通</span>
-        </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="sceneDialog.form.note" type="textarea" :rows="2" placeholder="机构控制说明、客服相关操作等" />
         </el-form-item>
@@ -298,8 +300,21 @@
       </template>
     </el-dialog>
 
+    <!-- 导入到平台 -->
+    <LocalImportDialog v-model="importVisible" :categories="categories" :scenes="scenes" />
+
+    <!-- 随机规则 -->
+    <LocalRandomizeDialog
+      v-model="randomizeVisible"
+      :scenes="scenes"
+      :categories="categories"
+      :customers="customers"
+      :current-category-id="currentCategoryId"
+      @done="loadConfig"
+    />
+
     <!-- 手动模拟 -->
-    <el-dialog v-model="manual.visible" title="手动模拟报备" width="560px">
+    <el-dialog v-model="manual.visible" title="手动模拟报备" width="560px" append-to-body>
       <el-form label-width="110px">
         <el-form-item label="订单号" required>
           <el-input v-model="manual.caseId" placeholder="caseId" />
@@ -315,7 +330,10 @@
         </el-form-item>
         <el-form-item label="同步到平台">
           <el-switch v-model="manual.syncPlatform" />
-          <span class="rs-hint">真的往平台提交一条供应商值班记录（用坐席 token）</span>
+          <span class="rs-hint">
+            真的往平台提交一条问题报备记录（problemReport/record/add，用坐席 token）；
+            该场景要先「导入到平台」才匹配得上
+          </span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -329,8 +347,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { MagicStick, Plus, Upload } from '@element-plus/icons-vue'
 import PlatformCfgPanel from '@/components/report/PlatformCfgPanel.vue'
+import LocalImportDialog from '@/components/report/LocalImportDialog.vue'
+import LocalRandomizeDialog from '@/components/report/LocalRandomizeDialog.vue'
 import {
   reportApi, SERVICE_TYPES, INPUT_TYPES, SOURCE_MODES,
   inputTypeLabel, triggerLabel, parseIntList,
@@ -350,6 +370,13 @@ const TEMPLATE_TOKENS = [
 ]
 
 const tab = ref<'platform' | 'config' | 'records'>('platform')
+const importVisible = ref(false)
+const randomizeVisible = ref(false)
+
+function openRandomize() {
+  randomizeVisible.value = true
+  loadCustomers() // 适用客户要从系统客户名录里抽
+}
 const loading = ref(false)
 const saving = ref(false)
 const categories = ref<ReportCategory[]>([])
@@ -700,7 +727,7 @@ onMounted(async () => {
 .rs { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; }
 .rs-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .rs-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
-.rs-head-right { display: flex; align-items: center; gap: 8px; }
+.rs-head-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .rs-config { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .rs-config { grid-template-columns: 1fr; } }

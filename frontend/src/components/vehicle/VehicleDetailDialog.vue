@@ -198,6 +198,9 @@ function close(value: boolean) {
   display: grid; grid-template-columns: 1fr 300px; grid-template-rows: minmax(0, 1fr);
   gap: 20px; max-height: 68vh;
 }
+@media (max-width: 768px) {
+  .vd { grid-template-columns: 1fr; max-height: none; }
+}
 .vd-left { overflow: auto; min-height: 0; padding-right: 4px; }
 .vd-right { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 

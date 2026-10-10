@@ -64,6 +64,8 @@ ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_scene_id      BIGINT;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_trigger       VARCHAR(20);
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_remark        TEXT;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_input_value   VARCHAR(200);
+ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_sub_type      INT;
+ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_mile          NUMERIC(10, 2);
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_sync_platform BOOLEAN DEFAULT FALSE;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_done          BOOLEAN DEFAULT FALSE;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_record_id     BIGINT;

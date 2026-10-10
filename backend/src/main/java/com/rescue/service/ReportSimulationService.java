@@ -1,22 +1,15 @@
 package com.rescue.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.rescue.controller.ExternalAuthController;
 import com.rescue.entity.ReportRecord;
 import com.rescue.entity.ReportScene;
 import com.rescue.entity.RescueTask;
 import com.rescue.mapper.ReportRecordMapper;
-import com.rescue.util.ExternalRetCode;
 import jakarta.annotation.PreDestroy;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
 import org.springframework.stereotype.Service;
-import org.springframework.util.LinkedMultiValueMap;
-import org.springframework.util.MultiValueMap;
-import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -29,7 +22,8 @@ import java.util.concurrent.Executors;
 /**
  * 模拟一次供应商报备：按场景的录入类型生成供应商填的内容，然后按场景配置产出
  * 系统回复、报备客户信息（模板渲染）和客服沟通异常，落到 report_record。
- * 可选把这条报备真的提交到平台（供应商值班记录 addCaseDutyInfoBySupply）。
+ * 可选把这条报备**真的**提交到平台——走 {@link ProblemReportRecordService}
+ * （`problemReport/record/add`，平台自己的问题报备记录）。
  */
 @Slf4j
 @Service
@@ -37,16 +31,10 @@ import java.util.concurrent.Executors;
 public class ReportSimulationService {
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-    /** 平台值班记录类型：8=沟通（供应商救援进度反馈用的就是它） */
-    private static final int DEFAULT_PLATFORM_REMARK_TYPE = 8;
 
     private final ReportSceneService sceneService;
     private final ReportRecordMapper recordMapper;
-    private final RestTemplate restTemplate;
-    private final ExternalAuthController externalAuthController;
-
-    @Value("${external.rescue.base-url:https://sos.jsecode.com}")
-    private String baseUrl;
+    private final ProblemReportRecordService platformRecordService;
 
     private final Random random = new Random();
 
@@ -74,6 +62,9 @@ public class ReportSimulationService {
         private String remark;
         /** 预约时间 / 金额等录入值，空则自动生成 */
         private String inputValue;
+        /** 补贴类：补贴子类型 / 预估里程，空则同步平台时随机 */
+        private Integer subType;
+        private Double mile;
         private Boolean syncPlatform;
         /** 同步平台时用的 token（技师 App token 或坐席 token），空则用缓存的坐席 token */
         private String token;
@@ -93,6 +84,8 @@ public class ReportSimulationService {
         r.setTriggerStage(stage);
         r.setRemark(task.getReportRemark());
         r.setInputValue(task.getReportInputValue());
+        r.setSubType(task.getReportSubType());
+        r.setMile(task.getReportMile());
         r.setSyncPlatform(task.getReportSyncPlatform());
         r.setToken(task.getEsbToken());
         r.setVehNo(task.getVehNo());
@@ -161,7 +154,7 @@ public class ReportSimulationService {
         boolean sync = Boolean.TRUE.equals(req.getSyncPlatform());
         rec.setPlatformSync(sync);
         if (sync) {
-            rec.setPlatformResult(submitToPlatform(req, scene, remark));
+            rec.setPlatformResult(submitToPlatform(req, scene, remark, inputValue));
         }
 
         rec.setCreatedAt(LocalDateTime.now());
@@ -268,35 +261,29 @@ public class ReportSimulationService {
     // ── 同步到平台 ──────────────────────────────────────────────
 
     /**
-     * 供应商端的「新增异常报备」就是往 oms/caseDuty/addCaseDutyInfoBySupply 提交一条值班记录
-     * （multipart：remarkType / caseId / remark）。失败只记结果，不影响本地模拟。
+     * 把这条模拟报备真的提交到平台。老的值班记录接口
+     * （`caseDuty/addCaseDutyInfoBySupply`）现在会回 `[-1] recordId不可空`，
+     * 平台侧的供应商报备已经改成 `problemReport/record/add`，见 ProblemReportRecordService。
+     * 失败只记结果，不影响本地模拟。
      */
-    @SuppressWarnings("unchecked")
-    private String submitToPlatform(SimulateRequest req, ReportScene scene, String remark) {
-        String token = blank(req.getToken()) ? externalAuthController.getCachedToken() : req.getToken();
-        if (blank(token)) return "失败：没有可用的平台 token";
-        int remarkType = scene.getPlatformRemarkType() == null ? DEFAULT_PLATFORM_REMARK_TYPE : scene.getPlatformRemarkType();
-        MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
-        form.add("remarkType", String.valueOf(remarkType));
-        form.add("caseId", req.getCaseId());
-        form.add("remark", remark);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-        headers.set("esb-token", token);
-        String url = baseUrl + "/api/oms/caseDuty/addCaseDutyInfoBySupply";
-        try {
-            ResponseEntity<Map> resp = restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(form, headers), Map.class);
-            Map<String, Object> body = resp.getBody();
-            if (body == null) return "失败：平台无响应";
-            Object retCode = body.get("retCode");
-            if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
-                return "失败 [" + retCode + "] " + body.getOrDefault("retMsg", "");
-            }
-            return "已提交（remarkType=" + remarkType + "）";
-        } catch (Exception e) {
-            log.warn("[report] 同步平台失败 caseId={}: {}", req.getCaseId(), e.getMessage());
-            return "失败：" + e.getMessage();
-        }
+    private String submitToPlatform(SimulateRequest req, ReportScene scene, String remark, String inputValue) {
+        ProblemReportRecordService.Submission sub = new ProblemReportRecordService.Submission();
+        sub.setCaseId(req.getCaseId());
+        sub.setCompanyId(req.getCaseFromOrgId());
+        sub.setRescueType(req.getRescueType());
+        sub.setScenePath(sceneService.scenePath(scene));
+        // 名字逐级传过去：场景名里可能带斜杠，拆路径字符串会把名字劈开
+        com.rescue.entity.ReportCategory second = sceneService.getCategory(scene.getCategoryId());
+        com.rescue.entity.ReportCategory first = second == null ? null : sceneService.getCategory(second.getParentId());
+        sub.setSceneName(scene.getName());
+        sub.setSecondName(second == null ? null : second.getName());
+        sub.setFirstName(first == null ? null : first.getName());
+        // 平台的预约时间 / 金额 / 里程各有自己的字段，remark 只放供应商填的说明；没填才用拼好的那句
+        sub.setRemark(blank(req.getRemark()) ? remark : req.getRemark().trim());
+        sub.setInputValue(inputValue);
+        sub.setSubType(req.getSubType());
+        sub.setMile(req.getMile());
+        return platformRecordService.submit(sub);
     }
 
     private static boolean blank(String s) {

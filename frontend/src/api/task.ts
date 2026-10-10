@@ -21,6 +21,8 @@ export const taskApi = {
     req<{ token: string; user?: unknown }>('post', `/api/external/auth/app-login?tech=${tech}`, {}),
   queryOrder: (caseId: string) =>
     req<OrderDetail>('get', `/api/external/order/${caseId}`),
+  queryCaseByCustomerKey: (key: string) =>
+    req<Record<string, unknown>[]>('get', '/api/external/order/by-key', { key }),
   queryTaskListByCaseId: (caseId: string, token?: string) =>
     req<unknown>('get', `/api/external/rms/task-list/${caseId}`, undefined,
       token ? { 'X-Esb-Token': token } : undefined),
@@ -57,11 +59,11 @@ export const taskApi = {
     req<unknown>('post', '/api/external/order/query', body),
   queryAcctList: (body: Record<string, unknown>) =>
     req<unknown>('post', '/api/external/oms/acct/list', body),
-  getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult: string | number) =>
+  getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult?: string | number) =>
     req<unknown>('get', '/api/external/order/sample-image', {
-      companyId: companyId ?? '',
-      rescueCategory: rescueCategory ?? '',
-      rescueResult: rescueResult ?? '',
+      companyId,
+      rescueCategory,
+      ...(rescueResult != null && rescueResult !== '' ? { rescueResult } : {}),
     }),
   uploadImage: (formData: FormData, token?: string) =>
     req<unknown>('post', '/api/external/caseFile/uploadImage', formData,

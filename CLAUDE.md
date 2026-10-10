@@ -163,6 +163,8 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 |---|---|
 | `0` | 未派单 |
 | `10` | 已派单，等待救援 |
+| `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
+| `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
 | `36` | 已完成 |
 | `40` | 已取消 |
 
@@ -174,7 +176,8 @@ have their own codes, but none could be observed — no order sat in one of thos
 rather than trusting a remembered one.
 
 What the code actually branches on: `TaskView.vue` and `MultiOrderView.vue` treat `< 10` as "needs
-agent-assign" and `<= 10` as "needs dispatch"; nothing else keys off a specific numeric status, and every
+agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
+sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
 status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
 
 ### Auth Flow
@@ -221,7 +224,7 @@ later at jisSign with 技师编号不符. Rows already past 已派单 also skip 
 **Batch simulation**: successfully created rows (they need a caseId and rescue coordinates — `canSimulate`) can
 be ticked in the table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
 (令牌来源 / 救援机构ID / 调度项目 / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 随机终点里程 / 自动技师流程),
-then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
+then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus < 22`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
 → `POST /api/task/start` (carrying `uploadPhotos` from the 完成后上传照片 switch, on by default). The photos
 themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
@@ -262,9 +265,12 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 ### 模拟报备（ReportSceneView `/report-scene` + 批量任务模拟的「模拟报备」段）
 
 按《报备.xlsx》做的供应商报备规则引擎，**跑在本系统自己的表上**：匹配、系统回复、报备客户、客服介入都是这里模拟
-出来的，只有开了 **同步到平台** 才会真的往平台提交一条供应商值班记录
-（`oms/caseDuty/addCaseDutyInfoBySupply`，multipart `remarkType`/`caseId`/`remark`，供应商调度端的「新增异常报备」；
-`remarkType` 取场景的 `platformRemarkType`，空 = 8 沟通）。
+出来的，只有开了 **同步到平台** 才会真的往平台提交一条**问题报备记录**
+（`oms/problemReport/record/add`，见下面「同步到平台」）。
+
+⚠️ 老的值班记录接口 `oms/caseDuty/addCaseDutyInfoBySupply` **已经用不了**——2026-09-21 起它回
+`[-1] recordId不可空`，平台侧的供应商报备改走 `problemReport/record/add` 了。`report_scene.platform_remark_type`
+（原来的 `remarkType`）随之作废，字段还在库里但没人读，页面上那个「平台记录类型」输入框已删。
 
 ⚠️ 这里以前写着「平台上并没有『报备类型/场景』这套配置」——**那是错的**：平台有整套配置和真实报备记录接口
 （见下节「平台报备配置」）。本地这套仍然独立存在，模拟报备只认本地的 `report_category`/`report_scene`，
@@ -291,6 +297,43 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 - **模拟内容**：录入值按类型随机（预约时间 = 现在 +1~24h 整/半点；补贴 50~300；吊车 800~3000；困境议价 200~800），
   `remark` = 「<录入类型>：<值>；说明：<文字>」，客服介入时 `cs_abnormal` = 「客服沟通异常｜场景路径｜订单｜车牌｜供应商报备」
   且记录状态 `cs_pending`，在「模拟记录」页可点「客服处理」变 `cs_handled`。
+- **同步到平台**（`ProblemReportRecordService`）：入参按
+  《新增问题报备-各录入类型入参变更记录-20260927》（`~/.openclaw/workspace/rescue/web-refactoring/issues/`）的 v3——
+  公共字段 `caseId` + `categoryId`/`secondCategoryId`/`thirdCategoryId` + `problemType` + `detailId`，再按录入类型补：
+  `-1` 文本说明 → `remark`（≤200 字）；`0` → `bookTime`（`yyyy-MM-dd HH:mm:ss`）；
+  `>0` 补贴类 → `subType` + `problemCost`(>0) + `mile`(>0) + `remark`，四个都必填。
+  - 三级分类编号和 `detailId` **是平台的编号，不是本地的**，从
+    `problem/detail/listCategoryByCompanyIdForApp?companyId=<订单 caseFromOrgId>&rescueType=` 那棵树上取
+    （按客户 + 服务类型算好的），所以**本地场景要先「导入到平台」**，按一级/二级/场景的名字逐级匹配
+    （三级都对得上优先，只有场景名对得上时退而求其次）。树按 `companyId:rescueType` 缓存 5 分钟；
+    `subType` 取同一响应里的 `AllowanceSubType`。
+    ⚠️ 名字要**逐级传**，别去拆 `scenePath` 字符串——场景名自己就带斜杠（「修改项目/增加项目（需报备机构）」
+    「拒单/要求改派」），按 `/` 拆会把名字劈开，然后一路报「平台上没有这个场景」。
+  - **`problemType` 以平台分支的 `typeInCategory` 为准**，不是本地的 `inputType`——平台字典只有 -1/0/1，
+    本地的吊车报价/困境议价在平台上就是文本说明。本地模拟出来的预约时间/金额照样喂给它，类型对不上就现生成一个。
+  - 用**坐席 token**（不是任务上的技师 App token），失败只写进 `report_record.platform_result`，不影响本地模拟。
+  - **已实跑验证**（2026-09-28，订单 2609242700008 等）：三种入参形态都回 `新增报备记录成功`，
+    `problemReport/record/pageList` 能查到落库的记录，平台还把报备客户模板渲染进了 `sendMsg`；
+    走 `/api/task/start`（自动匹配场景 + 触发点 start）也能一路提交成功；名字带斜杠的场景同样命中。
+  - 平台自己还有业务规则会拒，例如同一单重复报补贴会回
+    `[-1] 该订单已有同类型补贴罚款记录在等待审批!`——这类失败原样写进 `platform_result`，换一单就能过。
+  - ⚠️ **`retCode=1` 不等于真的建了**：同一单已有待审批补贴时（哪怕是别的账号提的），补贴类的 `record/add`
+    照样回「新增报备记录成功」，但记录**不会**出现在 `problemReport/record/pageList` 里，换 `subType` 也一样；
+    文本说明类不受影响。所以提交前后各查一次 `record/pageList` 比对 `recordId`，没多出来就写
+    「平台回成功但没查到新记录…」，别把假成功报成成功（校验本身失败时跳过，不影响正常提交）。
+  - 任务状态里多了 `reportPlatformResult`（来自 `report_record.platform_result`），批量页行上据此显示
+    平台已提交 / 平台失败 + 原因 / 仅本地模拟——**「同步到平台」开关默认关**，只开模拟报备的话平台上什么都不会有。
+- **报备类型 / 场景的候选来自平台**：批量对话框里那两个下拉不再列本地全部配置，而是拉
+  `problem/detail/listCategoryByCompanyIdForApp?companyId=<页面的来源机构ID>&rescueType=<页面的救援类型>`
+  ——平台按客户 + 服务类型算好哪些配置对这批单生效（实测客户 1069 给 46 个场景，134 只给 2 个，1016/500 各 1 个），
+  再**按名字映射回本地场景**，下拉里提交给后端的仍是本地编号。平台上有、本地没有同名的只列出来**置灰**
+  （本地那条才是模拟报备真正跑的规则）；标签上带平台的 `typeInCategoryDesc`。
+  来源机构ID 没填就拉不了，下面会提示；换客户 / 服务类型后可以点「刷新」重拉。
+- **录入项跟着选中场景的平台录入类型走**（`reportInputKind`，取该场景第一条分支的 `typeInCategory`），与平台「问题报备」弹窗一致：
+  文本说明 → 报备内容；预约时间 → 预约时间（`reportInputValue`）；补贴类 → 预估里程（`reportMile`）/ 补贴子类型（`reportSubType`，
+  候选取同一响应的 `AllowanceSubType`）/ 补贴金额（`reportInputValue`）/ 描述。都可留空，留空就随机。
+  自动匹配（不指定场景）时每单场景不同，只给一个说明文字框。`reportSubType`/`reportMile` 落在 `rescue_task.report_sub_type/report_mile`，
+  老库要执行 `rescue_report.sql` 里对应的两条 ALTER。
 - **前端**：批量对话框把 `reportEnabled/reportSceneId|reportCategoryId/reportRandom/reportTrigger/reportRemark/reportSyncPlatform`
   连同订单的 `rescueType`/`rescueCategoryName` 一起塞进 `POST /api/task/start`（`TaskController` 手工映射，加字段两边都要改）；
   `/api/task/status/all` 多了 `reportEnabled/reportMessage/reportDone/reportReply/reportCustomerNotified/reportCsIntervene`，
@@ -349,18 +392,54 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 平台新增不回传编号，所以每补一层都要重拉一次按名字把编号捞回来（`addCategoryAndFind`）。
 - **名称来源** 两种：`local`（默认）从本地《报备.xlsx》配置里挑**还没推上平台**的名字，连带把该场景的
   适用客户 / 服务类型 / 录入类型 / 系统回复 / 报备客户模板 / 客服介入 照搬成客户分支——等于「把本地配置推上平台」；
-  `mock` 则是 `前缀+层级+序号`。本地的 **exclude（排除客户）平台没有对应语义**，按全部客户建并把原样写进 `branchRemark`；
-  本地 `inputType` 按 `none/customer→-1, book_time→0, subsidy→1, crane_quote→2, trap_bargain→4` 映射，
-  映射结果不在平台字典里就回落 -1。
+  `mock` 则是 `前缀+层级+序号`。本地 → 平台的字段映射只在 **`utils/reportMapper.ts`** 一处
+  （一键生成与下面的「导入到平台」共用）：本地的 **exclude（排除客户）平台没有对应语义**，按全部客户建并把原文写进
+  `branchRemark`；本地 `inputType` 按 `none/customer→-1, book_time→0, subsidy→1, crane_quote→2, trap_bargain→4`
+  映射，映射结果不在平台字典里就回落 -1。
 - 同一层重名会被平台当成同一个节点，所以名字都过 `uniquify()`（重了挂 `-2`/`-3`）。
 - 生成场景时「配客户分支」默认开——**场景下没有分支，规则不生效**（字段全在分支上）。
   N 个场景的分支**一次 `detail/save` 提交**（每项自带 `categoryId`），实测能各自落到自己的场景下。
 
-前端：`api/reportCfg.ts`（接口 + 平台字段类型 + 模板片段）、`components/report/PlatformCfgPanel.vue`
-（左分类树 / 右场景+客户分支表 + 增删改弹窗 + 一键生成）、`components/report/ReportGenDialog.vue`，
-挂在 `ReportSceneView` 的第一个 tab「平台配置」（默认页），本地那套挪到「本地场景（模拟用）」tab，
-页头的 刷新 / 恢复默认 只在本地 tab 显示。客户名录复用 `GET /api/report/customers`，
-一键生成的本地数据来自 `GET /api/report/config`。
+**导入到平台**（「本地场景（模拟用）」tab 的 `导入到平台` → `components/report/LocalImportDialog.vue`）：
+勾选本地的一级 / 二级 / 场景（树上带复选框，父子联动），按名字在平台上补齐整条链路。
+和一键生成的区别是**按本地已有配置精确推送**，不生成新名字。
+
+- **同名一律复用**：`ensureCategory` 先按名字在平台树里找，找不到才建。这一步不能省——
+  实测平台**不做重名校验**，同一个 `categoryName` 连调两次 add 会真的出现两个节点（编号不同）。
+- 场景建完要重拉一次 `scene/tree` 才拿得到编号（add 不回传），一个二级下的客户分支**一次 `detail/save` 提交**。
+- 客户分支名取本地适用方式（全部客户 / 适用客户 / 排除客户）；平台已有分支时按开关决定
+  **覆盖规则**（带 `detailId` 更新，默认）还是跳过；「客户分支」开关关掉就只建场景骨架。
+  找已有分支时先认同名，**再认 `IMPORT_BRANCH_NAMES` 里的任一个**——适用方式一变（随机规则会把全部客户改成
+  适用客户），按名字找就会在同一场景下再建一条；带 `detailId` 保存时平台会**原地改名**（实测 detailId 不变、
+  分支数不变）。手工建的其它名字的分支不碰。
+- 每一项的结果（新建 / 已存在 / 已覆盖 / 跳过 / 失败 + 原因）落在弹窗下方的表格里，单项失败不打断整批。
+- **已实跑验证**（2026-09-21，「派单类 / 反馈所需时效较长」下 3 个场景连跑两次后清理）：
+  第二次全部「已存在」+ 分支「覆盖」，分类与二级编号不变，没有建出重复节点，系统回复等规则照搬正确。
+
+**随机规则**（「本地场景（模拟用）」tab 的 `随机规则` → `components/report/LocalRandomizeDialog.vue`，
+规划逻辑是纯函数 `utils/reportRandom.ts` 的 `planRandomRules`）：给本地场景批量随机规则，先预览分布、可「重新随机」，
+确认后逐个 `POST /api/report/scenes`。范围 = 全部场景或左侧当前类型；字段可选 适用客户 / 录入类型 / 是否报备客户 / 客服介入
+（默认前三个）。
+
+- **适用客户**：适用方式改为 include，每个场景从系统客户名录（`/api/report/customers`，133 家）抽 `4~5` 家，
+  按「一副牌」发（抽完一轮再洗），全部场景一起随机时名录里每家都会被用到。
+- **必含客户**：每个场景都带上、计入 4~5 家的总数。默认取多订单页上次用的来源机构（`localStorage.multiOrderCond.caseFromOrgId`）。
+  这不是装饰——**模拟报备按订单 `caseFromOrgId` 匹配场景**，下单用的机构（平时是 1069）不在列表里的场景，批量模拟时就匹配不上、
+  行上显示「未报备」；从 133 家里随机抽 4~5 家，碰巧抽中 1069 的概率只有约 3%。
+- **录入类型**、**报备客户 是/否**、客服介入都用 `covering()`：每个取值至少出现一次（场景数够的话），其余随机再整体打乱。
+  录入类型为 `customer`（报备客户）的场景**强制报备客户=是**，「是 / 否」的覆盖放在其余场景上保证。
+- 报备客户=是且模板为空时，后端 `saveScene` 会填 `DEFAULT_CUSTOMER_TEMPLATE`（`{workId}{vehNo}{category}{remark}`），
+  这几个占位符平台也认，导入到平台后照样能用。
+- 已验证：用真实的 46 个场景 + 133 家客户把 `planRandomRules` 各跑 500 轮（全部场景 / 带必含 1069 / 只有 3 个场景）——
+  6 种录入类型、报备客户 是/否 每轮都覆盖，每场景 4~5 家不重复，必含客户每轮都在，全部场景时每轮用满 133 家。
+
+前端：`api/reportCfg.ts`（接口 + 平台字段类型 + 模板片段）、`utils/reportMapper.ts`（本地场景 ↔ 平台客户分支的唯一映射处）、
+`components/report/PlatformCfgPanel.vue`（左分类树 / 右场景+客户分支表 + 增删改弹窗 + 一键生成）、
+`components/report/ReportGenDialog.vue`（一键生成）、`components/report/LocalImportDialog.vue`（导入到平台）、
+`components/report/LocalRandomizeDialog.vue` + `utils/reportRandom.ts`（随机规则）。
+「平台配置」是 `ReportSceneView` 的第一个 tab（默认页），本地那套挪到「本地场景（模拟用）」tab，
+页头的 刷新 / 随机规则 / 导入到平台 / 恢复默认 只在本地 tab 显示。客户名录复用 `GET /api/report/customers`，
+本地数据来自 `GET /api/report/config`。
 
 ### 供应商车辆管理（SupplierVehicleView `/vehicle-supplier` + PlatformVehicleView `/vehicle-platform`）
 

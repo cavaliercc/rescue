@@ -311,6 +311,16 @@
                 >{{ row.reportEnabled ? (row.reportDone ? '已报备' : '待报备') : '未报备' }}</el-tag>
                 <span class="mo-sub" :title="row.reportMessage">{{ row.reportMessage }}</span>
               </div>
+              <div v-if="row.reportDone && row.reportPlatformResult" class="mo-sub">
+                <el-tag
+                  size="small" effect="plain"
+                  :type="row.reportPlatformResult.startsWith('已提交') ? 'success' : 'danger'"
+                  :title="row.reportPlatformResult"
+                >{{ row.reportPlatformResult.startsWith('已提交') ? '平台已提交' : '平台失败' }}</el-tag>
+                <span v-if="!row.reportPlatformResult.startsWith('已提交')">{{ row.reportPlatformResult }}</span>
+              </div>
+              <div v-else-if="row.reportDone && sim.reportSyncPlatform" class="mo-sub">平台提交中…</div>
+              <div v-else-if="row.reportDone" class="mo-sub">仅本地模拟（没开「同步到平台」）</div>
               <div v-if="row.reportDone && row.reportReply" class="mo-sub">
                 回复：{{ row.reportReply }}
                 <el-tag v-if="row.reportCustomerNotified" size="small" type="success" effect="plain" class="ml-1">已报备客户</el-tag>
@@ -344,7 +354,7 @@
     </div>
 
     <!-- 模拟参数 -->
-    <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px">
+    <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px" append-to-body>
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
         取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
@@ -484,7 +494,7 @@
 
         <el-divider content-position="left">
           模拟报备
-          <el-tag v-if="reportConfigLoading" size="small" type="info" class="ml-2">配置加载中…</el-tag>
+          <el-tag v-if="reportConfigLoading || platformTreeLoading" size="small" type="info" class="ml-2">配置加载中…</el-tag>
         </el-divider>
         <el-row :gutter="16">
           <el-col :span="24">
@@ -507,6 +517,14 @@
                   placeholder="全部类型（按来源/服务类型匹配）"
                   @change="sim.reportSceneId = ''"
                 />
+                <div class="mo-hint" style="margin-left: 0">
+                  <template v-if="platformTreeError">{{ platformTreeError }}</template>
+                  <template v-else>
+                    取自平台 listCategoryByCompanyIdForApp（客户 {{ reportOrgId }} ·
+                    {{ RESCUE_TYPES.find((t) => t.value === reportRescueType)?.label ?? reportRescueType }}）
+                  </template>
+                  <el-button link type="primary" size="small" @click="loadPlatformReportTree(true)">刷新</el-button>
+                </div>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -514,8 +532,8 @@
                 <el-select v-model="sim.reportSceneId" class="w-full" filterable>
                   <el-option label="自动匹配（按订单来源 / 服务类型）" :value="''" />
                   <el-option
-                    v-for="sc in reportSceneOptions" :key="sc.id"
-                    :label="sc.name" :value="sc.id!"
+                    v-for="(sc, i) in reportSceneOptions" :key="sc.id + '-' + i"
+                    :label="sc.label" :value="sc.id" :disabled="sc.disabled"
                   />
                 </el-select>
               </el-form-item>
@@ -531,18 +549,80 @@
                 <span v-if="!sim.autoTechnicianFlow" class="mo-hint" style="margin-left: 0">没开自动技师流程就没有签收/到达等阶段，只能启动后立即报备</span>
               </el-form-item>
             </el-col>
-            <el-col :span="24">
+            <!-- 录入项跟着平台场景的录入类型走：文本说明 / 预约时间 / 补贴，与平台「问题报备」弹窗一致 -->
+            <template v-if="reportInputKind === 'text'">
+              <el-col :span="24">
+                <el-form-item label="报备内容">
+                  <el-input
+                    v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit
+                    placeholder="请输入报备内容（空则按场景自动生成）"
+                  />
+                </el-form-item>
+              </el-col>
+            </template>
+            <template v-else-if="reportInputKind === 'book'">
+              <el-col :span="12">
+                <el-form-item label="预约时间">
+                  <el-date-picker
+                    v-model="sim.reportBookTime" type="datetime" class="w-full"
+                    value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm"
+                    :disabled-date="(d: Date) => d.getTime() < Date.now() - 86400000"
+                    placeholder="请选择预约时间（空则现在 +1~24h 随机）"
+                  />
+                </el-form-item>
+              </el-col>
+            </template>
+            <template v-else-if="reportInputKind === 'subsidy'">
+              <el-col :span="12">
+                <el-form-item label="预估里程">
+                  <el-input-number
+                    v-model="sim.reportMile" :min="0" :precision="2" :step="1" class="w-full"
+                    :controls="true" placeholder="空则随机"
+                  />
+                  <span class="mo-hint">公里</span>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="补贴子类型">
+                  <el-select v-model="sim.reportSubType" class="w-full" clearable placeholder="随机">
+                    <el-option v-for="t in platformSubTypes" :key="t.key" :label="t.value" :value="t.key" />
+                  </el-select>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="补贴金额">
+                  <el-input-number
+                    v-model="sim.reportAmount" :min="0" :precision="2" :step="10" class="w-full"
+                    placeholder="空则 50~300 随机"
+                  />
+                  <span class="mo-hint">元</span>
+                </el-form-item>
+              </el-col>
+              <el-col :span="24">
+                <el-form-item label="描述">
+                  <el-input
+                    v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit
+                    placeholder="请输入描述（空则按场景自动生成）"
+                  />
+                </el-form-item>
+              </el-col>
+            </template>
+            <el-col v-else :span="24">
               <el-form-item label="说明文字">
-                <el-input v-model="sim.reportRemark" placeholder="供应商录入的说明文字（空则按场景自动生成；预约时间/金额按录入类型随机）" />
+                <el-input v-model="sim.reportRemark" maxlength="200" placeholder="自动匹配时每单场景不同，预约时间 / 补贴金额等按各自的录入类型随机；这里只填说明文字（空则自动生成）" />
               </el-form-item>
             </el-col>
             <el-col :span="24">
               <el-form-item label="同步到平台">
                 <el-switch v-model="sim.reportSyncPlatform" />
                 <span class="mo-hint">
-                  同时用该单的技师/坐席 token 往平台提交一条供应商值班记录（addCaseDutyInfoBySupply）；
-                  默认只在本系统内模拟
+                  用坐席 token 往平台提交一条真实的问题报备记录（problemReport/record/add）；
+                  三级分类与客户分支按场景名在平台上匹配，所以该场景要先「导入到平台」
                 </span>
+                <el-alert
+                  v-if="!sim.reportSyncPlatform" type="warning" show-icon :closable="false"
+                  title="关着的话只在本系统内模拟，平台上不会有任何报备记录" class="mt-2"
+                />
               </el-form-item>
             </el-col>
           </template>
@@ -565,6 +645,7 @@ import { taskApi } from '@/api/task'
 import type { CreateOrderRequest, OrderDetail, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
 import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
+import { reportCfgApi, type PlatformCategoryNode } from '@/api/reportCfg'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
 import {
   fetchDistrict,
@@ -628,6 +709,7 @@ interface PreviewRow {
   reportMessage: string
   reportDone: boolean
   reportReply: string
+  reportPlatformResult: string
   reportCustomerNotified: boolean
   reportCsIntervene: boolean
 }
@@ -767,7 +849,7 @@ function emptyRow(): PreviewRow {
     simTech: '', imported: false, dispatchedJisId: '', dispatchedJisName: '',
     taskState: '', taskProgress: 0,
     flow: { signed: false, arrived: false, started: false, completed: false },
-    reportEnabled: false, reportMessage: '', reportDone: false, reportReply: '',
+    reportEnabled: false, reportMessage: '', reportDone: false, reportReply: '', reportPlatformResult: '',
     reportCustomerNotified: false, reportCsIntervene: false,
   }
 }
@@ -1187,7 +1269,13 @@ const sim = reactive({
   reportRandom: false,
   reportTrigger: 'signed',
   reportRemark: '',
-  reportSyncPlatform: false,
+  /** 预约时间类：yyyy-MM-dd HH:mm:ss，空 = 随机 */
+  reportBookTime: '',
+  /** 补贴类：预估里程 / 补贴子类型 / 金额，空 = 随机 */
+  reportMile: undefined as number | undefined,
+  reportSubType: '' as number | '',
+  reportAmount: undefined as number | undefined,
+  reportSyncPlatform: true,
 })
 
 // ── 报备场景配置（给对话框的类型 / 场景下拉） ────────────────────
@@ -1210,29 +1298,153 @@ async function loadReportConfig() {
   }
 }
 
+/**
+ * 报备类型 / 场景的候选**以平台为准**：拉 listCategoryByCompanyIdForApp（平台按客户 + 服务类型
+ * 算好哪些配置对这批单生效），再按名字映射回本地场景——本地那条才是模拟报备真正跑的规则，
+ * 所以平台上有、本地没有同名的只列出来置灰，不给选。
+ */
+const platformTree = ref<PlatformCategoryNode[]>([])
+const platformTreeLoading = ref(false)
+const platformTreeKey = ref('')
+const platformTreeError = ref('')
+/** 补贴子类型候选，随分类树一起回传（AllowanceSubType） */
+const platformSubTypes = ref<Array<{ key: number; value: string }>>([])
+
+/** 取哪个客户 / 服务类型的配置：用页面上的生成条件 */
+const reportOrgId = computed(() => form.caseFromOrgId)
+const reportRescueType = computed(() => form.rescueType)
+
+async function loadPlatformReportTree(force = false) {
+  const companyId = reportOrgId.value
+  if (!companyId) {
+    platformTree.value = []
+    platformTreeKey.value = ''
+    platformTreeError.value = '先填「来源机构ID」，平台按它算哪些报备配置适用'
+    return
+  }
+  const key = companyId + ':' + reportRescueType.value
+  if (!force && platformTreeKey.value === key) return
+  platformTreeLoading.value = true
+  platformTreeError.value = ''
+  try {
+    const res = await reportCfgApi.appCategories(companyId, reportRescueType.value)
+    platformTree.value = res.list ?? []
+    platformSubTypes.value = res.AllowanceSubType ?? []
+    platformTreeKey.value = key
+    if (!platformTree.value.length) platformTreeError.value = '平台上没有适用于该客户 / 服务类型的报备配置'
+  } catch {
+    platformTree.value = []
+    platformTreeKey.value = ''
+    platformTreeError.value = '平台报备配置拉取失败'
+  } finally {
+    platformTreeLoading.value = false
+  }
+}
+
+function localL1(name: string) {
+  return reportCategories.value.find((c) => !c.parentId && c.name === name)
+}
+function localL2(l1Name: string, name: string) {
+  const l1 = localL1(l1Name)
+  return reportCategories.value.find((c) => c.name === name && (!l1 || c.parentId === l1.id))
+}
+/** 平台场景 → 本地场景：先按三级名字对，再退回只按场景名对 */
+function localSceneOf(l1Name: string, l2Name: string, sceneName: string) {
+  const l2 = localL2(l1Name, l2Name)
+  return (
+    reportScenes.value.find((s) => s.name === sceneName && l2 && s.categoryId === l2.id) ??
+    reportScenes.value.find((s) => s.name === sceneName)
+  )
+}
+
+/** 报备类型（大类 / 二级）：值是**本地**分类编号，本地没有同名的置灰 */
 const reportCategoryOptions = computed(() =>
-  reportCategories.value
-    .filter((c) => !c.parentId)
-    .map((l1) => ({
-      value: l1.id, label: l1.name,
-      children: reportCategories.value.filter((c) => c.parentId === l1.id).map((l2) => ({ value: l2.id, label: l2.name })),
-    })),
+  platformTree.value.map((l1) => {
+    const mine = localL1(l1.categoryName)
+    return {
+      value: mine?.id ?? -1,
+      label: l1.categoryName + (mine ? '' : '（本地无同名类型）'),
+      disabled: !mine,
+      children: (l1.children ?? []).map((l2) => {
+        const sub = localL2(l1.categoryName, l2.categoryName)
+        return {
+          value: sub?.id ?? -1,
+          label: l2.categoryName + (sub ? '' : '（本地无同名类型）'),
+          disabled: !sub,
+        }
+      }),
+    }
+  }),
 )
 
-/** 选中类型范围内的启用场景；没选类型 = 全部 */
-const reportSceneOptions = computed(() => {
+interface ReportSceneOption {
+  id: number
+  label: string
+  disabled: boolean
+  /** 平台分支的录入类型 typeInCategory：-1 文本说明 / 0 预约时间 / >0 补贴类 */
+  inputType: number
+}
+
+/** 选中类型范围内的平台场景；没选类型 = 全部。标签上带平台的录入类型 */
+const reportSceneOptions = computed<ReportSceneOption[]>(() => {
   const path = sim.reportCategoryPath
-  let ids: number[] | null = null
-  if (path.length === 2) ids = [path[1]]
-  else if (path.length === 1) ids = reportCategories.value.filter((c) => c.parentId === path[0]).map((c) => c.id)
-  return reportScenes.value.filter((s) => s.enabled && (!ids || ids.includes(s.categoryId)))
+  const out: ReportSceneOption[] = []
+  for (const l1 of platformTree.value) {
+    const mineL1 = localL1(l1.categoryName)
+    if (path.length >= 1 && mineL1?.id !== path[0]) continue
+    for (const l2 of l1.children ?? []) {
+      const mineL2 = localL2(l1.categoryName, l2.categoryName)
+      if (path.length === 2 && mineL2?.id !== path[1]) continue
+      for (const scene of l2.children ?? []) {
+        const mine = localSceneOf(l1.categoryName, l2.categoryName, scene.categoryName)
+        const branch = (scene.detailList ?? [])[0]
+        const kind = branch?.typeInCategoryDesc ? '（' + branch.typeInCategoryDesc + '）' : ''
+        out.push({
+          id: mine?.id ?? -1,
+          label: scene.categoryName + kind + (mine && mine.enabled ? '' : mine ? '（本地已停用）' : '（本地无同名场景）'),
+          disabled: !mine || !mine.enabled,
+          inputType: Number(branch?.typeInCategory ?? -1),
+        })
+      }
+    }
+  }
+  return out
 })
+
+/**
+ * 选中场景的录入类型（以平台分支的 typeInCategory 为准，提交平台时也按它组装入参）；
+ * 自动匹配时每单命中的场景不同，返回 null，只给一个说明文字框
+ */
+const reportInputKind = computed<'text' | 'book' | 'subsidy' | null>(() => {
+  if (sim.reportSceneId === '') return null
+  const opt = reportSceneOptions.value.find((o) => o.id === sim.reportSceneId)
+  if (!opt) return null
+  if (opt.inputType === 0) return 'book'
+  return opt.inputType > 0 ? 'subsidy' : 'text'
+})
+
+/** 按录入类型取录入值：预约时间 / 补贴金额进 reportInputValue，补贴另带子类型和里程 */
+function reportInputParamsOf() {
+  switch (reportInputKind.value) {
+    case 'book':
+      return { reportInputValue: sim.reportBookTime || undefined }
+    case 'subsidy':
+      return {
+        reportInputValue: sim.reportAmount ? String(sim.reportAmount) : undefined,
+        reportSubType: sim.reportSubType === '' ? undefined : sim.reportSubType,
+        reportMile: sim.reportMile || undefined,
+      }
+    default:
+      return {}
+  }
+}
 
 /** 传给后端的报备参数；没开就一个都不带 */
 function reportParamsOf() {
   if (!sim.reportEnabled) return {}
   const path = sim.reportCategoryPath
   return {
+    ...reportInputParamsOf(),
     reportEnabled: true,
     reportSceneId: sim.reportSceneId === '' ? undefined : sim.reportSceneId,
     reportCategoryId: sim.reportSceneId === '' && path.length ? path[path.length - 1] : undefined,
@@ -1250,7 +1462,16 @@ function saveSim() {
 function loadSim() {
   try {
     const raw = localStorage.getItem(SIM_KEY)
-    if (raw) Object.assign(sim, JSON.parse(raw))
+    if (!raw) return
+    const saved = JSON.parse(raw) as Record<string, unknown>
+    // 同步到平台是「真往平台写记录」的开关，不沿用上次的选择：
+    // 上次关掉后每次打开都是关的，很容易以为在报备、其实平台上什么都没有
+    delete saved.reportSyncPlatform
+    // 上次选的预约时间多半已经过去了，过去的就不沿用
+    if (typeof saved.reportBookTime === 'string' && new Date(saved.reportBookTime.replace(' ', 'T')).getTime() < Date.now()) {
+      delete saved.reportBookTime
+    }
+    Object.assign(sim, saved)
   } catch {}
 }
 
@@ -1274,7 +1495,7 @@ function openSimDialog() {
     return
   }
   simDialogVisible.value = true
-  loadReportConfig()
+  loadReportConfig().then(() => loadPlatformReportTree())
   if (sim.tokenSource !== 'auto' && !activeTechs.value.length) onTokenSourceChange()
 }
 
@@ -1391,12 +1612,13 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   const detail = await queryOrderWithRetry(row.caseId)
   const status = Number(detail.caseStatus)
 
-  // 2. 按状态补齐流程：<10 未派单先派给救援公司，=10 已派单直接调度技师
+  // 2. 按状态补齐流程：<10 未派单先派给救援公司；10 已派单、20 供应商已签收都还要调度技师
+  //    （<22 供应商已调度）。只认 <=10 时，停在 20 的单会跳过调度，之后 jis* 全报「错误的操作流程」
   if (!Number.isNaN(status) && status < 10) {
     if (!sim.rescueOrgId) throw new Error('订单未派单，但没有填救援机构ID')
     await taskApi.agentAssign(row.caseId, Number(sim.rescueOrgId), token)
   }
-  if (!Number.isNaN(status) && status <= 10) {
+  if (!Number.isNaN(status) && status < 22) {
     await taskApi.dispatch(row.caseId, {
       rescueJsId: jisId,
       rescueVehId: sim.vehId ? Number(sim.vehId) : undefined,
@@ -1452,6 +1674,7 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   row.reportMessage = ''
   row.reportDone = false
   row.reportReply = ''
+  row.reportPlatformResult = ''
   row.reportCustomerNotified = false
   row.reportCsIntervene = false
 
@@ -1473,6 +1696,11 @@ async function simulateSelected() {
   }
   if (!autoToken.value) {
     ElMessage.warning('ESB Token 未获取，请点击「重新获取」')
+    return
+  }
+  if (sim.reportEnabled && reportInputKind.value === 'book' && sim.reportBookTime
+      && new Date(sim.reportBookTime.replace(' ', 'T')).getTime() < Date.now()) {
+    ElMessage.warning('预约时间已经过去了，请重新选择（或清空让它随机）')
     return
   }
   const techList = activeTechs.value
@@ -1659,6 +1887,7 @@ async function pollSimStatus() {
       row.reportMessage = status.reportMessage ?? ''
       row.reportDone = !!status.reportDone
       row.reportReply = status.reportReply ?? ''
+      row.reportPlatformResult = status.reportPlatformResult ?? ''
       row.reportCustomerNotified = !!status.reportCustomerNotified
       row.reportCsIntervene = !!status.reportCsIntervene
       if (status.state === 'running' || status.state === 'paused') stillRunning = true

@@ -367,6 +367,9 @@ async function removeRow(row: VehicleRecord) {
 .mr-1 { margin-right: 4px; }
 
 .pv-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 768px) {
+  .pv-stats { grid-template-columns: 1fr 1fr; }
+}
 .pv-stat {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 18px; cursor: pointer; text-align: left;

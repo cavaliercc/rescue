@@ -17,6 +17,8 @@ export interface PlatformCategoryNode {
   parentCategoryId: string
   updateTime?: string
   children?: PlatformCategoryNode[]
+  /** 只有报备提交树（listCategoryByCompanyIdForApp）的场景节点带客户分支 */
+  detailList?: PlatformBranch[]
 }
 
 /** 一条客户分支规则（场景树的 customerBranchList 一行，也是保存接口的一项） */
@@ -35,6 +37,8 @@ export interface PlatformBranch {
   applyWayTypes?: string
   /** 录入类型，取字典 PROBLEM_REPORT_INPUT_TYPE */
   typeInCategory: number
+  /** 录入类型文案，报备提交树（listCategoryByCompanyIdForApp）会直接回传 */
+  typeInCategoryDesc?: string
   systemReply: string
   needReportCustomer: 0 | 1
   reportCustomerTemplate?: string

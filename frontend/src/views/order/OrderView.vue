@@ -1,5 +1,5 @@
 <template>
-  <div class="flex gap-4 h-full">
+  <div class="order-page flex gap-4 h-full">
     <!-- Left: Form -->
     <el-card class="flex-1 min-w-0 overflow-auto" body-style="padding: 20px;">
       <template #header>
@@ -214,7 +214,7 @@
     </el-card>
 
     <!-- Right: History + Result -->
-    <el-card class="w-80 flex-shrink-0 overflow-auto" body-style="padding: 16px;">
+    <el-card class="order-side w-80 flex-shrink-0 overflow-auto" body-style="padding: 16px;">
       <template #header>
         <span class="font-semibold">历史 &amp; 结果</span>
       </template>
@@ -503,3 +503,10 @@ function reset() {
   result.value = null
 }
 </script>
+
+<style scoped>
+@media (max-width: 768px) {
+  .order-page { flex-direction: column; height: auto; }
+  .order-side { width: 100%; }
+}
+</style>

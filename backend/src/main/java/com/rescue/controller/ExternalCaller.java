@@ -1,0 +1,61 @@
+package com.rescue.controller;
+import com.rescue.dto.ApiResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
+
+import java.net.SocketTimeoutException;
+
+/**
+ * 用缓存的坐席令牌调外部平台。令牌被拒（401）时刷新一次再试。
+ * 订单、车辆、报备配置的代理都走这里，避免各写一遍重试。
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class ExternalCaller {
+
+    private final ExternalAuthController externalAuthController;
+
+    @FunctionalInterface
+    public interface Attempt<T> {
+        ApiResponse<T> run(String token) throws Exception;
+    }
+
+    public <T> ApiResponse<T> call(String failLabel, Attempt<T> attempt) {
+        String token = externalAuthController.getCachedToken();
+        if (token == null || token.isBlank()) {
+            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
+        }
+        try {
+            return attempt.run(token);
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode().value() != 401) {
+                log.error("{} HTTP 错误 status={}: {}", failLabel, e.getStatusCode(), e.getMessage());
+                return ApiResponse.fail(failLabel + ": " + e.getMessage());
+            }
+            log.warn("{} 401，刷新 token 后重试", failLabel);
+            String fresh = externalAuthController.getCachedToken(true);
+            if (fresh == null || fresh.isBlank()) {
+                return ApiResponse.fail("刷新外部认证 token 失败");
+            }
+            try {
+                return attempt.run(fresh);
+            } catch (Exception ex) {
+                log.error("{} 重试失败: {}", failLabel, ex.getMessage());
+                return ApiResponse.fail(failLabel + ": " + ex.getMessage());
+            }
+        } catch (ResourceAccessException e) {
+            log.error("{} 网络错误: {}", failLabel, e.getMessage());
+            Throwable cause = e.getCause();
+            return ApiResponse.fail(cause instanceof SocketTimeoutException
+                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
+                    : "外部服务不可达: " + e.getMessage());
+        } catch (Exception e) {
+            log.error("{} 失败: {}", failLabel, e.getMessage());
+            return ApiResponse.fail(failLabel + ": " + e.getMessage());
+        }
+    }
+}

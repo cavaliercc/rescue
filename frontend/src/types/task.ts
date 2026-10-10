@@ -35,6 +35,9 @@ export interface TaskStartParams {
   reportTrigger?: string
   reportRemark?: string
   reportInputValue?: string
+  /** 补贴类：补贴子类型（平台 AllowanceSubType）/ 预估里程（公里） */
+  reportSubType?: number
+  reportMile?: number
   reportSyncPlatform?: boolean
 }
 
@@ -66,6 +69,8 @@ export interface TaskStatus {
   reportMessage?: string
   reportDone?: boolean
   reportReply?: string
+  /** 同步到平台的结果；没开「同步到平台」时为空 */
+  reportPlatformResult?: string
   reportCustomerNotified?: boolean
   reportCsIntervene?: boolean
   reportRecordId?: number

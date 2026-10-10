@@ -152,7 +152,7 @@
     </template>
 
     <!-- Detail Dialog -->
-    <el-dialog v-model="detailVisible" title="详情" width="700px" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="详情" width="700px" destroy-on-close append-to-body>
       <pre class="oq-json rc-mono">{{ JSON.stringify(detailRow, null, 2) }}</pre>
     </el-dialog>
   </div>
