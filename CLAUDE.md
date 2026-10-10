@@ -68,7 +68,8 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               task/TaskView.vue (/task-single), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
               OrderQueryView.vue, SupplierAccountView.vue;
-              report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录)
+              report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
+              report/ReportCaseBatchView.vue (/report-batch 报备用例批量)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -319,7 +320,9 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
     `[-1] 该订单已有同类型补贴罚款记录在等待审批!`——这类失败原样写进 `platform_result`，换一单就能过。
   - ⚠️ **`retCode=1` 不等于真的建了**：同一单已有待审批补贴时（哪怕是别的账号提的），补贴类的 `record/add`
     照样回「新增报备记录成功」，但记录**不会**出现在 `problemReport/record/pageList` 里，换 `subType` 也一样；
-    文本说明类不受影响。所以提交前后各查一次 `record/pageList` 比对 `recordId`，没多出来就写
+    2026-10-10 按《报备来源用例.xlsx》批量跑时发现**文本说明 / 预约时间也会这样**：固定某些场景（如「拍照问题报备」下几个、
+    134 的「因特殊原因拍不了某种照片」）在新单上回成功却不落库，同一单换别的场景照常落库，原因在平台侧；
+    「报备线下 / 线下要求介入完成」则直接回 `[-1] 系统异常：NullPointerException`。所以提交前后各查一次 `record/pageList` 比对 `recordId`，没多出来就写
     「平台回成功但没查到新记录…」，别把假成功报成成功（校验本身失败时跳过，不影响正常提交）。
   - 任务状态里多了 `reportPlatformResult`（来自 `report_record.platform_result`），批量页行上据此显示
     平台已提交 / 平台失败 + 原因 / 仅本地模拟——**「同步到平台」开关默认关**，只开模拟报备的话平台上什么都不会有。
@@ -339,6 +342,21 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   `/api/task/status/all` 多了 `reportEnabled/reportMessage/reportDone/reportReply/reportCustomerNotified/reportCsIntervene`，
   行上据此显示 待报备/已报备/未报备 + 回复 + 已报备客户/客服介入。`ReportSceneView` 的「手动模拟报备」走 `POST /api/report/simulate`，
   不依赖任务，方便单独试某个场景。
+
+### 报备用例批量（ReportCaseBatchView `/report-batch`）
+
+上传《报备来源用例.xlsx》这种表，按「按来源汇总」**一个来源建一单** → `agent-assign` 派给救援机构（默认 1057）→
+按「按来源明细」该来源的每条 一级/二级/场景 调 `POST /api/report/simulate`（`syncPlatform` 默认开）。全程在浏览器里跑，
+没有后端改动；解析 / 回写用 **exceljs**（保留原表其它工作表和格式），逻辑都在 `utils/reportCaseRunner.ts`。
+
+- 列**按表头名**找；回写列「订单号 / 建单派单结果」（汇总）、「订单号 / 本地报备 / 平台提交结果」（明细）存在就复用，
+  **已有订单号的来源不再重跑**——下载的结果表可以再上传接着跑。结果只在页面内存里，关页前要点「下载结果」。
+- **建单兜底**（`createOrderWithFallback`）：平台按来源配了开通城市和救援项目，同一个南京地址有约 1/3 的来源建不了单。
+  所以逐个「城市 × 项目」试：「此城市尚未开通救援」换城市（来源名里带的城市/省份优先），「未开通的救援项目」把该项目从候选里去掉
+  （故障搭电 → 故障换胎 → 故障拖车 → 事故拖车），其它错误（免费次数上限、缺起保日期、没有救援权益）直接记原因跳过。
+  2026-10-10 用 133 个来源实跑：80 个能建单，剩下 53 个 36 城 × 4 项目全不通，属平台配置。
+- 模拟报备按名字找**本地**场景（`/api/report/config`），带上建单实际用的 `rescueType`，平台那边由后端再按名字匹配。
+- 批量请求都带 axios 的 `silent: true`（`api/http.ts` 新增的选项），失败只逐行记原因、不弹 ElMessage。
 
 ### 平台报备配置（ReportSceneView `/report-scene` 的「平台配置」页）
 

@@ -88,6 +88,12 @@ const router = createRouter({
           meta: { title: '报备场景配置' },
           component: () => import('@/views/report/ReportSceneView.vue'),
         },
+        {
+          path: 'report-batch',
+          name: 'ReportCaseBatch',
+          meta: { title: '报备用例批量' },
+          component: () => import('@/views/report/ReportCaseBatchView.vue'),
+        },
       ],
     },
     {

@@ -88,6 +88,10 @@
           <el-icon><Setting /></el-icon>
           <template #title>报备场景配置</template>
         </el-menu-item>
+        <el-menu-item index="/report-batch">
+          <el-icon><Files /></el-icon>
+          <template #title>报备用例批量</template>
+        </el-menu-item>
       </el-menu>
 
       <div v-if="!isCollapsed" class="sidebar-foot">

@@ -109,8 +109,9 @@ public class ProblemReportRecordService {
             if (before != null && after != null) {
                 after.removeAll(before);
                 if (after.isEmpty()) {
+                    // 不只补贴类：实测部分文本说明 / 预约时间场景在新单上也会这样，原因在平台侧
                     return ApiResponse.ok("平台回成功但没查到新记录" + suffix
-                            + "：补贴类在该单已有待审批补贴时会被平台丢弃，换一单或换个场景再试");
+                            + "：平台没有落库（补贴类常见于该单已有待审批补贴，其它类型原因在平台侧）");
                 }
             }
             return ApiResponse.ok("已提交" + suffix);
