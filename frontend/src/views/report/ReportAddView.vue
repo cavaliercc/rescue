@@ -44,7 +44,8 @@
         <el-form-item label="生成条数">
           <el-input-number v-model="count" :min="1" :max="200" :step="1" step-strictly :controls="false" placeholder="条数" :disabled="running" style="width: 100px" />
           <span class="ra-sub">
-            {{ pickedScenes.length ? `从选中的 ${pickedScenes.length} 个场景里出` : '从全部适用场景里随机出' }}，共报 {{ count }} 条；场景不够时轮流重复
+            <template v-if="pickedScenes.length">选中的 {{ pickedScenes.length }} 个场景每个至少报一次，共报 {{ Math.max(count || 1, pickedScenes.length) }} 条</template>
+            <template v-else>从全部适用场景里随机出 {{ count || 1 }} 条；场景不够时轮流重复</template>
           </span>
         </el-form-item>
         <el-form-item label="报备说明">
@@ -222,7 +223,9 @@ async function run() {
     const candidates = pickedScenes.value.length
       ? scenes.value.filter((s) => pickedScenes.value.includes(keyOf(s)))
       : pool
-    const picked = fill(candidates, count.value || 1)
+    // 手选了场景：每个选中的场景至少报一次，条数比选中的多才轮流补；没选就按条数随机
+    const n = pickedScenes.value.length ? Math.max(count.value || 1, candidates.length) : count.value || 1
+    const picked = fill(candidates, n)
     if (!picked.length) {
       current.createResult += '；平台上没有适用于该订单的报备场景，没报'
       current.state = 'fail'
