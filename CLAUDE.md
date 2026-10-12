@@ -361,7 +361,7 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 ### 新增报备（ReportAddView `/report-add`）
 
 输入一个订单来源（客户名录下拉，也可手输编号）→ 复用 `createOrderWithFallback` 建一单 → `agent-assign` 派给救援机构（默认 1057）
-→ 从平台 `listCategoryByCompanyIdForApp?companyId=<来源>&rescueType=<订单实际服务类型>` 的场景里随机挑 N 条（不重复）或按手选的场景，
+→ 从平台 `listCategoryByCompanyIdForApp?companyId=<来源>&rescueType=<订单实际服务类型>` 的场景（或手选的场景）里凑满 N 条——每轮洗牌依次取，场景不够就轮流重复（大多数来源平台只给 1~2 个场景，以前按「不重复」取，条数填多少都只报 1 条），
 逐条调 **`POST /api/report/platform-submit`** 直接提交到平台。这个接口不经本地场景、不写 `report_record`，
 把一级/二级/场景名原样交给 `ProblemReportRecordService.submit`，所以本地没有同名场景也能报；返回值就是平台结果说明。
 场景预览按故障（1）拉，建成事故单时按 0 重拉。结果只在页面内存里（每次运行一张卡片）。

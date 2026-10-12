@@ -10,7 +10,7 @@
     <div class="rc-card ra-card">
       <div class="ra-hint">
         选一个订单来源：自动建一单（城市 / 救援项目按平台开通情况逐个试）→ 派给救援公司 →
-        从平台对该来源适用的报备场景里生成几条问题报备直接提交到平台。不指定场景就随机挑，不重复。
+        从平台对该来源适用的报备场景里生成「生成条数」条问题报备直接提交到平台。不指定场景就从全部适用场景里随机挑，场景不够时轮流重复（同一单上重复的场景平台可能不落库）。
       </div>
       <el-form label-width="96px" class="ra-form">
         <el-form-item label="订单来源">
@@ -42,9 +42,9 @@
           <div v-if="scenesError" class="ra-error">{{ scenesError }}</div>
         </el-form-item>
         <el-form-item label="生成条数">
-          <el-input-number v-model="count" :min="1" :max="50" :disabled="running || pickedScenes.length > 0" />
+          <el-input-number v-model="count" :min="1" :max="200" :step="1" step-strictly :controls="false" placeholder="条数" :disabled="running" style="width: 100px" />
           <span class="ra-sub">
-            {{ pickedScenes.length ? `按选中的 ${pickedScenes.length} 个场景各报一条` : '场景不够时有几个报几个' }}
+            {{ pickedScenes.length ? `从选中的 ${pickedScenes.length} 个场景里出` : '从全部适用场景里随机出' }}，共报 {{ count }} 条；场景不够时轮流重复
           </span>
         </el-form-item>
         <el-form-item label="报备说明">
@@ -122,7 +122,7 @@ const customers = ref<ReportCustomer[]>([])
 const customersLoading = ref(false)
 const orgId = ref<number | string | undefined>()
 const rescueOrgId = ref(1057)
-const count = ref(3)
+const count = ref<number | undefined>(1)
 const remark = ref('')
 const scenes = ref<PlatformSceneItem[]>([])
 const scenesLoading = ref(false)
@@ -178,13 +178,20 @@ function onOrgChange() {
   loadScenes()
 }
 
-function sample<T>(list: T[], n: number): T[] {
+function shuffle<T>(list: T[]): T[] {
   const a = [...list]
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1))
     ;[a[i], a[j]] = [a[j], a[i]]
   }
-  return a.slice(0, n)
+  return a
+}
+
+/** 凑满 n 条：每轮把场景洗一遍依次取，一轮用完再洗下一轮——场景比 n 少时会重复（平台大多只给 1~2 个场景） */
+function fill<T>(list: T[], n: number): T[] {
+  const out: T[] = []
+  while (list.length && out.length < n) out.push(...shuffle(list).slice(0, n - out.length))
+  return out
 }
 
 async function run() {
@@ -212,9 +219,10 @@ async function run() {
 
     // 场景按订单实际的服务类型算：预览是故障，建成事故单就重拉
     const pool = order.rescueType === 1 && scenes.value.length ? scenes.value : await platformScenes(id, order.rescueType)
-    const picked = pickedScenes.value.length
+    const candidates = pickedScenes.value.length
       ? scenes.value.filter((s) => pickedScenes.value.includes(keyOf(s)))
-      : sample(pool, count.value)
+      : pool
+    const picked = fill(candidates, count.value || 1)
     if (!picked.length) {
       current.createResult += '；平台上没有适用于该订单的报备场景，没报'
       current.state = 'fail'
