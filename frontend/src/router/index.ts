@@ -94,6 +94,12 @@ const router = createRouter({
           meta: { title: '报备用例批量' },
           component: () => import('@/views/report/ReportCaseBatchView.vue'),
         },
+        {
+          path: 'report-add',
+          name: 'ReportAdd',
+          meta: { title: '新增报备' },
+          component: () => import('@/views/report/ReportAddView.vue'),
+        },
       ],
     },
     {

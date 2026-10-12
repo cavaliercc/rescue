@@ -69,7 +69,7 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
               OrderQueryView.vue, SupplierAccountView.vue;
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
-              report/ReportCaseBatchView.vue (/report-batch 报备用例批量)
+              report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -107,7 +107,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET | `/api/routes/list` | JWT | List saved routes (in-memory) |
 | POST | `/api/routes/save` | JWT | Save route |
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
-| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
+| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（大类/二级/场景/客户分支，见「平台报备配置」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
@@ -357,6 +357,14 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   2026-10-10 用 133 个来源实跑：80 个能建单，剩下 53 个 36 城 × 4 项目全不通，属平台配置。
 - 模拟报备按名字找**本地**场景（`/api/report/config`），带上建单实际用的 `rescueType`，平台那边由后端再按名字匹配。
 - 批量请求都带 axios 的 `silent: true`（`api/http.ts` 新增的选项），失败只逐行记原因、不弹 ElMessage。
+
+### 新增报备（ReportAddView `/report-add`）
+
+输入一个订单来源（客户名录下拉，也可手输编号）→ 复用 `createOrderWithFallback` 建一单 → `agent-assign` 派给救援机构（默认 1057）
+→ 从平台 `listCategoryByCompanyIdForApp?companyId=<来源>&rescueType=<订单实际服务类型>` 的场景里随机挑 N 条（不重复）或按手选的场景，
+逐条调 **`POST /api/report/platform-submit`** 直接提交到平台。这个接口不经本地场景、不写 `report_record`，
+把一级/二级/场景名原样交给 `ProblemReportRecordService.submit`，所以本地没有同名场景也能报；返回值就是平台结果说明。
+场景预览按故障（1）拉，建成事故单时按 0 重拉。结果只在页面内存里（每次运行一张卡片）。
 
 ### 平台报备配置（ReportSceneView `/report-scene` 的「平台配置」页）
 

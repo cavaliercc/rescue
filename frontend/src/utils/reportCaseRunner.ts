@@ -269,6 +269,7 @@ const jitter = (v: number) => (v + (Math.random() - 0.5) * 0.02).toFixed(6)
  */
 export async function createOrderWithFallback(
   orgId: number, orgName: string, token: string, stopped: () => boolean,
+  remark = '报备用例批量自动建单',
 ): Promise<CreatedOrder> {
   const hit = CITIES.filter((c) => orgName.includes(c.key))
   const cities = [...hit, ...CITIES.filter((c) => !hit.includes(c))]
@@ -293,7 +294,7 @@ export async function createOrderWithFallback(
         callInPhone: Number(userPhone),
         userType: '0',
         userVehInfoFromFlag: 1,
-        remark: '报备用例批量自动建单',
+        remark,
         rescueCountyCode: city.county,
         rescueAddress: city.address,
         rescueLon: lon,
@@ -337,6 +338,45 @@ export async function simulateReport(body: {
   rescueType?: number; vehNo?: string; rescueCategoryName?: string
 }): Promise<ReportRecord> {
   return call<ReportRecord>('post', '/api/report/simulate', { ...body, triggerStage: 'manual' }, undefined, 180000)
+}
+
+/** 平台报备提交树上的一个场景（已按客户 + 服务类型算好），带第一条客户分支的录入类型 */
+export interface PlatformSceneItem {
+  first: string
+  second: string
+  scene: string
+  typeInCategory: number
+  typeDesc: string
+}
+
+/** 拉 listCategoryByCompanyIdForApp 并摊平成场景列表 */
+export async function platformScenes(companyId: number, rescueType: number): Promise<PlatformSceneItem[]> {
+  type Node = { categoryName: string; children?: Node[]; detailList?: Array<{ typeInCategory: number; typeInCategoryDesc?: string }> }
+  const res = await call<{ list?: Node[] }>(
+    'get', `/api/external/report-cfg/app/categories?companyId=${companyId}&rescueType=${rescueType}`,
+  )
+  const out: PlatformSceneItem[] = []
+  for (const l1 of res?.list ?? []) {
+    for (const l2 of l1.children ?? []) {
+      for (const sc of l2.children ?? []) {
+        const b = sc.detailList?.[0]
+        out.push({
+          first: l1.categoryName, second: l2.categoryName, scene: sc.categoryName,
+          typeInCategory: b?.typeInCategory ?? -1,
+          typeDesc: b?.typeInCategoryDesc ?? (b ? String(b.typeInCategory) : '无客户分支'),
+        })
+      }
+    }
+  }
+  return out
+}
+
+/** 不经本地场景直接往平台提交一条问题报备，返回平台结果说明 */
+export async function platformSubmit(body: {
+  caseId: string; companyId: number; rescueType: number
+  firstName: string; secondName: string; sceneName: string; remark?: string
+}): Promise<string> {
+  return call<string>('post', '/api/report/platform-submit', body, undefined, 180000)
 }
 
 /** 平台结果归类，给页面上的标签和统计用 */
