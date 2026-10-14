@@ -1,5 +1,6 @@
 package com.rescue.service;
 
+import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.dto.ApiResponse;
 import com.rescue.util.ExternalRetCode;
@@ -9,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
@@ -49,6 +51,8 @@ public class ProblemReportRecordService {
     private final RestTemplate restTemplate;
     /** 取坐席 token + 401 刷新重试，与订单 / 车辆 / 报备配置的代理共用 */
     private final ExternalCaller externalCaller;
+    /** 提交报备用救援公司账号（见 {@link ExternalAuthController#getSupplierToken}），查树 / 查记录仍用坐席 */
+    private final ExternalAuthController externalAuthController;
 
     @Value("${external.rescue.base-url:https://sos.jsecode.com}")
     private String baseUrl;
@@ -99,10 +103,10 @@ public class ProblemReportRecordService {
             // retCode=1 不代表真建了：同一单已有待审批补贴时，补贴类的 add 照样回「新增报备记录成功」，
             // 记录却不会出现在 record/pageList 里。所以提交前后各查一次，对比 recordId 看是否真的多了一条
             Set<String> before = recordIds(sub.getCaseId(), token);
-            Map<String, Object> resp = post(buildBody(sub, target, tree), token);
+            Map<String, Object> resp = postAsSupplier(buildBody(sub, target, tree), token);
             Object retCode = resp.get("retCode");
             if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
-                return ApiResponse.ok("失败 [" + retCode + "] " + resp.getOrDefault("retMsg", ""));
+                return ApiResponse.ok("失败 [" + retCode + "] " + resp.getOrDefault("retMsg", "") + reassignHint(resp));
             }
             String suffix = "（" + typeLabel(target.problemType()) + "，detailId=" + target.detailId() + "）";
             Set<String> after = recordIds(sub.getCaseId(), token);
@@ -307,8 +311,37 @@ public class ProblemReportRecordService {
         }
     }
 
-    private Map<String, Object> post(Map<String, Object> body, String token) {
-        return exchange(HttpMethod.POST, baseUrl + "/api/oms/problemReport/record/add", body, token);
+    /**
+     * 用救援公司账号提交：2026-10-14 起平台只认订单当前所属救援公司的账号，坐席提交回「订单已改派,无法问题报备」，
+     * 技师 App 账号回成功却不落库。没配救援公司账号就退回坐席 token。token 失效（401）时刷新一次。
+     */
+    private Map<String, Object> postAsSupplier(Map<String, Object> body, String operatorToken) {
+        String url = baseUrl + "/api/oms/problemReport/record/add";
+        String token = externalAuthController.getSupplierToken(false);
+        if (token == null) {
+            if (externalAuthController.hasSupplierAccount()) {
+                return Map.of("retCode", -1, "retMsg", "救援公司报备账号登录失败（"
+                        + externalAuthController.supplierLoginName() + "），检查 .env 里的 EXTERNAL_RESCUE_SUPPLIER_*");
+            }
+            return exchange(HttpMethod.POST, url, body, operatorToken);
+        }
+        try {
+            return exchange(HttpMethod.POST, url, body, token);
+        } catch (HttpStatusCodeException e) {
+            if (e.getStatusCode().value() != 401) throw e;
+            log.warn("[report] 救援公司账号 token 被拒，重新登录后重试");
+            String fresh = externalAuthController.getSupplierToken(true);
+            if (fresh == null) return Map.of("retCode", -1, "retMsg", "救援公司报备账号重新登录失败");
+            return exchange(HttpMethod.POST, url, body, fresh);
+        }
+    }
+
+    /** 「订单已改派」其实是报备账号不属于订单当前救援公司，补一句怎么处理 */
+    private String reassignHint(Map<String, Object> resp) {
+        if (!String.valueOf(resp.get("retMsg")).contains("改派")) return "";
+        return externalAuthController.hasSupplierAccount()
+                ? "（报备账号 " + externalAuthController.supplierLoginName() + " 不属于该订单当前的救援公司，订单要派给这个账号所属的救援公司）"
+                : "（平台只认订单所属救援公司的账号报备，在 .env 配 EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME / PASSWORD）";
     }
 
     /** 平台偶尔 30s 超时，重试一次 */

@@ -27,6 +27,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       JWT_SECRET: ${JWT_SECRET}
       EXTERNAL_RESCUE_BASE_URL: ${EXTERNAL_RESCUE_BASE_URL:-https://sos.jsecode.com}
+      EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME: ${EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME:-}
+      EXTERNAL_RESCUE_SUPPLIER_PASSWORD: ${EXTERNAL_RESCUE_SUPPLIER_PASSWORD:-}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/rescue
     volumes:
       - ./photo:/app/photo

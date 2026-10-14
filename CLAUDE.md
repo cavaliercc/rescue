@@ -312,7 +312,17 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
     「拒单/要求改派」），按 `/` 拆会把名字劈开，然后一路报「平台上没有这个场景」。
   - **`problemType` 以平台分支的 `typeInCategory` 为准**，不是本地的 `inputType`——平台字典只有 -1/0/1，
     本地的吊车报价/困境议价在平台上就是文本说明。本地模拟出来的预约时间/金额照样喂给它，类型对不上就现生成一个。
-  - 用**坐席 token**（不是任务上的技师 App token），失败只写进 `report_record.platform_result`，不影响本地模拟。
+  - **提交身份：救援公司（供应商）后台账号**。2026-10-14 平台加了校验：`record/add` 只认**订单当前所属救援公司**的账号，
+    坐席（运营代理商 admin@1000）提交一律回 `[-1] 订单已改派,无法问题报备`（文案误导，订单并没改派）；
+    订单还没派给任何救援公司时，哪个账号都回这句。技师 App 账号回「新增报备记录成功」但**不落库**，不能用。
+    所以 `ProblemReportRecordService.postAsSupplier` 用 `ExternalAuthController.getSupplierToken()`
+    （配置 `external.rescue.supplier-auth.*` ← `.env` 的 `EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME/PASSWORD`，经 docker-compose 注入，
+    **账号不进仓库**；当前是 1057 的「陈新」账号），401 时重登一次；没配就退回坐席 token（平台会拒）。
+    查平台树、提交前后查 `record/pageList` 仍用坐席 token（两个账号看到的记录一致）。
+    **订单必须派给这个账号所属的救援公司**（各页面默认 1057），派给别家照样报「订单已改派」。
+    ⚠️ 2026-10-14 实测：换成供应商账号后**文本说明**正常落库，但**预约时间 / 补贴**在几张新单上都回成功却不落库
+    （包括 10-12 用坐席账号能落库的场景，如 1069「客户同意（非人保）」「订单重复」），平台侧原因未明。
+    失败只写进 `report_record.platform_result`，不影响本地模拟。
   - **已实跑验证**（2026-09-28，订单 2609242700008 等）：三种入参形态都回 `新增报备记录成功`，
     `problemReport/record/pageList` 能查到落库的记录，平台还把报备客户模板渲染进了 `sendMsg`；
     走 `/api/task/start`（自动匹配场景 + 触发点 start）也能一路提交成功；名字带斜杠的场景同样命中。

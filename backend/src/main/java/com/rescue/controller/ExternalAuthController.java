@@ -45,6 +45,16 @@ public class ExternalAuthController {
     @Value("${external.rescue.auth.verify-code:1234}")
     private String verifyCode;
 
+    /**
+     * 救援公司（供应商）后台账号，专门用来提交问题报备：2026-10-14 起平台的 `problemReport/record/add`
+     * 只认订单当前所属救援公司的账号，坐席（运营代理商）提交一律回「订单已改派,无法问题报备」，
+     * 技师 App 账号则回成功但不落库。没配就退回坐席 token（平台会拒）。账号放 `.env`，不进仓库。
+     */
+    @Value("${external.rescue.supplier-auth.login-name:}")
+    private String supplierLoginName;
+    @Value("${external.rescue.supplier-auth.password:}")
+    private String supplierPassword;
+
     /** token 缓存有效期（分钟）；token 为不透明字符串、响应无过期信息，故用保守 TTL，过期后自动重登。 */
     @Value("${external.rescue.auth.token-ttl-minutes:60}")
     private long tokenTtlMinutes;
@@ -133,14 +143,34 @@ public class ExternalAuthController {
 
     /** 见 {@link #getCachedToken()}。{@code forceRefresh=true} 跳过缓存强制重登。 */
     public String getCachedToken(boolean forceRefresh) {
+        return cachedToken(defaultLoginName, defaultPassword, forceRefresh);
+    }
+
+    /** 是否配了救援公司报备账号 */
+    public boolean hasSupplierAccount() {
+        return supplierLoginName != null && !supplierLoginName.isBlank()
+                && supplierPassword != null && !supplierPassword.isBlank();
+    }
+
+    /** 救援公司报备账号名（未配置为空串），用于失败说明 */
+    public String supplierLoginName() {
+        return hasSupplierAccount() ? supplierLoginName : "";
+    }
+
+    /** 救援公司报备账号的 token（缓存优先）；未配置或登录失败返回 null */
+    public String getSupplierToken(boolean forceRefresh) {
+        return hasSupplierAccount() ? cachedToken(supplierLoginName, supplierPassword, forceRefresh) : null;
+    }
+
+    private String cachedToken(String loginName, String password, boolean forceRefresh) {
         if (!forceRefresh) {
-            CachedLogin cached = tokenCache.get(defaultLoginName);
+            CachedLogin cached = tokenCache.get(loginName);
             if (cached != null && System.currentTimeMillis() - cached.cachedAtMillis < tokenTtlMinutes * 60_000L) {
                 Object token = cached.result.get("token");
                 if (token != null) return String.valueOf(token);
             }
         }
-        ApiResponse<Map<String, Object>> resp = doLogin(defaultLoginName, defaultPassword);
+        ApiResponse<Map<String, Object>> resp = doLogin(loginName, password);
         if (resp == null || resp.getData() == null) return null;
         Object token = resp.getData().get("token");
         return token == null ? null : String.valueOf(token);
