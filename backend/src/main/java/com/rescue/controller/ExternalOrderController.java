@@ -157,6 +157,9 @@ public class ExternalOrderController {
             if (respBody == null) return ApiResponse.fail("外部接口无响应");
             Object retCode = respBody.get("retCode");
             if (!isRetCodeSuccess(retCode)) {
+                log.warn("Create order rejected: retCode={} retMsg={} org={} category={} county={} vehNo={}",
+                        retCode, respBody.get("retMsg"), body.get("caseFromOrgId"), body.get("rescueCategory"),
+                        body.get("rescueCountyCode"), body.get("vehNo"));
                 return ApiResponse.fail(respBody.getOrDefault("retMsg", "创建失败").toString());
             }
             // addOrderForDidi 无 detail 字段，生成的订单号 caseId/workId 在返回顶层，故整体回传
