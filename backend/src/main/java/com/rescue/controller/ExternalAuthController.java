@@ -13,7 +13,9 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
@@ -54,6 +56,14 @@ public class ExternalAuthController {
     private String supplierLoginName;
     @Value("${external.rescue.supplier-auth.password:}")
     private String supplierPassword;
+
+    /**
+     * 其它救援公司的调度账号（多任务预派单用）：`账号:密码`，多个用分号隔开。
+     * 平台的预派单接单只认被预派公司自己的调度账号，所以每家要报的公司都得有一个。
+     * 不用写机构编号——登录返回的 `user.acctOrg.id` 就是。上面的报备账号也算一个。
+     */
+    @Value("${external.rescue.supplier-accounts:}")
+    private String extraSupplierAccounts;
 
     /** token 缓存有效期（分钟）；token 为不透明字符串、响应无过期信息，故用保守 TTL，过期后自动重登。 */
     @Value("${external.rescue.auth.token-ttl-minutes:60}")
@@ -162,18 +172,42 @@ public class ExternalAuthController {
         return hasSupplierAccount() ? cachedToken(supplierLoginName, supplierPassword, forceRefresh) : null;
     }
 
-    private String cachedToken(String loginName, String password, boolean forceRefresh) {
+    /** 一个救援公司调度账号 */
+    public record SupplierAccount(String loginName, String password) {
+    }
+
+    /** 全部救援公司调度账号：报备账号在前，再接 {@code supplier-accounts} 里的，按账号名去重 */
+    public List<SupplierAccount> supplierAccounts() {
+        Map<String, SupplierAccount> all = new LinkedHashMap<>();
+        if (hasSupplierAccount()) all.put(supplierLoginName, new SupplierAccount(supplierLoginName, supplierPassword));
+        if (extraSupplierAccounts != null) {
+            for (String entry : extraSupplierAccounts.split(";")) {
+                int i = entry.indexOf(':');
+                if (i <= 0) continue;
+                String name = entry.substring(0, i).trim();
+                String pwd = entry.substring(i + 1).trim();
+                if (!name.isEmpty() && !pwd.isEmpty()) all.putIfAbsent(name, new SupplierAccount(name, pwd));
+            }
+        }
+        return new ArrayList<>(all.values());
+    }
+
+    /** 登录结果（token + user，缓存优先）；登录失败返回 null */
+    public Map<String, Object> cachedLogin(String loginName, String password, boolean forceRefresh) {
         if (!forceRefresh) {
             CachedLogin cached = tokenCache.get(loginName);
-            if (cached != null && System.currentTimeMillis() - cached.cachedAtMillis < tokenTtlMinutes * 60_000L) {
-                Object token = cached.result.get("token");
-                if (token != null) return String.valueOf(token);
+            if (cached != null && System.currentTimeMillis() - cached.cachedAtMillis < tokenTtlMinutes * 60_000L
+                    && cached.result.get("token") != null) {
+                return cached.result;
             }
         }
         ApiResponse<Map<String, Object>> resp = doLogin(loginName, password);
-        if (resp == null || resp.getData() == null) return null;
-        Object token = resp.getData().get("token");
-        return token == null ? null : String.valueOf(token);
+        return resp == null || resp.getData() == null || resp.getData().get("token") == null ? null : resp.getData();
+    }
+
+    private String cachedToken(String loginName, String password, boolean forceRefresh) {
+        Map<String, Object> result = cachedLogin(loginName, password, forceRefresh);
+        return result == null ? null : String.valueOf(result.get("token"));
     }
 
     /**

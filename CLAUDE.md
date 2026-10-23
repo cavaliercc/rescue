@@ -69,7 +69,8 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
               OrderQueryView.vue, SupplierAccountView.vue;
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
-              report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备)
+              report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
+              order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -262,6 +263,24 @@ running before releasing the next one — one technician and five orders simply 
 back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
 technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
 a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+
+### 多任务预派单（MultiPreDispatchView `/order-predispatch`）
+
+就是多订单发起页（`MultiOrderView` 以 `mode="predispatch"` 复用，套一层包装组件是因为 `MainLayout` 的 `<keep-alive>`
+按组件缓存，同一组件挂两个路由会共用实例）：建单 / 导入订单号照旧，表格最后一列换成「预派单」，
+「模拟选中」换成「预派单选中」→ `components/order/PreDispatchDialog.vue`。
+
+平台建单后**自动把订单预派给若干家救援公司**（实测 1069 南京单一次预派 9 家，各有 10 分钟接单窗口），
+名单从 `rms/searchRescuePreAssignInfo` 查；各家调度在截止前**接单**：`rms/modifyRescuePreAssignInfo`
+（`caseId` / `jisId` / `vehId` / `maybeArriveMinutes`），可派的技师 + 车取 `oms/monitorCenter/supplier`
+里 `vehStatus=1` 且绑了技师的车（与平台接单页一致），预计到达时长是字典 `MAYBE_ARRIVE_TIMELEN`（15/30/45/60，70=超过60分钟）。
+后端 `PreDispatchController`（`/api/external/pre-dispatch/accounts|info/{caseId}|vehicles|arrive-options|submit`）。
+
+- **接单只认被预派公司自己的调度账号**（入参里没有公司，公司由 token 决定）：坐席回「您无权操作此订单」；
+  每家只能接一次，再报回「已有调度员接单，不可重复接单」（2026-10-22 实测）。截止时间过了平台仍收。
+- 调度账号 = `supplier-auth` 那个报备账号 + `EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS`（`.env`，`账号:密码;账号:密码`），
+  **不用写机构编号**：登录返回的 `user.acctOrg.id` 就是所属公司。没账号的公司在对话框里只能看（默认隐藏）。
+- 提交成功后再查一次名单，确认这家的 `jisId` 真的写上了才算成功。
 
 ### 模拟报备（ReportSceneView `/report-scene` + 批量任务模拟的「模拟报备」段）
 

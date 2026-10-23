@@ -56,6 +56,10 @@
           <el-icon><Files /></el-icon>
           <template #title>多订单发起</template>
         </el-menu-item>
+        <el-menu-item index="/order-predispatch">
+          <el-icon><Share /></el-icon>
+          <template #title>多任务预派单</template>
+        </el-menu-item>
         <el-menu-item index="/task-single">
           <el-icon><LocationInformation /></el-icon>
           <template #title>单任务模拟</template>

@@ -47,6 +47,12 @@ const router = createRouter({
           component: () => import('@/views/order/MultiOrderView.vue'),
         },
         {
+          path: 'order-predispatch',
+          name: 'MultiPreDispatch',
+          meta: { title: '多任务预派单' },
+          component: () => import('@/views/order/MultiPreDispatchView.vue'),
+        },
+        {
           path: 'order-query',
           name: 'OrderQuery',
           meta: { title: '订单查询' },

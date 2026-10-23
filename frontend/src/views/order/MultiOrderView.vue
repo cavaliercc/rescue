@@ -3,8 +3,8 @@
     <!-- 页头 -->
     <div class="mo-head">
       <div>
-        <span class="rc-eyebrow">SOS ORDER · 批量建单</span>
-        <h2 class="mo-title">多订单发起</h2>
+        <span class="rc-eyebrow">SOS ORDER · {{ isPre ? '批量预派单' : '批量建单' }}</span>
+        <h2 class="mo-title">{{ isPre ? '多任务预派单' : '多订单发起' }}</h2>
       </div>
       <div class="mo-head-right">
         <el-tag v-if="autoToken" type="success" size="small">ESB Token 已获取</el-tag>
@@ -224,6 +224,15 @@
             提交 {{ stat.sendable }} 单
           </el-button>
           <el-button
+            v-if="isPre"
+            type="success" size="small"
+            :disabled="generating || submitting || !selectedRows.length"
+            @click="openPreDialog"
+          >
+            预派单选中 {{ selectedRows.length }} 单
+          </el-button>
+          <el-button
+            v-else
             type="success" size="small"
             :loading="simulating"
             :disabled="generating || submitting || !selectedRows.length"
@@ -242,7 +251,7 @@
         :data="rows" border stripe size="small" style="flex: 1" max-height="480"
         @selection-change="selectedRows = $event"
       >
-        <el-table-column type="selection" width="46" :selectable="canSimulate" />
+        <el-table-column type="selection" width="46" :selectable="isPre ? canPreDispatch : canSimulate" />
         <el-table-column type="index" width="50" />
         <el-table-column prop="vehNo" label="车牌号" width="100" />
         <el-table-column label="车主" width="115" show-overflow-tooltip>
@@ -283,7 +292,21 @@
             <div v-if="row.message" class="mo-sub">{{ row.message }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="模拟" min-width="140">
+        <el-table-column v-if="isPre" label="预派单" min-width="220">
+          <template #default="{ row }">
+            <template v-if="row.caseId && preResults[row.caseId]?.length">
+              <div v-for="e in preResults[row.caseId]" :key="e.orgId" class="mo-sub">
+                <el-tag size="small" effect="plain" :type="e.status === 'ok' ? 'success' : 'danger'">
+                  {{ e.orgId }}
+                </el-tag>
+                <template v-if="e.status === 'ok'">{{ e.jisName }} · {{ e.vehNo }} · {{ e.minutes }}分钟</template>
+                <span v-else :title="e.message">{{ e.message }}</span>
+              </div>
+            </template>
+            <span v-else class="mo-sub">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-else label="模拟" min-width="140">
           <template #default="{ row }">
             <template v-if="row.simStatus === 'none'">
               <span class="mo-sub">—</span>
@@ -633,6 +656,13 @@
         <el-button type="primary" :loading="simulating" @click="simulateSelected">开始模拟</el-button>
       </template>
     </el-dialog>
+
+    <PreDispatchDialog
+      v-if="isPre"
+      v-model="preDialogVisible"
+      :orders="preOrders"
+      @result="onPreResult"
+    />
   </div>
 </template>
 
@@ -647,6 +677,8 @@ import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constan
 import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
 import { reportCfgApi, type PlatformCategoryNode } from '@/api/reportCfg'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
+import type { PreDispatchEntry } from '@/api/preDispatch'
+import PreDispatchDialog from '@/components/order/PreDispatchDialog.vue'
 import {
   fetchDistrict,
   regeoPoint,
@@ -718,6 +750,12 @@ const COND_KEY = 'multiOrderCond'
 const SIM_KEY = 'multiOrderSim'
 /** 单任务模拟页存的配置，用来给批量模拟参数做默认值 */
 const TASK_FORM_KEY = 'task_form_config'
+
+const props = withDefaults(defineProps<{
+  /** predispatch = 多任务预派单页（MultiPreDispatchView 以此复用本页）：建完单后走预派单而不是 GPS 模拟 */
+  mode?: 'order' | 'predispatch'
+}>(), { mode: 'order' })
+const isPre = computed(() => props.mode === 'predispatch')
 
 const router = useRouter()
 
@@ -1487,6 +1525,34 @@ function canSimulate(row: PreviewRow): boolean {
     !!row.rescueLat &&
     row.simStatus !== 'running'
   )
+}
+
+// ── 多任务预派单（勾选已建好的单，交给 PreDispatchDialog 录各公司的调度时间 / 技师） ──
+
+const preDialogVisible = ref(false)
+const preOrders = ref<Array<{ caseId: string; vehNo: string }>>([])
+/** caseId → 各公司最近一次的预派单结果 */
+const preResults = reactive<Record<string, PreDispatchEntry[]>>({})
+
+function canPreDispatch(row: PreviewRow): boolean {
+  return row.status === 'ok' && !!row.caseId
+}
+
+function openPreDialog() {
+  const targets = selectedRows.value.filter(canPreDispatch)
+  if (!targets.length) {
+    ElMessage.warning('请先勾选已发单成功的订单')
+    return
+  }
+  preOrders.value = targets.map((r) => ({ caseId: r.caseId, vehNo: r.vehNo }))
+  preDialogVisible.value = true
+}
+
+function onPreResult(entry: PreDispatchEntry) {
+  const list = (preResults[entry.caseId] ||= [])
+  const i = list.findIndex((e) => e.orgId === entry.orgId)
+  if (i >= 0) list.splice(i, 1, entry)
+  else list.push(entry)
 }
 
 function openSimDialog() {
