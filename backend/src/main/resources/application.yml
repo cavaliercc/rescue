@@ -25,6 +25,9 @@ app:
     expiration: 86400000
 
 external:
+  # 一体化事故订单发起（openApi/claim/allotOrder）只在内网，地址单独配
+  claim:
+    base-url: ${CLAIM_BASE_URL:http://10.9.131.107:9096}
   rescue:
     base-url: ${EXTERNAL_RESCUE_BASE_URL:https://sos.jsecode.com}
     auth:

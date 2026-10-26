@@ -47,6 +47,12 @@ const router = createRouter({
           component: () => import('@/views/order/MultiOrderView.vue'),
         },
         {
+          path: 'order-claim',
+          name: 'ClaimOrder',
+          meta: { title: '一体化事故订单' },
+          component: () => import('@/views/order/ClaimOrderView.vue'),
+        },
+        {
           path: 'order-predispatch',
           name: 'MultiPreDispatch',
           meta: { title: '多任务预派单' },

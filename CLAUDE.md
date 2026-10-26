@@ -70,7 +70,8 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               OrderQueryView.vue, SupplierAccountView.vue;
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
               report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
-              order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单)
+              order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单),
+              order/ClaimOrderView.vue (/order-claim 一体化事故订单发起)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -110,6 +111,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（大类/二级/场景/客户分支，见「平台报备配置」） |
+| GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
 ### External API Integration
@@ -263,6 +265,22 @@ running before releasing the next one — one technician and five orders simply 
 back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
 technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
 a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+
+### 一体化事故订单发起（ClaimOrderView `/order-claim`）
+
+理赔侧的事故单直接下到订单服务：`POST {CLAIM_BASE_URL}/api/order/openApi/claim/allotOrder`，
+后端 `ClaimOrderController`（`/api/external/claim/allot-order`）原样转发 JSON，不带 token。
+
+- **接口只在内网**（默认 `http://10.9.131.107:9096`，要先 `route add 10.9.0.0 mask 255.255.0.0 192.168.9.200`），
+  公网 `sos.jsecode.com` 上同路径是 404。地址走 `external.claim.base-url` ← `CLAIM_BASE_URL`，
+  后端必须跑在连得到 10.9 网段的机器上；页面打开时调 `/ping` 做 TCP 探测，连不上会提示。
+- 返回格式还没实测，所以后端只要网络通就 `ok` 返回 `{httpStatus, ok, message, caseId, response}`，
+  `ok` 按 `retCode`（`ExternalRetCode`）/ `success` / `code` 推断，原始响应原样给页面看；拿到 `caseId` 会带入单任务模拟。
+- 报文字段与样例一致：大多是字符串，`rescueType` 是数字；坐标叫 `rescueAddrLon/Lat`（不是 `rescueLon/Lat`）；
+  `rescueCategoryExt` = `[{name,type}]`，页面上主项目自动排第一；`fileList` 照样例传 `[{}]`。
+  `caseFromFlag=22` / `caseType=H` / `insuranceCode=02110000` 是样例默认值，含义未确认。
+- 「一键随机」按所选城市随机救援地址（10 km 内 + 逆地理）、拖车类再随机 5~20 km 目的地，报案号/保单号/VIN/车主/查勘员都随机；
+  「导入报文」可以直接粘一份 JSON 带入表单。历史存 `localStorage.claimOrderHistory`。
 
 ### 多任务预派单（MultiPreDispatchView `/order-predispatch`）
 
