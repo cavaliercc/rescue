@@ -380,7 +380,7 @@
     <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px" append-to-body>
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；到达 / 开始后由后端分段上传照片</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
+        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos && sim.autoTechnicianFlow">；到达 / 开始后由后端分段上传照片</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
       </div>
       <el-alert
         v-if="sim.autoTechnicianFlow && !activeTechs.length"
@@ -506,10 +506,10 @@
           </el-col>
           <el-col :span="24">
             <el-form-item label="救援中上传照片">
-              <el-switch v-model="sim.uploadPhotos" />
+              <el-switch v-model="sim.uploadPhotos" :disabled="!sim.autoTechnicianFlow" />
               <span class="mo-hint">
-                按技师 App 的拍照步骤由后端分段上传（带当前 GPS 位置水印）：到达后传到场照片、传完才点开始；
-                开始后传施救/完工照片、传完才点完成。需开自动技师流程
+                按技师 App 的拍照步骤由后端分段上传（带当前 GPS 位置、地址、拍摄时间）：到达后传到场照片、传完才点开始；
+                开始后传施救/完工照片、传完才点完成。<template v-if="!sim.autoTechnicianFlow">需先开自动技师流程</template>
               </span>
             </el-form-item>
           </el-col>
@@ -1711,6 +1711,8 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   if (!points.length) throw new Error('路线采样点为空，请调低速度或间隔')
 
   // 5. 启动 GPS 模拟
+  const autoFlow = sim.autoTechnicianFlow && !!workId
+  const photosArmed = sim.uploadPhotos && autoFlow
   const result = await taskApi.start({
     caseId: row.caseId,
     origin: { address: row.rescueAddress, ...origin },
@@ -1726,8 +1728,9 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
     companyName: sim.companyName || undefined,
     companyId: detail.caseFromOrgId ?? form.caseFromOrgId,
     esbToken: taskToken || undefined,
-    autoTechnicianFlow: sim.autoTechnicianFlow && !!workId,
-    uploadPhotos: sim.uploadPhotos,
+    autoTechnicianFlow: autoFlow,
+    // 照片挂在技师到达 / 开始上，没有自动技师流程（或没取到任务号）就不会传
+    uploadPhotos: photosArmed,
     rescueType: detail.rescueType,
     rescueCategoryName: detail.rescueCategoryName,
     ...reportParamsOf(),
@@ -1745,7 +1748,7 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   row.reportCsIntervene = false
 
   // 照片由后端在到达 / 开始后分段上传，这里只标记该单挂了这个开关
-  row.uploadStatus = sim.uploadPhotos ? 'armed' : 'none'
+  row.uploadStatus = photosArmed ? 'armed' : 'none'
   row.uploadMessage = ''
 }
 
