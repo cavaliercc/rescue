@@ -392,7 +392,7 @@
         <el-row :gutter="16">
           <el-col :span="24">
             <el-form-item label="令牌来源">
-              <el-radio-group v-model="sim.tokenSource" :disabled="techLoading" @change="onTokenSourceChange">
+              <el-radio-group v-model="sim.tokenSource" @change="onTokenSourceChange">
                 <el-radio value="auto">坐席</el-radio>
                 <el-radio value="hu">胡伟技师</el-radio>
                 <el-radio value="chen">陈123456技师</el-radio>
@@ -653,7 +653,7 @@
       </el-form>
       <template #footer>
         <el-button @click="simDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="simulating" @click="simulateSelected">开始模拟</el-button>
+        <el-button type="primary" :loading="simulating" :disabled="techLoading" @click="simulateSelected">开始模拟</el-button>
       </template>
     </el-dialog>
 
@@ -1274,6 +1274,8 @@ const TECH_OPTIONS: Array<{ key: TechKey; label: string }> = [
 
 const techs = reactive<Record<string, Tech>>({})
 const techLoading = ref(false)
+/** 每次切换令牌来源 +1；登录是异步的，只采用最后一次切换的结果，避免旧请求覆盖新选择 */
+let techSeq = 0
 
 /** 当前可用于跑技师流程的身份；外部平台限制一位技师同时只能有一个执行中任务 */
 const activeTechs = computed<Tech[]>(() => {
@@ -1565,10 +1567,10 @@ function openSimDialog() {
   if (sim.tokenSource !== 'auto' && !activeTechs.value.length) onTokenSourceChange()
 }
 
-async function loginTech(key: TechKey): Promise<void> {
+async function loginTech(key: TechKey): Promise<Tech> {
   const res = await taskApi.appLogin(key)
   const user = res.user as Record<string, unknown> | undefined
-  techs[key] = {
+  return {
     key,
     label: TECH_OPTIONS.find((t) => t.key === key)?.label ?? key,
     token: res.token,
@@ -1582,17 +1584,25 @@ async function loginTech(key: TechKey): Promise<void> {
  * 外部平台要求签收人与派单技师一致，两者必须同源。轮转模式下每单各自带一位技师。
  */
 async function onTokenSourceChange() {
+  const seq = ++techSeq
+  const source = sim.tokenSource
   Object.keys(techs).forEach((k) => delete techs[k])
-  if (sim.tokenSource === 'auto') return
+  if (source === 'auto') {
+    techLoading.value = false
+    return
+  }
 
   const keys: TechKey[] =
-    sim.tokenSource === 'rotate' ? TECH_OPTIONS.map((t) => t.key) : [sim.tokenSource]
+    source === 'rotate' ? TECH_OPTIONS.map((t) => t.key) : [source]
 
   techLoading.value = true
   try {
-    for (const key of keys) await loginTech(key)
-    if (sim.tokenSource !== 'rotate') {
-      const tech = techs[sim.tokenSource]
+    const fetched: Tech[] = []
+    for (const key of keys) fetched.push(await loginTech(key))
+    if (seq !== techSeq) return // 期间又切换过，丢弃这次结果
+    fetched.forEach((t) => { techs[t.key] = t })
+    if (source !== 'rotate') {
+      const tech = techs[source]
       if (tech.jisId) sim.jisId = tech.jisId
       if (tech.jisName) sim.jisName = tech.jisName
       ElMessage.success(`技师 Token 已获取，技师ID/姓名已同步为 ${tech.jisName || tech.jisId}`)
@@ -1600,10 +1610,11 @@ async function onTokenSourceChange() {
       ElMessage.success(`已获取 ${activeTechs.value.length} 位技师的 Token，将按单轮流分配`)
     }
   } catch {
+    if (seq !== techSeq) return
     Object.keys(techs).forEach((k) => delete techs[k])
     ElMessage.error('技师 Token 获取失败')
   } finally {
-    techLoading.value = false
+    if (seq === techSeq) techLoading.value = false
   }
 }
 

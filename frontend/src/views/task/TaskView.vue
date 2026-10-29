@@ -45,7 +45,7 @@
         </div>
         <div class="flex items-center gap-3">
           <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">调用身份：</span>
-          <el-radio-group v-model="tokenSource" @change="saveTokenSource">
+          <el-radio-group v-model="tokenSource" @change="onTokenSourceChange">
             <el-radio value="auto">自动 ESB</el-radio>
             <el-radio value="hu">胡伟技师</el-radio>
             <el-radio value="chen">陈123456技师</el-radio>
@@ -627,9 +627,12 @@ async function fetchTech(key: TechKey) {
     state.token = res.token
     state.hint = `${spec.label}技师登录成功`
     const user = res.user as { acctId?: string | number; realName?: string } | undefined
-    if (user?.acctId) form.jisId = String(user.acctId)
-    if (user?.realName) form.jisName = String(user.realName)
-    if (user?.acctId || user?.realName) ElMessage.success('已自动填入技师ID与姓名')
+    // 登录期间若已切到另一位技师，别用这位的ID/姓名覆盖——签收人必须与派单技师一致
+    if (tokenSource.value === key || tokenSource.value === 'auto') {
+      if (user?.acctId) form.jisId = String(user.acctId)
+      if (user?.realName) form.jisName = String(user.realName)
+      if (user?.acctId || user?.realName) ElMessage.success('已自动填入技师ID与姓名')
+    }
   } catch (e: unknown) {
     state.token = ''
     state.hint = e instanceof Error ? e.message : '获取失败'
@@ -655,6 +658,12 @@ async function copyTech(key: TechKey) {
 type TokenSource = 'auto' | 'hu' | 'chen'
 const tokenSource = ref<TokenSource>((localStorage.getItem('token_source') as TokenSource) || 'auto')
 function saveTokenSource() { localStorage.setItem('token_source', tokenSource.value) }
+/** 切到某位技师就立即登录取 token，并同步技师ID/姓名 */
+function onTokenSourceChange() {
+  saveTokenSource()
+  const key = tokenSource.value
+  if ((key === 'hu' || key === 'chen') && !techState[key].loading) fetchTech(key)
+}
 const activeToken = computed(() => {
   if (tokenSource.value === 'hu' || tokenSource.value === 'chen') return techState[tokenSource.value].token
   return esbToken.value
@@ -663,6 +672,9 @@ const activeToken = computed(() => {
 onMounted(() => {
   if (!esbToken.value) fetchToken()
   else tokenHint.value = '已从本地缓存恢复'
+  // 上次选的是技师：刷新页面后技师 token 不在内存里，自动重新获取
+  const key = tokenSource.value
+  if (key === 'hu' || key === 'chen') fetchTech(key)
 })
 
 // ── Order query ───────────────────────────────────────────────────────────────
