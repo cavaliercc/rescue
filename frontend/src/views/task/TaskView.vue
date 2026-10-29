@@ -671,6 +671,38 @@ const querying = ref(false)
 const orderSummary = ref<OrderDetail | null>(null)
 const fetchingTaskId = ref(false)
 
+/** 订单在平台上的任务号（workId）列表，第一个是当前的 */
+async function lookupWorkIds(caseId: string): Promise<string[]> {
+  const res = await taskApi.queryTaskListByCaseId(caseId, activeToken.value || undefined)
+  const list = Array.isArray(res) ? res : (res as any)?.list ?? (res as any)?.records ?? (res as any)?.data ?? []
+  return (Array.isArray(list) ? list : [])
+    .map((t: any) => t?.rescueTaskId ?? t?.taskId ?? t?.workId ?? t?.id)
+    .filter((id: unknown) => id != null && id !== '')
+    .map(String)
+}
+
+/**
+ * 启动前核对任务号是否属于这张订单。表单里的任务号会存进 localStorage，换了订单号却没重查时
+ * 会带着上一单的任务号启动，平台对 jis* 一律回「任务状态已变更，请刷新列表」，整单卡死。
+ * 对不上就换成这单自己的任务号；查询失败不拦启动，只提示。
+ */
+async function ensureWorkIdMatchesCase(caseId: string) {
+  let ids: string[]
+  try {
+    ids = await lookupWorkIds(caseId)
+  } catch (e) {
+    ElMessage.warning(`未能核对任务号（${(e as Error).message}），按表单里的任务号启动`)
+    return
+  }
+  if (!ids.length) return
+  const current = form.taskId.trim()
+  if (current && ids.includes(current)) return
+  form.taskId = ids[0]
+  ElMessage.warning(current
+    ? `任务号 ${current} 不属于订单 ${caseId}，已改为 ${ids[0]}`
+    : `已自动填入任务号 ${ids[0]}`)
+}
+
 // 任务号：按订单号查任务列表，自动填入任务号(workId)
 async function autoFetchTaskId() {
   if (!form.caseId.trim()) { ElMessage.warning('请先输入订单号'); return }
@@ -922,6 +954,12 @@ async function startTask() {
   if (!valid) return
   if (!form.originCoord || !form.destCoord) {
     ElMessage.warning('请先完成起终点地理编码')
+    return
+  }
+  form.caseId = form.caseId.trim()
+  await ensureWorkIdMatchesCase(form.caseId)
+  if (form.autoTechnicianFlow && !form.taskId.trim()) {
+    ElMessage.warning('自动技师流程需要任务号，这张订单在平台上还没有任务（可能尚未调度技师）')
     return
   }
   if (routePoints.value.length === 0) {
