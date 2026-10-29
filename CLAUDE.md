@@ -137,7 +137,18 @@ project actually dispatched, see `realRescueCategory` above) and passes the cate
 A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
 For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
 
-Two callers: `POST /api/external/caseFile/autoUpload` (manual, from 单任务模拟) and `TaskService.triggerComplete` when the task was started with `uploadPhotos=true` — the latter runs on `CaseFileService`'s own 2-thread executor so a 30 s upload never blocks the report scheduler. **Timing matters**: uploading the completion photo set while the case is only 技师已签收 has been observed to make the platform treat the case as complete and skip 到达/开始, so photos must go up *after* jisComplete, never during the run.
+The manual `POST /api/external/caseFile/autoUpload` (单任务模拟's 自动上传照片 button) still uses the old `caseFile/uploadImage` all-at-once path.
+
+**救援中分步上传**（`uploadPhotos=true` + 自动技师流程，`CaseFileService.uploadStepPhotosAsync`）follows the technician App
+(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep` — step 2 = 到场照 (现场照/人车合影/行驶证), step 3…N =
+施救/完工照 (背车上下车/门头照/确认书, 搭电照…). jisSign → step 1, jisArrive → step 2, jisStart → steps ≥3, and
+`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done** (App: 拍完才能点开始/救援完成).
+If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
+Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
+(`gpsType=gcj02`), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
+Progress is exposed as `photoMessage` in task status (in memory only). Verified 2026-10-29 on 2610292700008 (拖车, 3+4 photos,
+ended 36 已完成); uploading step-2 photos at 供应商已调度 did not change the case status. Note the test platform returns the
+image pixel-identical — no watermark is actually drawn, so `photo/` assets keep their original watermark.
 
 `ExternalAuthController` (`/api/external/auth/*`) is a **server-side auto-login proxy** so the frontend rarely needs to hand-enter a token:
 - `POST /login` runs the external 3-step operator login (fetchVerifyCode → getPublicKey → `v2/login` with the password SM2-encrypted by `Sm2Util.encryptC1C3C2`) and caches the result per `loginName` for `token-ttl-minutes` (default 60). `POST /refresh` (or `forceRefresh=true`) forces a re-login. Verify code is fixed (`1234` in test).
@@ -156,7 +167,7 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 - **Persistence & restart**: `start`/`pause`/`resume`/`stop` and every report tick write status + `currentPointIndex` + serialized `logsJson`/`routePointsJson` to `rescue_task`. On boot, `@PostConstruct init()` reloads all rows with `status='running'` and reschedules them, so tasks survive a restart.
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
 - **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.
-- **Photo upload after completion**: `uploadPhotos=true` (column `rescue_task.upload_photos`) makes `triggerComplete` hand the case to `CaseFileService` once jisComplete succeeds. Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
+- **Photo upload during the rescue**: `uploadPhotos=true` (column `rescue_task.upload_photos`) uploads each step's photos after jisSign/jisArrive/jisStart and gates the next jis* on them (see 救援中分步上传). Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
 
 ### RescueCase Status Codes
 
@@ -230,10 +241,9 @@ be ticked in the table and run through the same flow `TaskView.vue` does one-at-
 (令牌来源 / 救援机构ID / 调度项目 / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 随机终点里程 / 自动技师流程),
 then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus < 22`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
-→ `POST /api/task/start` (carrying `uploadPhotos` from the 完成后上传照片 switch, on by default). The photos
-themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
-and the case is never completed early by an out-of-order upload. The row just shows a 完成后传照片 marker; the
-upload's outcome shows up in the backend log (`[photo] …`). `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
+→ `POST /api/task/start` (carrying `uploadPhotos` from the 救援中上传照片 switch, on by default). The photos
+themselves are **not** uploaded by the page: the backend uploads them step by step after 到达/开始 (see 救援中分步上传).
+The row shows a 过程中传照片 marker plus the task's `photoMessage`. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
 The 模拟 column shows 准备中/模拟中/启动失败 + taskId, and once a batch has started, the page polls
 `/api/task/status/all` every 5 s (stopping as soon as nothing is running) to light up 签收/到达/开始/完成 per
 row alongside the task state and progress. That matters because the technician steps fire asynchronously in the

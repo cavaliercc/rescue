@@ -65,6 +65,9 @@ export interface TaskStatus {
   arrived?: boolean
   started?: boolean
   completed?: boolean
+  /** 救援过程中分步传照片：是否开启 + 当前进度（「到场照片 3/3 张已传」等） */
+  uploadPhotos?: boolean
+  photoMessage?: string
   reportEnabled?: boolean
   reportMessage?: string
   reportDone?: boolean

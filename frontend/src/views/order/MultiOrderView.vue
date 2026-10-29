@@ -380,7 +380,7 @@
     <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px" append-to-body>
       <div class="mo-sim-tip">
         将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；照片等技师流程跑完后由后端补传</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
+        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos">；到达 / 开始后由后端分段上传照片</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
       </div>
       <el-alert
         v-if="sim.autoTechnicianFlow && !activeTechs.length"
@@ -505,11 +505,11 @@
             </el-form-item>
           </el-col>
           <el-col :span="24">
-            <el-form-item label="完成后上传照片">
+            <el-form-item label="救援中上传照片">
               <el-switch v-model="sim.uploadPhotos" />
               <span class="mo-hint">
-                由后端在技师流程跑完（jisComplete 成功）后自动上传必传现场照片，不占用发单节奏；
-                提前上传会让平台按完成处理，跳过到达/开始
+                按技师 App 的拍照步骤由后端分段上传（带当前 GPS 位置水印）：到达后传到场照片、传完才点开始；
+                开始后传施救/完工照片、传完才点完成。需开自动技师流程
               </span>
             </el-form-item>
           </el-col>
@@ -701,7 +701,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 type RowStatus = 'pending' | 'sending' | 'ok' | 'fail'
 /** 模拟状态：未开始 / 准备中（派单调度规划）/ 已启动 / 启动失败 */
 type SimStatus = 'none' | 'preparing' | 'running' | 'failed'
-/** 照片：none=不传，armed=已随任务挂上，等技师流程跑完由后端上传 */
+/** 照片：none=不传，armed=已随任务挂上，到达 / 开始后由后端分段上传 */
 type UploadStatus = 'none' | 'armed'
 
 interface PreviewRow {
@@ -1744,7 +1744,7 @@ async function simulateRow(row: PreviewRow, tech: Tech | null) {
   row.reportCustomerNotified = false
   row.reportCsIntervene = false
 
-  // 照片由后端在 jisComplete 成功后自己上传，这里只标记该单挂了这个开关
+  // 照片由后端在到达 / 开始后分段上传，这里只标记该单挂了这个开关
   row.uploadStatus = sim.uploadPhotos ? 'armed' : 'none'
   row.uploadMessage = ''
 }
@@ -1949,6 +1949,7 @@ async function pollSimStatus() {
         started: !!status.started,
         completed: !!status.completed,
       }
+      if (status.photoMessage) row.uploadMessage = status.photoMessage
       row.reportEnabled = !!status.reportEnabled
       row.reportMessage = status.reportMessage ?? ''
       row.reportDone = !!status.reportDone
@@ -1976,7 +1977,7 @@ function taskStateText(state: TaskState | '') {
 }
 
 function uploadText(status: UploadStatus) {
-  return status === 'armed' ? '完成后传照片' : ''
+  return status === 'armed' ? '过程中传照片' : ''
 }
 
 function simText(status: SimStatus) {

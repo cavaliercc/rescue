@@ -260,6 +260,16 @@
             />
             <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-3">随 GPS 进度自动触发签收/到达/开始/完成</span>
           </el-form-item>
+
+          <el-form-item label="救援中上传照片">
+            <el-switch
+              v-model="form.uploadPhotos"
+              :disabled="!isIdle || !form.autoTechnicianFlow"
+              active-text="开启"
+              inactive-text="关闭"
+            />
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-3">到达后传到场照、开始后传施救照，带 GPS 水印；传完才点下一步</span>
+          </el-form-item>
         </el-form>
 
         <!-- 操作按钮 -->
@@ -473,6 +483,9 @@
                 <el-icon v-if="taskStatus.completed" class="mr-1"><CircleCheck /></el-icon>
                 完成
               </el-tag>
+            </div>
+            <div v-if="taskStatus.uploadPhotos" class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+              照片：{{ taskStatus.photoMessage || '等待到达后上传' }}
             </div>
           </div>
         </el-card>
@@ -757,6 +770,7 @@ const form = reactive({
   rescueOrgId: savedConfig.rescueOrgId ?? '',
   estArrDur: savedConfig.estArrDur ?? 20,
   autoTechnicianFlow: true,
+  uploadPhotos: savedConfig.uploadPhotos ?? true,
 })
 
 watch(
@@ -771,6 +785,7 @@ watch(
     companyId: form.companyId,
     rescueOrgId: form.rescueOrgId,
     estArrDur: form.estArrDur,
+    uploadPhotos: form.uploadPhotos,
   }),
   (val) => localStorage.setItem(FORM_STORAGE_KEY, JSON.stringify(val)),
   { deep: true },
@@ -932,6 +947,7 @@ async function startTask() {
       companyId: form.companyId ? parseInt(form.companyId) : undefined,
       esbToken: activeToken.value || undefined,
       autoTechnicianFlow: form.autoTechnicianFlow,
+      uploadPhotos: form.autoTechnicianFlow && form.uploadPhotos,
     })
     // Initialize taskStatus with the returned taskId so polling queries the correct task
     taskStatus.value = { taskId: result.taskId } as any

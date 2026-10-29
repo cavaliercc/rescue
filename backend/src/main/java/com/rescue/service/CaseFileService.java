@@ -155,6 +155,154 @@ public class CaseFileService {
         return "成功上传 " + successCount + " / " + totalRequired + " 张必传照片";
     }
 
+    // ── 救援过程中按步骤上传（技师 App 的拍照节奏）────────────────────────────
+
+    /** 拍照时的位置，取任务当前的 GPS 点（高德 GCJ-02） */
+    public record PhotoSpot(String lon, String lat) {}
+
+    /** 一次分步上传的参数 */
+    public record StepUpload(String caseId, String workId, String token, String jisName,
+                             int minStep, int maxStep, String stageLabel) {}
+
+    /**
+     * 后台上传 stepIdx 落在 [minStep, maxStep] 之间的必拍照片，走 H5 的
+     * caseFile/uploadImageAndDrawWatermark（带经纬度 / 地址 / 拍摄时间，平台打水印）。
+     * 技师 App 里：到达后拍第 2 步才能点「开始」，开始后逐步拍第 3…N 步才能点「救援完成」，
+     * TaskService 用返回的 Future 卡住下一个技师动作。
+     *
+     * @param spot     每张照片上传前取一次当前位置
+     * @param progress 进度说明回调（「到场照片 2/3」之类），给任务状态展示
+     */
+    public java.util.concurrent.Future<?> uploadStepPhotosAsync(StepUpload req,
+                                                                 java.util.function.Supplier<PhotoSpot> spot,
+                                                                 java.util.function.Consumer<String> progress) {
+        return uploadExecutor.submit(() -> {
+            try {
+                String result = uploadStepPhotos(req, spot, progress);
+                progress.accept(result);
+                log.info("[photo] {} caseId={}", result, req.caseId());
+            } catch (Exception e) {
+                progress.accept(req.stageLabel() + "上传失败：" + e.getMessage());
+                log.error("[photo] {}上传失败 caseId={}: {}", req.stageLabel(), req.caseId(), e.getMessage());
+            }
+        });
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private String uploadStepPhotos(StepUpload req, java.util.function.Supplier<PhotoSpot> spot,
+                                    java.util.function.Consumer<String> progress) {
+        String operatorToken = externalAuthController.getCachedToken();
+        String queryToken = operatorToken != null && !operatorToken.isBlank() ? operatorToken : req.token();
+        String uploadToken = req.token() != null && !req.token().isBlank() ? req.token() : operatorToken;
+        if (uploadToken == null || uploadToken.isBlank()) {
+            throw new IllegalStateException("没有可用的 token");
+        }
+
+        CaseInfo caseInfo = queryCaseInfo(req.caseId(), queryToken);
+        List<Map<String, Object>> todo = new ArrayList<>();
+        for (Map<String, Object> c : querySampleImageConfig(caseInfo.rescueCategory(), queryToken)) {
+            if (!"1".equals(String.valueOf(c.get("requiredFlag")))) continue;
+            int step = toInt(c.get("stepIdx"), -1);
+            if (step >= req.minStep() && step <= req.maxStep()) todo.add(c);
+        }
+        todo.sort((a, b) -> Integer.compare(toInt(a.get("stepIdx"), 0), toInt(b.get("stepIdx"), 0)));
+        if (todo.isEmpty()) {
+            return req.stageLabel() + "：救援项目 " + caseInfo.rescueCategory() + " 这一步没有必拍照片";
+        }
+
+        File[] photos = new File(photoDir).listFiles(File::isFile);
+        if (photos == null || photos.length == 0) {
+            throw new IllegalStateException("服务端没有找到可用的照片 (目录: " + photoDir + ")");
+        }
+
+        Random random = new Random();
+        int ok = 0;
+        List<String> failed = new ArrayList<>();
+        for (int i = 0; i < todo.size(); i++) {
+            Map<String, Object> c = todo.get(i);
+            String label = String.valueOf(c.get("pictureLabel"));
+            progress.accept(req.stageLabel() + "上传中 " + (i + 1) + "/" + todo.size() + "：" + label);
+            try {
+                Thread.sleep(UPLOAD_GAP_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            PhotoSpot at = spot.get();
+            try {
+                MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+                body.add("imgFile", new FileSystemResource(photos[random.nextInt(photos.length)]));
+                body.add("openId", "H5");
+                body.add("caseId", req.caseId());
+                body.add("taskId", req.workId());
+                body.add("caseFromOrgId", caseInfo.caseFromOrgId());
+                body.add("lon", at.lon());
+                body.add("lat", at.lat());
+                body.add("addr", queryAddress(at, queryToken));
+                body.add("gpsType", GPS_TYPE);
+                body.add("fileType", String.valueOf(c.get("pictureType")));
+                body.add("fileTypeDesc", label);
+                body.add("jisName", req.jisName() == null ? "" : req.jisName());
+                body.add("jisPhone", "");
+                body.add("fileTime", java.time.LocalDateTime.now().format(FILE_TIME));
+                if (c.get("thirdImgType") != null) body.add("thirdImgType", String.valueOf(c.get("thirdImgType")));
+
+                HttpHeaders headers = new HttpHeaders();
+                headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+                headers.set("esb-token", uploadToken);
+                // 平台按来源端校验，缺这个头直接回「Missing request header 'from-where'」；值照抄技师 H5
+                headers.set("from-where", "didisosJisH5");
+                ResponseEntity<Map> resp = restTemplate.exchange(
+                        baseUrl + "/api/oms/caseFile/uploadImageAndDrawWatermark",
+                        HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+                Map<String, Object> rb = resp.getBody();
+                if (rb != null && isRetCodeSuccess(rb.get("retCode"))) {
+                    ok++;
+                    log.info("[photo] {} {}({}) 已上传 caseId={} @{},{}",
+                            req.stageLabel(), label, c.get("pictureType"), req.caseId(), at.lon(), at.lat());
+                } else {
+                    failed.add(label);
+                    log.warn("[photo] {}({}) 上传被拒 caseId={}: {}", label, c.get("pictureType"), req.caseId(), rb);
+                }
+            } catch (Exception e) {
+                failed.add(label);
+                log.error("[photo] {}({}) 上传异常 caseId={}: {}", label, c.get("pictureType"), req.caseId(), e.getMessage());
+            }
+        }
+        String result = req.stageLabel() + " " + ok + "/" + todo.size() + " 张已传";
+        return failed.isEmpty() ? result : result + "，失败：" + String.join("、", failed);
+    }
+
+    private static final String GPS_TYPE = "gcj02";
+    private static final java.time.format.DateTimeFormatter FILE_TIME =
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    /** 水印上的地址，与 H5 一样用平台的逆地理接口；失败就留空，不影响上传 */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private String queryAddress(PhotoSpot at, String token) {
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("esb-token", token);
+            ResponseEntity<Map> resp = restTemplate.exchange(
+                    baseUrl + "/api/oms/caseFile/getAddressByLonLat?lat={lat}&lon={lon}&gpsType={t}",
+                    HttpMethod.GET, new HttpEntity<>(headers), Map.class, at.lat(), at.lon(), GPS_TYPE);
+            Object addr = resp.getBody() == null ? null : resp.getBody().get("address");
+            return addr == null ? "" : String.valueOf(addr);
+        } catch (Exception e) {
+            log.warn("[photo] 逆地理失败 {},{}: {}", at.lon(), at.lat(), e.getMessage());
+            return "";
+        }
+    }
+
+    private static int toInt(Object v, int def) {
+        if (v == null) return def;
+        try {
+            return Integer.parseInt(String.valueOf(v));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
     /** 上传照片要用到的订单信息：归属机构 + 当前（即调度后的）救援项目 */
     private record CaseInfo(String caseFromOrgId, String rescueCategory) {}
 

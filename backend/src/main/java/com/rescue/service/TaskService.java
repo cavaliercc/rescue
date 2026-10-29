@@ -65,6 +65,9 @@ public class TaskService {
         private Long reportRecordId;
         /** 同步到平台的结果（「已提交…」/「失败…」），没开同步就是空 */
         private String reportPlatformResult;
+        /** 救援过程中按步骤传照片：是否开启 + 当前进度说明（只在内存里，重启后为空） */
+        private boolean uploadPhotos;
+        private String photoMessage;
     }
 
     @Data
@@ -105,6 +108,11 @@ public class TaskService {
         private ScheduledFuture<?> future;
         private TaskState state;
         private ReportLog lastLog;
+        /** 最近一次分步传照片的后台任务；没传完之前不触发下一个技师动作 */
+        private volatile Future<?> photoJob;
+        private volatile String photoMessage;
+        /** 路线跑完、还在等照片 / 完成时的起始时间 */
+        private Long endWaitSince;
     }
 
     @PostConstruct
@@ -388,8 +396,14 @@ public class TaskService {
         int idx = entity.getCurrentPointIndex();
         
         if (idx >= ctx.getPoints().size()) {
-            ctx.setState(TaskState.completed);
-            updateTaskStatusInDb(ctx);
+            // 路线已跑完，只剩照片 / 技师完成没走完
+            advanceTechnicianFlow(ctx, 1.0);
+            if (waitingForPhotos(ctx)) {
+                scheduleNext(ctx);
+            } else {
+                ctx.setState(TaskState.completed);
+                updateTaskStatusInDb(ctx);
+            }
             return;
         }
 
@@ -429,16 +443,12 @@ public class TaskService {
         entity.setCurrentPointIndex(idx + 1);
         entity.setUpdatedAt(LocalDateTime.now());
         
-        if (Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) && !ctx.getPoints().isEmpty()) {
-            double progress = (idx + 1) * 1.0 / ctx.getPoints().size();
-            if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) triggerArrive(ctx);
-            if (progress >= 0.50 && !Boolean.TRUE.equals(entity.getStarted())) triggerStart(ctx);
-            if (progress >= 1.00 && !Boolean.TRUE.equals(entity.getCompleted())) triggerComplete(ctx);
-        }
+        advanceTechnicianFlow(ctx, (idx + 1) * 1.0 / ctx.getPoints().size());
         
         updateTaskProgressInDb(ctx);
 
-        if (ctx.getState() == TaskState.running && entity.getCurrentPointIndex() < ctx.getPoints().size()) {
+        if (ctx.getState() == TaskState.running
+                && (entity.getCurrentPointIndex() < ctx.getPoints().size() || waitingForPhotos(ctx))) {
             scheduleNext(ctx);
         } else if (entity.getCurrentPointIndex() >= ctx.getPoints().size()) {
             ctx.setState(TaskState.completed);
@@ -467,6 +477,7 @@ public class TaskService {
         if (tryWithRetry("jisSign", ctx, () -> externalApi.technicianSign(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setSigned(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 1, 1, "签收照片");
             fireReportIfDue(ctx, "signed");
         }
     }
@@ -475,6 +486,7 @@ public class TaskService {
         if (tryWithRetry("jisArrive", ctx, () -> externalApi.technicianArrive(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setArrived(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 2, 2, "到场照片");
             fireReportIfDue(ctx, "arrived");
         }
     }
@@ -483,6 +495,7 @@ public class TaskService {
         if (tryWithRetry("jisStart", ctx, () -> externalApi.technicianStart(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
             ctx.getEntity().setStarted(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 3, Integer.MAX_VALUE, "施救照片");
             fireReportIfDue(ctx, "started");
         }
     }
@@ -492,12 +505,72 @@ public class TaskService {
         if (tryWithRetry("jisComplete", ctx, () -> externalApi.technicianComplete(entity.getCaseId(), buildAutoActionRequest(ctx), entity.getEsbToken()))) {
             entity.setCompleted(true);
             updateTaskProgressInDb(ctx);
-            // 现场照片必须等技师流程走完再传，提前传会让平台按完成处理，跳过到达/开始
-            if (Boolean.TRUE.equals(entity.getUploadPhotos())) {
-                caseFileService.uploadRequiredPhotosAsync(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken());
-            }
             fireReportIfDue(ctx, "completed");
         }
+    }
+
+    // ── 救援过程中传照片 ─────────────────────────────────────────
+
+    /** 路线跑完后最多再等多久（照片传完 + 技师完成），超时就按已完成收尾 */
+    private static final long END_WAIT_LIMIT_MS = 15 * 60 * 1000L;
+
+    /**
+     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，
+     * 与技师 App 一致：到达后拍完第 2 步才能「开始」，开始后拍完第 3…N 步才能「救援完成」。
+     */
+    private void advanceTechnicianFlow(TaskContext ctx, double progress) {
+        RescueTask entity = ctx.getEntity();
+        if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || ctx.getPoints().isEmpty()) return;
+        if (!photosIdle(ctx)) return;
+        if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
+            triggerArrive(ctx);
+            if (!photosIdle(ctx)) return;
+        }
+        if (progress >= 0.50 && Boolean.TRUE.equals(entity.getArrived()) && !Boolean.TRUE.equals(entity.getStarted())) {
+            triggerStart(ctx);
+            if (!photosIdle(ctx)) return;
+        }
+        if (progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
+            triggerComplete(ctx);
+        }
+    }
+
+    private static boolean photosIdle(TaskContext ctx) {
+        Future<?> job = ctx.getPhotoJob();
+        return job == null || job.isDone();
+    }
+
+    /** 路线已跑完，但照片还在传（或传完还没来得及点完成）——任务先别结束 */
+    private boolean waitingForPhotos(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
+        if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || !Boolean.TRUE.equals(entity.getUploadPhotos())) return false;
+        if (entity.getCurrentPointIndex() < ctx.getPoints().size()) return false;
+        if (Boolean.TRUE.equals(entity.getCompleted())) return false;
+        if (ctx.getEndWaitSince() == null) ctx.setEndWaitSince(System.currentTimeMillis());
+        if (System.currentTimeMillis() - ctx.getEndWaitSince() > END_WAIT_LIMIT_MS) {
+            log.warn("[photo] 任务 {} 跑完后等照片/完成超时，按已完成收尾", entity.getTaskId());
+            return false;
+        }
+        // 照片传完后的那一拍会先 advanceTechnicianFlow 去点开始 / 完成，再来这里判断，所以只需等照片
+        return !photosIdle(ctx);
+    }
+
+    private void startStepPhotos(TaskContext ctx, int minStep, int maxStep, String label) {
+        RescueTask entity = ctx.getEntity();
+        if (!Boolean.TRUE.equals(entity.getUploadPhotos()) || entity.getWorkId() == null) return;
+        ctx.setPhotoMessage(label + "准备上传");
+        ctx.setPhotoJob(caseFileService.uploadStepPhotosAsync(
+                new CaseFileService.StepUpload(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken(),
+                        entity.getJisName(), minStep, maxStep, label),
+                () -> currentSpot(ctx),
+                ctx::setPhotoMessage));
+    }
+
+    private CaseFileService.PhotoSpot currentSpot(TaskContext ctx) {
+        List<RoutePoint> pts = ctx.getPoints();
+        int idx = Math.min(Math.max(0, ctx.getEntity().getCurrentPointIndex() - 1), pts.size() - 1);
+        RoutePoint p = pts.get(idx);
+        return new CaseFileService.PhotoSpot(p.getLon(), p.getLat());
     }
 
     // ── 模拟报备 ─────────────────────────────────────────────────
@@ -639,6 +712,8 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        s.setUploadPhotos(Boolean.TRUE.equals(entity.getUploadPhotos()));
+        s.setPhotoMessage(ctx.getPhotoMessage());
         fillReportStatus(s, entity);
         return s;
     }
