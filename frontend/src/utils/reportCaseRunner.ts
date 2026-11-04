@@ -342,8 +342,8 @@ export async function simulateReport(body: {
 
 /** 平台报备提交树上的一个场景（已按客户 + 服务类型算好），带第一条客户分支的录入类型 */
 export interface PlatformSceneItem {
+  /** 平台分类（平台只有 分类 → 场景 两级） */
   first: string
-  second: string
   scene: string
   typeInCategory: number
   typeDesc: string
@@ -356,16 +356,14 @@ export async function platformScenes(companyId: number, rescueType: number): Pro
     'get', `/api/external/report-cfg/app/categories?companyId=${companyId}&rescueType=${rescueType}`,
   )
   const out: PlatformSceneItem[] = []
-  for (const l1 of res?.list ?? []) {
-    for (const l2 of l1.children ?? []) {
-      for (const sc of l2.children ?? []) {
-        const b = sc.detailList?.[0]
-        out.push({
-          first: l1.categoryName, second: l2.categoryName, scene: sc.categoryName,
-          typeInCategory: b?.typeInCategory ?? -1,
-          typeDesc: b?.typeInCategoryDesc ?? (b ? String(b.typeInCategory) : '无客户分支'),
-        })
-      }
+  for (const cat of res?.list ?? []) {
+    for (const sc of cat.children ?? []) {
+      const b = sc.detailList?.[0]
+      out.push({
+        first: cat.categoryName, scene: sc.categoryName,
+        typeInCategory: b?.typeInCategory ?? -1,
+        typeDesc: b?.typeInCategoryDesc ?? (b ? String(b.typeInCategory) : '无客户分支'),
+      })
     }
   }
   return out
@@ -374,7 +372,7 @@ export async function platformScenes(companyId: number, rescueType: number): Pro
 /** 不经本地场景直接往平台提交一条问题报备，返回平台结果说明 */
 export async function platformSubmit(body: {
   caseId: string; companyId: number; rescueType: number
-  firstName: string; secondName: string; sceneName: string; remark?: string
+  firstName: string; sceneName: string; remark?: string
 }): Promise<string> {
   return call<string>('post', '/api/report/platform-submit', body, undefined, 180000)
 }

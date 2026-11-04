@@ -71,7 +71,7 @@
       <el-table v-if="r.items.length" :data="r.items" size="small">
         <el-table-column type="index" width="44" />
         <el-table-column label="场景路径" min-width="320">
-          <template #default="{ row }">{{ row.first }} / {{ row.second }} / {{ row.scene }}</template>
+          <template #default="{ row }">{{ row.first }} / {{ row.scene }}</template>
         </el-table-column>
         <el-table-column prop="typeDesc" label="录入类型" width="100" />
         <el-table-column label="平台" width="110">
@@ -136,8 +136,8 @@ const runs = ref<Run[]>([])
 const orgNum = computed(() => Number(orgId.value))
 const validOrg = computed(() => Number.isInteger(orgNum.value) && orgNum.value > 0)
 
-const keyOf = (s: PlatformSceneItem) => [s.first, s.second, s.scene].join('\u0000')
-const labelOf = (s: PlatformSceneItem) => `${s.first} / ${s.second} / ${s.scene}（${s.typeDesc}）`
+const keyOf = (s: PlatformSceneItem) => [s.first, s.scene].join('\u0000')
+const labelOf = (s: PlatformSceneItem) => `${s.first} / ${s.scene}（${s.typeDesc}）`
 
 onMounted(async () => {
   customersLoading.value = true
@@ -238,7 +238,7 @@ async function run() {
       try {
         item.result = await platformSubmit({
           caseId: order.caseId, companyId: id, rescueType: order.rescueType,
-          firstName: item.first, secondName: item.second, sceneName: item.scene,
+          firstName: item.first, sceneName: item.scene,
           remark: remark.value || undefined,
         })
       } catch (e) {

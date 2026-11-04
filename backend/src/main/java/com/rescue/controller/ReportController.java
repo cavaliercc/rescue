@@ -135,15 +135,15 @@ public class ReportController {
     }
 
     /**
-     * 不经本地场景、直接往平台提交一条问题报备：一级 / 二级 / 场景名取自平台的
+     * 不经本地场景、直接往平台提交一条问题报备：分类 / 场景名取自平台的
      * listCategoryByCompanyIdForApp 树，所以本地没有同名场景也能报。返回值是平台结果说明
      * （「已提交…」/「平台回成功但没查到新记录…」/「失败…」），不写 report_record。
      */
     @PostMapping("/platform-submit")
     public ApiResponse<String> platformSubmit(@RequestBody ProblemReportRecordService.Submission sub) {
         if (sub.getScenePath() == null || sub.getScenePath().isBlank()) {
-            sub.setScenePath(String.join(" / ", String.valueOf(sub.getFirstName()),
-                    String.valueOf(sub.getSecondName()), String.valueOf(sub.getSceneName())));
+            // 平台只有 分类 / 场景 两级，secondName 已不参与匹配
+            sub.setScenePath(String.valueOf(sub.getFirstName()) + " / " + sub.getSceneName());
         }
         return ApiResponse.ok(problemReportRecordService.submit(sub));
     }

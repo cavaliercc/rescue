@@ -2,14 +2,14 @@
   <div class="pc">
     <div class="pc-bar">
       <span class="rc-sub">
-        直连平台 · 大类 → 二级分类 → 场景 → 客户分支，规则都挂在客户分支上；改动即时生效于平台
+        直连平台 · 分类 → 场景 → 客户分支，规则都挂在客户分支上；改动即时生效于平台
       </span>
       <div class="pc-bar-right">
         <el-button size="small" :loading="loadingTree" @click="reload">刷新</el-button>
         <el-button size="small" :loading="generating" @click="openGen">
           <el-icon class="mr-1"><MagicStick /></el-icon>一键生成
         </el-button>
-        <el-button size="small" type="primary" plain :icon="Plus" @click="openAdd('l1')">新增大类</el-button>
+        <el-button size="small" type="primary" plain :icon="Plus" @click="openAdd('cat')">新增分类</el-button>
       </div>
     </div>
 
@@ -17,7 +17,7 @@
       <!-- 左：分类树 -->
       <div class="rc-card pc-tree-card" v-loading="loadingTree">
         <div class="pc-card-head">
-          <div class="rc-panel-title">报备分类 <span class="rc-sub">点二级分类看场景</span></div>
+          <div class="rc-panel-title">报备分类 <span class="rc-sub">点分类看场景</span></div>
         </div>
         <el-input v-model="keyword" size="small" clearable placeholder="按名称筛选" />
         <el-tree
@@ -27,16 +27,12 @@
           :props="{ label: 'categoryName' }"
           :filter-node-method="filterNode"
           :expand-on-click-node="false"
-          default-expand-all
           highlight-current
         >
           <template #default="{ data }">
             <div class="pc-node" @click="onNodeClick(data)">
-              <span class="pc-node-name" :class="{ 'pc-node-name--l1': data.categoryLevel === 0 }">
-                {{ data.categoryName }}
-              </span>
+              <span class="pc-node-name">{{ data.categoryName }}</span>
               <span class="pc-node-ops">
-                <el-button v-if="data.categoryLevel === 0" link size="small" type="primary" @click.stop="openAdd('l2', data)">加二级</el-button>
                 <el-button link size="small" @click.stop="openRename(data)">改名</el-button>
                 <el-button link size="small" type="danger" @click.stop="removeCategory(data)">删除</el-button>
               </span>
@@ -51,16 +47,16 @@
         <div class="pc-card-head">
           <div class="rc-panel-title">
             场景与客户分支
-            <span class="rc-sub">{{ currentPath || '选择左侧的二级分类' }}</span>
+            <span class="rc-sub">{{ currentPath || '选择左侧的分类' }}</span>
           </div>
           <el-button
             size="small" type="primary" :icon="Plus"
-            :disabled="!currentL2" @click="openAdd('scene')"
+            :disabled="!currentCat" @click="openAdd('scene')"
           >新增场景</el-button>
         </div>
 
-        <el-empty v-if="!currentL2" description="先在左侧选一个二级分类（大类下面那层）" :image-size="60" />
-        <el-empty v-else-if="!scenes.length && !loadingScenes" description="该二级分类下还没有场景" :image-size="60" />
+        <el-empty v-if="!currentCat" description="先在左侧选一个分类" :image-size="60" />
+        <el-empty v-else-if="!scenes.length && !loadingScenes" description="该分类下还没有场景" :image-size="60" />
 
         <div v-else class="pc-scenes">
           <div v-for="s in scenes" :key="s.categoryId" class="pc-scene">
@@ -138,7 +134,7 @@
     <el-dialog v-model="nameDialog.visible" :title="nameDialog.title" width="420px" append-to-body>
       <el-form label-width="90px">
         <el-form-item label="上级">
-          <span>{{ nameDialog.parentLabel || '（大类，无上级）' }}</span>
+          <span>{{ nameDialog.parentLabel || '（分类，无上级）' }}</span>
         </el-form-item>
         <el-form-item label="名称" required>
           <el-input v-model="nameDialog.name" maxlength="50" show-word-limit @keyup.enter="submitName" />
@@ -216,8 +212,7 @@
 
     <ReportGenDialog
       v-model="genVisible"
-      :l1-name="currentL1?.categoryName ?? ''"
-      :l2-name="currentL2?.categoryName ?? ''"
+      :cat-name="currentCat?.categoryName ?? ''"
       :scene-names="scenes.map((s) => s.categoryName)"
       :local-ready="localReady"
       :submitting="generating"
@@ -252,13 +247,10 @@ const saving = ref(false)
 const keyword = ref('')
 const treeRef = ref()
 
-const currentL1 = ref<PlatformCategoryNode | null>(null)
-const currentL2 = ref<PlatformCategoryNode | null>(null)
+const currentCat = ref<PlatformCategoryNode | null>(null)
 
 const treeData = computed(() => tree.value)
-const currentPath = computed(() =>
-  currentL2.value ? `${currentL1.value?.categoryName ?? ''} / ${currentL2.value.categoryName}` : '',
-)
+const currentPath = computed(() => currentCat.value?.categoryName ?? '')
 
 watch(keyword, (v) => treeRef.value?.filter(v))
 
@@ -286,28 +278,25 @@ async function loadTree() {
   loadingTree.value = true
   try {
     tree.value = await reportCfgApi.categoryTree()
-    // 选中的节点可能已被别处删除 / 改名，按编号重新贴回去
-    const l1 = tree.value.find((c) => c.categoryId === currentL1.value?.categoryId)
-    const l2 = l1?.children?.find((c) => c.categoryId === currentL2.value?.categoryId)
-    currentL1.value = l1 ?? null
-    currentL2.value = l2 ?? null
-    if (!currentL2.value) scenes.value = []
+    // 选中的分类可能已被别处删除 / 改名，按编号重新贴回去
+    currentCat.value = tree.value.find((c) => c.categoryId === currentCat.value?.categoryId) ?? null
+    if (!currentCat.value) scenes.value = []
   } finally {
     loadingTree.value = false
   }
 }
 
 async function loadScenes() {
-  if (!currentL2.value) {
+  if (!currentCat.value) {
     scenes.value = []
     return
   }
-  const categoryId = currentL2.value.categoryId
+  const categoryId = currentCat.value.categoryId
   loadingScenes.value = true
   try {
     const list = await reportCfgApi.sceneTree(categoryId)
     // 请求在途时可能已经切走，丢弃过期响应
-    if (currentL2.value?.categoryId === categoryId) scenes.value = list
+    if (currentCat.value?.categoryId === categoryId) scenes.value = list
   } finally {
     loadingScenes.value = false
   }
@@ -319,12 +308,7 @@ async function reload() {
 }
 
 function onNodeClick(data: PlatformCategoryNode) {
-  if (data.categoryLevel === 0) {
-    currentL1.value = data
-    return
-  }
-  currentL1.value = tree.value.find((c) => c.categoryId === data.parentCategoryId) ?? currentL1.value
-  currentL2.value = data
+  currentCat.value = data
   loadScenes()
 }
 
@@ -340,46 +324,36 @@ const nameDialog = reactive({
   name: '',
 })
 
-function openAdd(level: 'l1' | 'l2' | 'scene', node?: PlatformCategoryNode) {
-  if (level === 'l2' && !node) return
-  if (level === 'scene' && !currentL2.value) return
+function openAdd(level: 'cat' | 'scene') {
+  if (level === 'scene' && !currentCat.value) return
   nameDialog.mode = 'add'
   nameDialog.categoryId = ''
   nameDialog.name = ''
-  if (level === 'l1') {
-    nameDialog.title = '新增大类'
+  if (level === 'cat') {
+    nameDialog.title = '新增分类'
     nameDialog.parentId = ''
     nameDialog.parentLabel = ''
-  } else if (level === 'l2') {
-    nameDialog.title = '新增二级分类'
-    nameDialog.parentId = node!.categoryId
-    nameDialog.parentLabel = node!.categoryName
   } else {
     nameDialog.title = '新增场景'
-    nameDialog.parentId = currentL2.value!.categoryId
+    nameDialog.parentId = currentCat.value!.categoryId
     nameDialog.parentLabel = currentPath.value
   }
   nameDialog.visible = true
 }
 
 function openRename(node: PlatformCategoryNode | PlatformScene) {
+  const isScene = node.categoryLevel === 1
   nameDialog.mode = 'rename'
-  nameDialog.title = node.categoryLevel === 2 ? '场景改名' : node.categoryLevel === 1 ? '二级分类改名' : '大类改名'
+  nameDialog.title = isScene ? '场景改名' : '分类改名'
   nameDialog.categoryId = node.categoryId
   nameDialog.parentId = node.parentCategoryId
-  nameDialog.parentLabel = node.categoryLevel === 0 ? '' : nameOf(node.parentCategoryId)
+  nameDialog.parentLabel = isScene ? nameOf(node.parentCategoryId) : ''
   nameDialog.name = node.categoryName
   nameDialog.visible = true
 }
 
 function nameOf(categoryId: string): string {
-  for (const l1 of tree.value) {
-    if (l1.categoryId === categoryId) return l1.categoryName
-    for (const l2 of l1.children ?? []) {
-      if (l2.categoryId === categoryId) return `${l1.categoryName} / ${l2.categoryName}`
-    }
-  }
-  return ''
+  return tree.value.find((c) => c.categoryId === categoryId)?.categoryName ?? ''
 }
 
 async function submitName() {
@@ -407,10 +381,10 @@ async function submitName() {
 }
 
 async function removeCategory(node: PlatformCategoryNode | PlatformScene) {
-  const what = node.categoryLevel === 2 ? '场景' : node.categoryLevel === 1 ? '二级分类' : '大类'
+  const what = node.categoryLevel === 1 ? '场景' : '分类'
   try {
     await ElMessageBox.confirm(
-      `确定删除平台上的${what}「${node.categoryName}」？其下的子分类与客户分支会一并失效。`,
+      `确定删除平台上的${what}「${node.categoryName}」？其下的场景与客户分支会一并失效。`,
       `删除${what}`, { type: 'warning' },
     )
   } catch {
@@ -418,7 +392,7 @@ async function removeCategory(node: PlatformCategoryNode | PlatformScene) {
   }
   await reportCfgApi.deleteCategory(node.categoryId)
   ElMessage.success('已删除')
-  if (node.categoryId === currentL2.value?.categoryId) currentL2.value = null
+  if (node.categoryId === currentCat.value?.categoryId) currentCat.value = null
   await reload()
 }
 
@@ -546,7 +520,7 @@ const generating = ref(false)
 const localCfg = ref<{ categories: LocalCategory[]; scenes: LocalScene[] }>({ categories: [], scenes: [] })
 const localReady = computed(() => localCfg.value.categories.length > 0)
 
-const LEVEL_LABEL: Record<GenLevel, string> = { l1: '大类', l2: '二级分类', scene: '场景', branch: '客户分支' }
+const LEVEL_LABEL: Record<GenLevel, string> = { cat: '分类', scene: '场景', branch: '客户分支' }
 
 async function loadLocalConfig() {
   try {
@@ -593,24 +567,17 @@ function pickNames(pool: string[], existing: string[], count: number, label: str
   return out
 }
 
-function localL1Names(): string[] {
+/** 本地一级 = 平台分类 */
+function localCatNames(): string[] {
   return localCfg.value.categories.filter((c) => !c.parentId).map((c) => c.name)
 }
 
-function localL2Names(l1Name: string): string[] {
-  const l1 = localCfg.value.categories.find((c) => !c.parentId && c.name === l1Name)
-  const pool = l1
-    ? localCfg.value.categories.filter((c) => c.parentId === l1.id)
-    : localCfg.value.categories.filter((c) => c.parentId)
-  return pool.map((c) => c.name)
-}
-
-function localSceneNames(l2Name: string): string[] {
-  const l2 = localCfg.value.categories.find((c) => c.parentId && c.name === l2Name)
-  const pool = l2
-    ? localCfg.value.scenes.filter((sc) => sc.categoryId === l2.id)
-    : localCfg.value.scenes
-  return pool.map((sc) => sc.name)
+/** 本地某一级下的全部场景（跨它的各个二级；平台没有二级这层），去重 */
+function localSceneNames(catName: string): string[] {
+  const l1 = localCfg.value.categories.find((c) => !c.parentId && c.name === catName)
+  const l2Ids = new Set(localCfg.value.categories.filter((c) => l1 && c.parentId === l1.id).map((c) => c.id))
+  const pool = l1 ? localCfg.value.scenes.filter((sc) => l2Ids.has(sc.categoryId)) : localCfg.value.scenes
+  return [...new Set(pool.map((sc) => sc.name))]
 }
 
 /** 客户分支内容：本地来源时整条规则照搬本地场景（映射见 utils/reportMapper） */
@@ -629,27 +596,18 @@ function branchNamePool(sceneName: string, opts: ReportGenOptions): string[] {
   return [branchNameOfLocal(localCfg.value.scenes.find((sc) => sc.name === sceneName))]
 }
 
-/** 新建分类后按名字把编号捞回来（平台新增不回传编号） */
-async function addCategoryAndFind(parentId: string | null, name: string): Promise<PlatformCategoryNode | null> {
-  await reportCfgApi.addCategory(parentId ? { parentCategoryId: parentId, categoryName: name } : { categoryName: name })
-  tree.value = await reportCfgApi.categoryTree()
-  if (!parentId) return tree.value.find((c) => c.categoryName === name) ?? null
-  return tree.value.find((c) => c.categoryId === parentId)?.children?.find((c) => c.categoryName === name) ?? null
-}
-
 /**
- * 一键生成：选中哪一层就在哪一层下面生成，缺的上级**自动补建**——
- * 选中大类生成二级就直接建，没选中大类先建一个大类；生成场景同理（缺大类 / 二级都会补）。
- * 平台新增不回传编号，所以每建完一层都要重拉一次把编号捞回来。
+ * 一键生成：选中哪个分类就在它下面生成，没选中分类时**自动补建**一个；
+ * 生成客户分支时该分类下没有场景也先补一个。平台新增不回传编号，所以建完都要重拉把编号捞回来。
  */
 async function onGenerate(opts: ReportGenOptions) {
   generating.value = true
   const failed: string[] = []
   let created = 0
   try {
-    // ① 大类：直接建 N 个，不需要上级
-    if (opts.level === 'l1') {
-      for (const n of pickNames(localL1Names(), tree.value.map((c) => c.categoryName), opts.count, '大类', opts)) {
+    // ① 分类：直接建 N 个，不需要上级
+    if (opts.level === 'cat') {
+      for (const n of pickNames(localCatNames(), tree.value.map((c) => c.categoryName), opts.count, '分类', opts)) {
         try {
           await reportCfgApi.addCategory({ categoryName: n })
           created += 1
@@ -661,53 +619,27 @@ async function onGenerate(opts: ReportGenOptions) {
       return
     }
 
-    // ② 其余层级都要有大类：选中的优先，没选中就补一个
-    let l1 = currentL1.value
-    if (!l1) {
-      const name = pickNames(localL1Names(), tree.value.map((c) => c.categoryName), 1, '大类', opts)[0]
-      l1 = await addCategoryAndFind(null, name)
-      if (!l1) {
-        ElMessage.error('自动新建大类失败')
+    // ② 场景 / 客户分支都要有分类：选中的优先，没选中就补一个
+    let cat = currentCat.value
+    if (!cat) {
+      const name = pickNames(localCatNames(), tree.value.map((c) => c.categoryName), 1, '分类', opts)[0]
+      await reportCfgApi.addCategory({ categoryName: name })
+      tree.value = await reportCfgApi.categoryTree()
+      cat = tree.value.find((c) => c.categoryName === name) ?? null
+      if (!cat) {
+        ElMessage.error('自动新建分类失败')
         return
       }
-      ElMessage.info(`已自动新建大类「${name}」`)
-    }
-
-    if (opts.level === 'l2') {
-      const names = pickNames(localL2Names(l1.categoryName), (l1.children ?? []).map((c) => c.categoryName),
-                              opts.count, '二级', opts)
-      for (const n of names) {
-        try {
-          await reportCfgApi.addCategory({ parentCategoryId: l1.categoryId, categoryName: n })
-          created += 1
-        } catch {
-          failed.push(n)
-        }
-      }
-      currentL1.value = l1
-      await loadTree()
-      return
-    }
-
-    // ③ 场景 / 客户分支还要有二级分类
-    let l2 = currentL2.value
-    if (!l2 || l2.parentCategoryId !== l1.categoryId) {
-      const name = pickNames(localL2Names(l1.categoryName), (l1.children ?? []).map((c) => c.categoryName), 1, '二级', opts)[0]
-      l2 = await addCategoryAndFind(l1.categoryId, name)
-      if (!l2) {
-        ElMessage.error('自动新建二级分类失败')
-        return
-      }
-      ElMessage.info(`已自动新建二级分类「${name}」`)
+      ElMessage.info(`已自动新建分类「${name}」`)
     }
 
     if (opts.level === 'scene') {
-      const before = await reportCfgApi.sceneTree(l2.categoryId)
-      const names = pickNames(localSceneNames(l2.categoryName), before.map((sc) => sc.categoryName),
+      const before = await reportCfgApi.sceneTree(cat.categoryId)
+      const names = pickNames(localSceneNames(cat.categoryName), before.map((sc) => sc.categoryName),
                               opts.count, '场景', opts)
       for (const n of names) {
         try {
-          await reportCfgApi.addCategory({ parentCategoryId: l2.categoryId, categoryName: n })
+          await reportCfgApi.addCategory({ parentCategoryId: cat.categoryId, categoryName: n })
           created += 1
         } catch {
           failed.push(n)
@@ -715,7 +647,7 @@ async function onGenerate(opts: ReportGenOptions) {
       }
       if (opts.withBranch) {
         // 建完一次性拉回拿场景编号，客户分支一把提交（保存接口本来就收数组）
-        const after = await reportCfgApi.sceneTree(l2.categoryId)
+        const after = await reportCfgApi.sceneTree(cat.categoryId)
         const items = names
           .map((n) => {
             const scene = after.find((sc) => sc.categoryName === n)
@@ -736,11 +668,11 @@ async function onGenerate(opts: ReportGenOptions) {
     }
 
     if (opts.level === 'branch') {
-      let list = await reportCfgApi.sceneTree(l2.categoryId)
+      let list = await reportCfgApi.sceneTree(cat.categoryId)
       if (!list.length) {
-        const name = pickNames(localSceneNames(l2.categoryName), [], 1, '场景', opts)[0]
-        await reportCfgApi.addCategory({ parentCategoryId: l2.categoryId, categoryName: name })
-        list = await reportCfgApi.sceneTree(l2.categoryId)
+        const name = pickNames(localSceneNames(cat.categoryName), [], 1, '场景', opts)[0]
+        await reportCfgApi.addCategory({ parentCategoryId: cat.categoryId, categoryName: name })
+        list = await reportCfgApi.sceneTree(cat.categoryId)
         ElMessage.info(`已自动新建场景「${name}」`)
       }
       const scene = list[0]
@@ -759,9 +691,8 @@ async function onGenerate(opts: ReportGenOptions) {
       }
     }
 
-    // 生成完把视图切到目标二级，直接能看到结果
-    currentL1.value = l1
-    currentL2.value = l2
+    // 生成完把视图切到目标分类，直接能看到结果
+    currentCat.value = cat
     await loadTree()
     await loadScenes()
   } catch {
@@ -776,12 +707,10 @@ async function onGenerate(opts: ReportGenOptions) {
 
 onMounted(async () => {
   await Promise.all([loadTree(), loadInputTypes(), loadCustomers(), loadLocalConfig()])
-  // 默认落到第一个二级分类，省得进来是空白
-  const firstL1 = tree.value.find((c) => (c.children ?? []).length)
-  const firstL2 = firstL1?.children?.[0]
-  if (firstL2) {
-    currentL1.value = firstL1!
-    currentL2.value = firstL2
+  // 默认落到第一个分类，省得进来是空白
+  if (tree.value[0]) {
+    currentCat.value = tree.value[0]
+    treeRef.value?.setCurrentKey(currentCat.value.categoryId)
     await loadScenes()
   }
 })
@@ -800,7 +729,6 @@ onMounted(async () => {
 
 .pc-node { display: flex; align-items: center; gap: 6px; width: 100%; padding-right: 6px; }
 .pc-node-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pc-node-name--l1 { font-weight: 700; }
 .pc-node-ops { display: none; }
 .pc-node:hover .pc-node-ops { display: inline-flex; }
 

@@ -31,7 +31,7 @@ export function branchNameOfLocal(local?: LocalScene): string {
 }
 
 export interface BranchDraftOptions {
-  /** 所属场景（平台 level 2）编号 */
+  /** 所属场景（平台 level 1）编号 */
   sceneId: string
   branchName: string
   /** 本地场景，带上就整条规则照搬 */

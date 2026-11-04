@@ -3,13 +3,13 @@ import http from './http'
 /**
  * 平台自己的报备配置（`sos.jsecode.com` 的 `/api/oms/problem/*`，经后端 `/api/external/report-cfg` 代理）。
  *
- * 层级比本系统的多一层：**大类 → 二级分类 → 场景 → 客户分支（明细）**，
- * 前三级都是同一种「分类」节点（categoryLevel 0/1/2，靠 parentCategoryId 串起来），
+ * 层级：**分类 → 场景 → 客户分支（明细）**（2026-11-04 起；原来是大类 → 二级分类 → 场景，平台去掉了一级），
+ * 分类与场景是同一种节点（categoryLevel 0/1，靠 parentCategoryId 串起来），
  * 规则字段（适用客户 / 适用类型 / 录入类型 / 系统回复 / 报备客户 / 客服介入）全部挂在客户分支上。
- * 本系统 `report_scene` 的一条 = 平台的「场景 + 一条客户分支」。
+ * 本系统 `report_scene` 的一条 = 平台的「场景 + 一条客户分支」；本地的一级 = 平台分类，本地二级平台上没有对应层。
  */
 
-/** 分类节点：大类 categoryLevel=0，二级分类 1，场景 2 */
+/** 分类节点：分类 categoryLevel=0，场景 1 */
 export interface PlatformCategoryNode {
   categoryId: string
   categoryName: string
@@ -17,7 +17,7 @@ export interface PlatformCategoryNode {
   parentCategoryId: string
   updateTime?: string
   children?: PlatformCategoryNode[]
-  /** 只有报备提交树（listCategoryByCompanyIdForApp）的场景节点带客户分支 */
+  /** 只有报备提交树（listCategoryByCompanyIdForApp）里的场景节点有 detailList（客户分支） */
   detailList?: PlatformBranch[]
 }
 
@@ -25,7 +25,7 @@ export interface PlatformCategoryNode {
 export interface PlatformBranch {
   /** 明细编号：有则更新、无则新增；启停 / 删除也按它 */
   detailId?: string
-  /** 所属**场景**（level 2）的编号 */
+  /** 所属**场景**（level 1）的编号 */
   categoryId: string
   branchName: string
   branchRemark?: string
@@ -50,7 +50,7 @@ export interface PlatformBranch {
   updateTime?: string
 }
 
-/** 场景节点（level 2），客户分支直接挂在 customerBranchList 上 */
+/** 场景节点（level 1），客户分支直接挂在 customerBranchList 上 */
 export interface PlatformScene {
   categoryId: string
   categoryName: string
@@ -80,15 +80,15 @@ const BASE = '/api/external/report-cfg'
 type ListResp<T> = { list?: T[]; retCode?: number; retMsg?: string; empty?: boolean }
 
 export const reportCfgApi = {
-  /** 一二级分类树（场景不在其中，要按二级分类单独取） */
+  /** 分类列表（getFirstLevelList，平铺；场景要按分类单独取） */
   categoryTree: async () =>
     (await req<ListResp<PlatformCategoryNode>>('get', `${BASE}/category/tree`)).list ?? [],
 
-  /** 某二级分类下的场景 + 各场景的客户分支 */
+  /** 某分类下的场景 + 各场景的客户分支 */
   sceneTree: async (categoryId: string) =>
     (await req<ListResp<PlatformScene>>('get', `${BASE}/scene/tree`, { categoryId })).list ?? [],
 
-  /** 新增大类（不传 parentCategoryId）/ 二级分类 / 场景；平台不回传新编号，保存后要重拉树 */
+  /** 新增分类（不传 parentCategoryId）/ 场景（传所属分类）；平台不回传新编号，保存后要重拉 */
   addCategory: (body: { parentCategoryId?: string; categoryName: string }) =>
     req<unknown>('post', `${BASE}/category/add`, body),
 
@@ -114,7 +114,7 @@ export const reportCfgApi = {
       .filter((i) => !Number.isNaN(i.value) && i.label)
   },
 
-  /** 供应商报备提交页看到的三级树，用来核对某客户 / 服务类型下配置是否生效 */
+  /** 供应商报备提交页看到的树（分类 → 场景 → detailList），用来核对某客户 / 服务类型下配置是否生效 */
   appCategories: async (companyId: number | string, rescueType: number) =>
     req<ListResp<PlatformCategoryNode> & { AllowanceSubType?: Array<{ key: number; value: string }> }>(
       'get', `${BASE}/app/categories`, { companyId, rescueType },

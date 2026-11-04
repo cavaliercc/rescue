@@ -5,8 +5,8 @@
   >
     <div class="li-head">
       <span class="rc-sub">
-        勾选本地的一级 / 二级 / 场景，按名字在平台上找不到的就建出来——
-        平台不会自动去重，所以同名的一律复用，不会建出第二份。
+        勾选本地场景，本地一级 → 平台分类、场景直接挂在分类下（平台没有二级这层，本地二级只用来分组）；
+        按名字在平台上找不到的就建出来——平台不会自动去重，所以同名的一律复用，不会建出第二份。
       </span>
     </div>
 
@@ -81,7 +81,7 @@
     </div>
 
     <template #footer>
-      <span class="li-count">已选 {{ picked.scenes }} 个场景 / {{ picked.l2 }} 个二级 / {{ picked.l1 }} 个大类</span>
+      <span class="li-count">已选 {{ picked.scenes }} 个场景 / {{ picked.l1 }} 个分类</span>
       <el-button @click="close(false)">{{ rows.length ? '关闭' : '取消' }}</el-button>
       <el-button type="primary" :loading="running" :disabled="!picked.total" @click="run">
         导入到平台
@@ -194,34 +194,27 @@ function allKeys(nodes: TreeNode[]): string[] {
 const picked = computed(() => {
   const keys = new Set(checkedKeys.value)
   const scenes = [...keys].filter((k) => k.startsWith('sc-')).length
-  // 只勾了空的一级 / 二级时也算数（建出来就行）
-  const l2 = treeData.value.flatMap((l1) => l1.children ?? [])
-    .filter((l2) => keys.has(l2.key)).length
+  // 只勾了空的一级时也算数（建出分类就行）；二级平台上不建，不单独计数
   const l1 = treeData.value.filter((n) => keys.has(n.key)).length
-  return { scenes, l2, l1, total: scenes + l2 + l1 }
+  return { scenes, l1, total: scenes + l1 }
 })
 
 // ── 导入 ──────────────────────────────────────────────────────
 
-/** 平台分类树，导入过程中按名字找节点、建完重拉 */
+/** 平台分类列表，导入过程中按名字找、建完重拉 */
 const platformTree = ref<PlatformCategoryNode[]>([])
 
-function findL1(name: string) {
+function findCat(name: string) {
   return platformTree.value.find((c) => c.categoryName === name) ?? null
 }
-function findL2(l1: PlatformCategoryNode, name: string) {
-  return (l1.children ?? []).find((c) => c.categoryName === name) ?? null
-}
 
-/** 按名字找，没有就建出来再重拉一次把编号捞回来 */
-async function ensureCategory(name: string, parent?: PlatformCategoryNode): Promise<{ node: PlatformCategoryNode | null; status: Status }> {
-  const exist = parent ? findL2(parent, name) : findL1(name)
+/** 按名字找分类，没有就建出来再重拉一次把编号捞回来 */
+async function ensureCategory(name: string): Promise<{ node: PlatformCategoryNode | null; status: Status }> {
+  const exist = findCat(name)
   if (exist) return { node: exist, status: 'reused' }
-  await reportCfgApi.addCategory(parent ? { parentCategoryId: parent.categoryId, categoryName: name } : { categoryName: name })
+  await reportCfgApi.addCategory({ categoryName: name })
   platformTree.value = await reportCfgApi.categoryTree()
-  const found = parent
-    ? findL2(findL1(parent.categoryName) ?? parent, name)
-    : findL1(name)
+  const found = findCat(name)
   return { node: found, status: found ? 'created' : 'failed' }
 }
 
@@ -237,34 +230,32 @@ async function run() {
 
     for (const l1 of treeData.value) {
       if (!keys.has(l1.key)) continue
-      let platformL1: PlatformCategoryNode | null = null
+      let cat: PlatformCategoryNode | null = null
       try {
         const r = await ensureCategory(l1.label)
-        platformL1 = r.node
+        cat = r.node
         log(l1.label, r.status)
       } catch (e) {
         log(l1.label, 'failed', msgOf(e))
         continue
       }
-      if (!platformL1) continue
+      if (!cat) continue
 
+      // 本地二级在平台上没有对应层：把一级下勾中的场景收拢到一起，同名只取第一条
+      const seen = new Set<string>()
+      const wanted: TreeNode[] = []
       for (const l2 of l1.children ?? []) {
-        if (!keys.has(l2.key)) continue
-        let platformL2: PlatformCategoryNode | null = null
-        try {
-          const r = await ensureCategory(l2.label, platformL1)
-          platformL2 = r.node
-          log(`${l1.label} / ${l2.label}`, r.status)
-        } catch (e) {
-          log(`${l1.label} / ${l2.label}`, 'failed', msgOf(e))
-          continue
+        for (const sc of l2.children ?? []) {
+          if (!keys.has(sc.key)) continue
+          if (seen.has(sc.label)) {
+            log(`${l1.label} / ${sc.label}`, 'skipped', `本地「${l2.label}」下的同名场景，平台同一分类下只建一个`)
+            continue
+          }
+          seen.add(sc.label)
+          wanted.push(sc)
         }
-        if (!platformL2) continue
-
-        const wanted = (l2.children ?? []).filter((sc) => keys.has(sc.key))
-        if (!wanted.length) continue
-        await importScenes(l1.label, l2.label, platformL2.categoryId, wanted, dictCodes, log)
       }
+      if (wanted.length) await importScenes(l1.label, cat.categoryId, wanted, dictCodes, log)
     }
     emit('done')
     const failed = rows.value.filter((r) => r.status === 'failed').length
@@ -277,28 +268,28 @@ async function run() {
   }
 }
 
-/** 一个二级下的场景：缺的场景建出来，客户分支按本地规则一次性提交 */
+/** 一个分类下的场景：缺的场景建出来，客户分支按本地规则一次性提交 */
 async function importScenes(
-  l1Name: string, l2Name: string, l2Id: string, wanted: TreeNode[],
+  catName: string, catId: string, wanted: TreeNode[],
   dictCodes: number[], log: (p: string, s: Status, n?: string) => void,
 ) {
   let list: PlatformScene[] = []
   try {
-    list = await reportCfgApi.sceneTree(l2Id)
+    list = await reportCfgApi.sceneTree(catId)
   } catch (e) {
-    wanted.forEach((sc) => log(`${l1Name} / ${l2Name} / ${sc.label}`, 'failed', msgOf(e)))
+    wanted.forEach((sc) => log(`${catName} / ${sc.label}`, 'failed', msgOf(e)))
     return
   }
 
   let dirty = false
   for (const sc of wanted) {
-    const path = `${l1Name} / ${l2Name} / ${sc.label}`
+    const path = `${catName} / ${sc.label}`
     if (list.some((x) => x.categoryName === sc.label)) {
       log(path, 'reused')
       continue
     }
     try {
-      await reportCfgApi.addCategory({ parentCategoryId: l2Id, categoryName: sc.label })
+      await reportCfgApi.addCategory({ parentCategoryId: catId, categoryName: sc.label })
       dirty = true
       log(path, 'created')
     } catch (e) {
@@ -306,7 +297,7 @@ async function importScenes(
     }
   }
   // 平台新增不回传编号，建过就重拉一次把场景编号捞回来
-  if (dirty) list = await reportCfgApi.sceneTree(l2Id)
+  if (dirty) list = await reportCfgApi.sceneTree(catId)
   if (!withBranch.value) return
 
   const items: PlatformBranch[] = []
@@ -321,7 +312,7 @@ async function importScenes(
     // 按名字找就会在同一场景下再建一条。手工建的其它名字的分支不碰
     const exist = branches.find((b) => b.branchName === branchName)
       ?? branches.find((b) => IMPORT_BRANCH_NAMES.includes(b.branchName.trim()))
-    const path = `${l1Name} / ${l2Name} / ${sc.label} · ${branchName}`
+    const path = `${catName} / ${sc.label} · ${branchName}`
     if (exist && !overwriteBranch.value) {
       log(path, 'skipped', `平台已有分支「${exist.branchName}」`)
       continue

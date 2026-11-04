@@ -110,7 +110,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST | `/api/routes/save` | JWT | Save route |
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
-| GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（大类/二级/场景/客户分支，见「平台报备配置」） |
+| GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
 | GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
@@ -347,13 +347,16 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   且记录状态 `cs_pending`，在「模拟记录」页可点「客服处理」变 `cs_handled`。
 - **同步到平台**（`ProblemReportRecordService`）：入参按
   《新增问题报备-各录入类型入参变更记录-20260927》（`~/.openclaw/workspace/rescue/web-refactoring/issues/`）的 v3——
-  公共字段 `caseId` + `categoryId`/`secondCategoryId`/`thirdCategoryId` + `problemType` + `detailId`，再按录入类型补：
+  公共字段 `caseId` + `categoryId`/`secondCategoryId`/`thirdCategoryId` + `problemType` + `detailId`，再按录入类型补
+  （2026-11-04 平台改成两级后：`categoryId`=分类，**`secondCategoryId` 与 `thirdCategoryId` 都填场景编号**——
+  不带 third 回成功但不落库，不带 second 报 `second_category_id` 不能为空）：
   `-1` 文本说明 → `remark`（≤200 字）；`0` → `bookTime`（`yyyy-MM-dd HH:mm:ss`）；
   `>0` 补贴类 → `subType` + `problemCost`(>0) + `mile`(>0) + `remark`，四个都必填。
-  - 三级分类编号和 `detailId` **是平台的编号，不是本地的**，从
+  - 分类 / 场景编号和 `detailId` **是平台的编号，不是本地的**，从
     `problem/detail/listCategoryByCompanyIdForApp?companyId=<订单 caseFromOrgId>&rescueType=` 那棵树上取
-    （按客户 + 服务类型算好的），所以**本地场景要先「导入到平台」**，按一级/二级/场景的名字逐级匹配
-    （三级都对得上优先，只有场景名对得上时退而求其次）。树按 `companyId:rescueType` 缓存 5 分钟；
+    （按客户 + 服务类型算好的，现在是 分类 → 场景 → detailList 两级），所以**本地场景要先「导入到平台」**，
+    按场景名匹配，本地一级 = 平台分类名也对得上的优先，只有场景名对得上时退而求其次；同名场景先取有客户分支的。
+    本地二级不参与匹配（平台没有这层）。树按 `companyId:rescueType` 缓存 5 分钟；
     `subType` 取同一响应里的 `AllowanceSubType`。
     ⚠️ 名字要**逐级传**，别去拆 `scenePath` 字符串——场景名自己就带斜杠（「修改项目/增加项目（需报备机构）」
     「拒单/要求改派」），按 `/` 拆会把名字劈开，然后一路报「平台上没有这个场景」。
@@ -386,7 +389,7 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 - **报备类型 / 场景的候选来自平台**：批量对话框里那两个下拉不再列本地全部配置，而是拉
   `problem/detail/listCategoryByCompanyIdForApp?companyId=<页面的来源机构ID>&rescueType=<页面的救援类型>`
   ——平台按客户 + 服务类型算好哪些配置对这批单生效（实测客户 1069 给 46 个场景，134 只给 2 个，1016/500 各 1 个），
-  再**按名字映射回本地场景**，下拉里提交给后端的仍是本地编号。平台上有、本地没有同名的只列出来**置灰**
+  再**按名字映射回本地场景**（平台分类 ↔ 本地一级，「报备类型」下拉只剩一层），下拉里提交给后端的仍是本地编号。平台上有、本地没有同名的只列出来**置灰**
   （本地那条才是模拟报备真正跑的规则）；标签上带平台的 `typeInCategoryDesc`。
   来源机构ID 没填就拉不了，下面会提示；换客户 / 服务类型后可以点「刷新」重拉。
 - **录入项跟着选中场景的平台录入类型走**（`reportInputKind`，取该场景第一条分支的 `typeInCategory`），与平台「问题报备」弹窗一致：
@@ -426,26 +429,28 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 
 ### 平台报备配置（ReportSceneView `/report-scene` 的「平台配置」页）
 
-平台**自己就有**一整套报备配置，层级比本地多一级：**大类 → 二级分类 → 场景 → 客户分支（明细）**。
-前三级是同一种分类节点（`categoryLevel` 0/1/2，靠 `parentCategoryId` 串），
+平台**自己就有**一整套报备配置，2026-11-04 起是 **分类 → 场景 → 客户分支（明细）** 两级
+（原来是 大类 → 二级分类 → 场景，平台去掉了一级，老数据的二级分类直接成了场景，供应商提交树也一样）。
+分类和场景是同一种节点（`categoryLevel` 0/1，靠 `parentCategoryId` 串），
 规则字段（适用客户 / 适用类型 / 录入类型 / 系统回复 / 报备客户 / 客服介入）**全部挂在客户分支上**——
-本地 `report_scene` 的一条 ≈ 平台的「场景 + 一条客户分支」。
+本地 `report_scene` 的一条 ≈ 平台的「场景 + 一条客户分支」；**本地一级 → 平台分类，本地场景 → 平台场景，本地二级在平台上没有对应层**
+（导入 / 一键生成时只用来分组，同一一级下重名的场景只建一个）。
 
 后端 `ProblemReportCfgController`（`/api/external/report-cfg/**`）原样转发，写法同 `VehicleManageController`
 （缓存坐席 token、401 刷新重试一次、`retCode=4098` 当空结果放行）：
 
 | 前端 | 外部平台 | 说明 |
 |---|---|---|
-| `GET /category/tree` | `problem/category/listTwoLevelTree` | 只有大类 + 二级，**场景不在里面** |
-| `GET /scene/tree?categoryId=` | `problem/detail/listSceneTreeByCategoryId` | 某二级下的场景 + 各场景 `customerBranchList` |
-| `POST /category/add` | `problem/category/add` | 传不传 `parentCategoryId` 决定建的是大类 / 二级 / 场景 |
+| `GET /category/tree` | `problem/category/getFirstLevelList` | 分类平铺列表，**场景不在里面** |
+| `GET /scene/tree?categoryId=` | `problem/detail/listSceneTreeByCategoryId` | 某分类下的场景 + 各场景 `customerBranchList` |
+| `POST /category/add` | `problem/category/add` | 不传 `parentCategoryId` 建分类，传分类编号建场景 |
 | `POST /category/update` | `PUT problem/category/update` | 改名 |
 | `DELETE /category/{id}` | `problem/category/delete/{id}` | |
 | `POST /detail/save` | `problem/detail/addOrUpdateList` | **数组**；带 `detailId` 更新、不带新增 |
 | `POST /detail/{id}/enable\|disable` | `PATCH problem/detail/enable\|disable/{id}` | 客户分支启停 |
 | `DELETE /detail/{id}` | `problem/detail/delete/{id}` | |
 | `POST /dict` | `getDictItemList` | 录入类型字典 `PROBLEM_REPORT_INPUT_TYPE` |
-| `GET /app/categories?companyId=&rescueType=` | `problem/detail/listCategoryByCompanyIdForApp` | 供应商报备提交页看到的三级树，用来核对配置对某客户/服务类型是否生效 |
+| `GET /app/categories?companyId=&rescueType=` | `problem/detail/listCategoryByCompanyIdForApp` | 供应商报备提交页看到的树（分类 → 场景 → detailList），用来核对配置对某客户/服务类型是否生效 |
 
 **语义以平台自己的前端为准**（`~/.openclaw/workspace/rescue/web-refactoring/v3.0` 的
 `src/api/oms/problemReport.ts` + `src/views/system/problemReportCfgManage/`）。要点：
@@ -471,8 +476,8 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 另跑了一次「两个场景 + 一次 `detail/save` 提交两条分支」，确认跨场景批量保存各归各位。
 
 **一键生成**（`components/report/ReportGenDialog.vue` + `PlatformCfgPanel.onGenerate`）：选「生成到」哪一层
-（大类 / 二级分类 / 场景 / 客户分支）+ 数量，**缺的上级自动补建**——选中大类就直接在它下面生成，没选中大类
-先建一个大类再往下走；生成场景时缺大类 / 缺二级都会补（弹窗里的「生成位置」把这几步先摆出来）。
+（分类 / 场景 / 客户分支）+ 数量，**缺的上级自动补建**——选中分类就直接在它下面生成，没选中先建一个分类；
+生成客户分支时分类下没有场景也先补一个（弹窗里的「生成位置」把这几步先摆出来）。
 平台新增不回传编号，所以每补一层都要重拉一次按名字把编号捞回来（`addCategoryAndFind`）。
 - **名称来源** 两种：`local`（默认）从本地《报备.xlsx》配置里挑**还没推上平台**的名字，连带把该场景的
   适用客户 / 服务类型 / 录入类型 / 系统回复 / 报备客户模板 / 客服介入 照搬成客户分支——等于「把本地配置推上平台」；
@@ -485,7 +490,7 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   N 个场景的分支**一次 `detail/save` 提交**（每项自带 `categoryId`），实测能各自落到自己的场景下。
 
 **导入到平台**（「本地场景（模拟用）」tab 的 `导入到平台` → `components/report/LocalImportDialog.vue`）：
-勾选本地的一级 / 二级 / 场景（树上带复选框，父子联动），按名字在平台上补齐整条链路。
+勾选本地场景（树仍按本地一级 / 二级 / 场景展示，父子联动），一级建成平台分类、场景直接挂在分类下，按名字补齐。
 和一键生成的区别是**按本地已有配置精确推送**，不生成新名字。
 
 - **同名一律复用**：`ensureCategory` 先按名字在平台树里找，找不到才建。这一步不能省——

@@ -3,8 +3,7 @@
     <el-form :model="opts" label-width="110px" size="default">
       <el-form-item label="生成到">
         <el-radio-group v-model="opts.level">
-          <el-radio-button value="l1">大类</el-radio-button>
-          <el-radio-button value="l2">二级分类</el-radio-button>
+          <el-radio-button value="cat">分类</el-radio-button>
           <el-radio-button value="scene">场景</el-radio-button>
           <el-radio-button value="branch">客户分支</el-radio-button>
         </el-radio-group>
@@ -46,7 +45,7 @@
       <div v-if="opts.source === 'local'" class="rg-note">
         <div class="rg-note-title">按本地配置生成</div>
         <div class="rg-note-body">
-          名称取本地还没推上平台的那些（一级 / 二级 / 场景），客户分支的 适用客户 / 服务类型 / 录入类型 /
+          名称取本地还没推上平台的那些（本地一级 → 平台分类，场景 → 场景；本地二级平台上没有对应层），客户分支的 适用客户 / 服务类型 / 录入类型 /
           系统回复 / 报备客户模板 / 客服介入 一并照搬。本地的「排除客户」平台没有对应语义，会按「全部客户」建并在分支说明里注明；
           模板占位符两边不是一套，平台只认 {workId} {SDAAServerNo} {vehNo} {category} {remark} {destAddress} {bookTime}。
         </div>
@@ -71,7 +70,7 @@
 import { computed, reactive } from 'vue'
 import { Plus, Right, WarningFilled } from '@element-plus/icons-vue'
 
-export type GenLevel = 'l1' | 'l2' | 'scene' | 'branch'
+export type GenLevel = 'cat' | 'scene' | 'branch'
 
 export interface ReportGenOptions {
   level: GenLevel
@@ -85,10 +84,9 @@ export interface ReportGenOptions {
 
 const props = defineProps<{
   modelValue: boolean
-  /** 页面上当前选中的大类 / 二级分类，空串表示没选中——没选中就先自动新建 */
-  l1Name: string
-  l2Name: string
-  /** 当前二级下已有的场景名（客户分支挂在第一个场景上） */
+  /** 页面上当前选中的分类，空串表示没选中——没选中就先自动新建 */
+  catName: string
+  /** 当前分类下已有的场景名（客户分支挂在第一个场景上） */
   sceneNames: string[]
   /** 本地配置是否有数据，没有就不能按本地生成 */
   localReady: boolean
@@ -117,35 +115,31 @@ try {
 }
 if (!props.localReady) opts.source = 'mock'
 
-const LEVEL_LABELS: Record<GenLevel, string> = { l1: '大类', l2: '二级分类', scene: '场景', branch: '客户分支' }
+const LEVEL_LABELS: Record<GenLevel, string> = { cat: '分类', scene: '场景', branch: '客户分支' }
+// 旧版本存过 l1 / l2（平台还有大类 + 二级分类时），读回来不认就落到场景
+if (!(opts.level in LEVEL_LABELS)) opts.level = 'scene'
 const levelLabel = computed(() => LEVEL_LABELS[opts.level])
 
 /**
  * 生成位置预览：选中哪一层就从哪一层往下补——
- * 选中大类直接在它下面生成，没选中（或选的层级不够）就先自动新建上级
+ * 选中分类直接在它下面生成，没选中就先自动新建一个
  */
 const plan = computed<Array<{ text: string; isNew: boolean }>>(() => {
   const lines: Array<{ text: string; isNew: boolean }> = []
   const need = opts.level
-  if (need !== 'l1') {
-    lines.push(props.l1Name
-      ? { text: `大类：${props.l1Name}`, isNew: false }
-      : { text: '大类：没有选中，先自动新建一个', isNew: true })
-  }
-  if (need === 'scene' || need === 'branch') {
-    lines.push(props.l2Name
-      ? { text: `二级分类：${props.l2Name}`, isNew: false }
-      : { text: '二级分类：没有选中，先自动新建一个', isNew: true })
+  if (need !== 'cat') {
+    lines.push(props.catName
+      ? { text: `分类：${props.catName}`, isNew: false }
+      : { text: '分类：没有选中，先自动新建一个', isNew: true })
   }
   if (need === 'branch') {
-    lines.push(props.sceneNames.length
+    lines.push(props.catName && props.sceneNames.length
       ? { text: `场景：${props.sceneNames[0]}`, isNew: false }
-      : { text: '场景：该二级下还没有，先自动新建一个', isNew: true })
+      : { text: '场景：该分类下还没有，先自动新建一个', isNew: true })
   }
   const where =
-    need === 'l1' ? '新建 %n 个大类'
-    : need === 'l2' ? '在上面的大类下新建 %n 个二级分类'
-    : need === 'scene' ? `在上面的二级分类下新建 %n 个场景${opts.withBranch ? '，每个配 1 个客户分支' : ''}`
+    need === 'cat' ? '新建 %n 个分类'
+    : need === 'scene' ? `在上面的分类下新建 %n 个场景${opts.withBranch ? '，每个配 1 个客户分支' : ''}`
     : '在上面的场景下新建 %n 个客户分支'
   lines.push({ text: where.replace('%n', String(opts.count)), isNew: true })
   return lines

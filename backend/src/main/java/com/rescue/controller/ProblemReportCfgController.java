@@ -16,7 +16,8 @@ import java.util.Map;
 /**
  * 平台报备配置的外部接口代理（`sos.jsecode.com` 的 `/api/oms/problem/*`）。
  *
- * 平台**确实有**一整套「报备类型 / 场景 / 客户分支」配置（层级：大类 → 二级分类 → 场景 → 客户分支明细），
+ * 平台**确实有**一整套「报备分类 / 场景 / 客户分支」配置。2026-11-04 起只有两级：**分类 → 场景 → 客户分支明细**
+ * （原来的「大类 → 二级分类 → 场景」去掉了一级，老数据的二级分类直接变成了场景），
  * 这里把它原样转发出来，供 {@code ReportSceneView} 的「平台配置」页直接读写；
  * 本系统自己那套 {@code report_category}/{@code report_scene}（见 {@link ReportController}）只用于模拟报备的匹配。
  *
@@ -53,17 +54,17 @@ public class ProblemReportCfgController {
     @Value("${external.rescue.base-url}")
     private String baseUrl;
 
-    // ── 分类（大类 / 二级分类 / 场景，同一套接口靠 parentCategoryId 分层）────────
+    // ── 分类 / 场景（同一套接口靠 parentCategoryId 分层）────────────────
 
-    /** 一二级分类树：大类（categoryLevel=0）+ 二级分类（1），场景不在其中 */
+    /** 分类列表（categoryLevel=0，平铺无 children），场景要按分类单独取 */
     @GetMapping("/category/tree")
     public ApiResponse<Object> categoryTree() {
-        return proxy(HttpMethod.GET, CATEGORY + "/listTwoLevelTree", null, "查询报备分类树");
+        return proxy(HttpMethod.GET, CATEGORY + "/getFirstLevelList", null, "查询报备分类");
     }
 
     /**
-     * 新增大类 / 二级分类 / 场景：{@code {parentCategoryId?, categoryName}}，
-     * 不传 parentCategoryId 即新建大类；挂在二级分类下的就是场景。
+     * 新增分类 / 场景：{@code {parentCategoryId?, categoryName}}，
+     * 不传 parentCategoryId 即新建分类，挂在分类下的就是场景（categoryLevel=1）。
      * 平台**不回传新节点编号**，前端新增后需要重拉树。
      */
     @PostMapping("/category/add")
@@ -77,7 +78,7 @@ public class ProblemReportCfgController {
         return proxy(HttpMethod.PUT, CATEGORY + "/update", body, "编辑报备分类");
     }
 
-    /** 删除大类 / 二级分类 / 场景；客户分支要走 detail/delete */
+    /** 删除分类 / 场景；客户分支要走 detail/delete */
     @DeleteMapping("/category/{categoryId}")
     public ApiResponse<Object> categoryDelete(@PathVariable String categoryId) {
         return proxy(HttpMethod.DELETE, CATEGORY + "/delete/" + categoryId, null, "删除报备分类");
@@ -85,7 +86,7 @@ public class ProblemReportCfgController {
 
     // ── 场景与客户分支 ──────────────────────────────────────────
 
-    /** 某二级分类下的场景（level 2）+ 每个场景的客户分支明细 customerBranchList */
+    /** 某分类下的场景（level 1）+ 每个场景的客户分支明细 customerBranchList */
     @GetMapping("/scene/tree")
     public ApiResponse<Object> sceneTree(@RequestParam String categoryId) {
         return proxy(HttpMethod.GET, DETAIL + "/listSceneTreeByCategoryId?categoryId=" + categoryId,
@@ -130,7 +131,7 @@ public class ProblemReportCfgController {
     }
 
     /**
-     * 供应商报备提交页看到的三级分类树（大类 → 二级 → 场景 → detailList），
+     * 供应商报备提交页看到的分类树（分类 → 场景 → detailList），
      * 平台按客户 + 服务类型算好适用范围，用来核对配置是否对某客户/服务类型生效。
      */
     @GetMapping("/app/categories")

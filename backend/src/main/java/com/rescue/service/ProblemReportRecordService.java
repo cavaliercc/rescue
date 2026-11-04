@@ -29,10 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * 往平台提交一条**真实的**问题报备记录（`POST oms/problemReport/record/add`）。
  *
  * 入参按《新增问题报备-各录入类型入参变更记录-20260927》的 v3：
- * 公共字段 `caseId` + 三级分类 + `problemType` + `detailId`，再按录入类型补
+ * 公共字段 `caseId` + 分类 / 场景编号 + `problemType` + `detailId`，再按录入类型补
  * `remark`(-1) / `bookTime`(0) / `subType`+`problemCost`+`mile`+`remark`(>0，补贴类)。
+ * 2026-11-04 平台去掉了一级：现在是 **分类 → 场景 → 客户分支**，`categoryId`=分类，
+ * `secondCategoryId` 与 `thirdCategoryId` **都填场景编号**（只填 second 会回成功但不落库）。
  *
- * 三级分类编号和 `detailId` 不是本系统的编号，要从平台按客户 + 服务类型算好的那棵树上取
+ * 分类 / 场景编号和 `detailId` 不是本系统的编号，要从平台按客户 + 服务类型算好的那棵树上取
  * （`problem/detail/listCategoryByCompanyIdForApp`），所以这里按**本地场景路径的名字**去树上匹配
  * ——本地配置得先「导入到平台」，名字才对得上。`problemType` 以平台分支的 `typeInCategory` 为准，
  * 本地那套录入类型（吊车报价 / 困境议价）平台字典里并没有。
@@ -68,10 +70,10 @@ public class ProblemReportRecordService {
         private Integer companyId;
         /** 0 事故 1 故障 */
         private Integer rescueType;
-        /** 「一级 / 二级 / 场景」，只用来写失败说明——**别拿它去拆名字**，场景名里本身就带斜杠
+        /** 「一级 / 二级 / 场景」（本地路径），只用来写失败说明——**别拿它去拆名字**，场景名里本身就带斜杠
          *  （「修改项目/增加项目（需报备机构）」这种），拆出来的名字对不上平台 */
         private String scenePath;
-        /** 一级 / 二级 / 场景名，逐级在平台树上匹配 */
+        /** 本地一级 = 平台分类、场景名 = 平台场景；本地二级平台上已没有对应层，只是保留字段不参与匹配 */
         private String firstName;
         private String secondName;
         private String sceneName;
@@ -134,8 +136,10 @@ public class ProblemReportRecordService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("caseId", sub.getCaseId());
         body.put("categoryId", target.categoryId());
-        body.put("secondCategoryId", target.secondCategoryId());
-        body.put("thirdCategoryId", target.thirdCategoryId());
+        // 平台只剩 分类 → 场景 两级，但入参仍是三个字段：2026-11-04 实测 second / third 都填场景编号才落库——
+        // 不带 third 时回「新增报备记录成功」却查不到，不带 second 则报 second_category_id 不能为空
+        body.put("secondCategoryId", target.sceneId());
+        body.put("thirdCategoryId", target.sceneId());
         body.put("detailId", target.detailId());
         body.put("problemType", target.problemType());
 
@@ -195,41 +199,44 @@ public class ProblemReportRecordService {
 
     // ── 在平台树上定位场景 ──────────────────────────────────────
 
-    /** 平台三级分类 + 客户分支明细 */
-    private record Target(String categoryId, String secondCategoryId, String thirdCategoryId,
+    /** 平台分类 + 场景 + 客户分支明细 */
+    private record Target(String categoryId, String sceneId,
                           String detailId, int problemType, String sceneName) {
     }
 
     /**
-     * 按一级 / 二级 / 场景的名字逐层找；三级都对得上优先，
-     * 只有场景名对得上时退而求其次（本地改过分类名的情况）
+     * 按场景名找；分类名（本地一级）也对得上的优先，只有场景名对得上时退而求其次
+     * （本地改过分类名，或平台把场景挪到了别的分类下）。同一分类下有重名场景时，先取带客户分支的
      */
     @SuppressWarnings("unchecked")
     private Target locate(CachedTree tree, Submission sub) {
         String sceneName = str(sub.getSceneName()).trim();
-        String secondName = str(sub.getSecondName()).trim();
         String firstName = str(sub.getFirstName()).trim();
         if (sceneName.isEmpty()) return null;
 
+        Target exact = null;
         Target loose = null;
-        for (Map<String, Object> l1 : tree.list) {
-            for (Map<String, Object> l2 : children(l1)) {
-                for (Map<String, Object> l3 : children(l2)) {
-                    if (!sceneName.equals(name(l3))) continue;
-                    Target t = toTarget(l1, l2, l3);
-                    boolean exact = (firstName.isEmpty() || firstName.equals(name(l1)))
-                            && (secondName.isEmpty() || secondName.equals(name(l2)));
-                    if (exact) return t;
-                    if (loose == null) loose = t;
-                }
+        for (Map<String, Object> cat : tree.list) {
+            for (Map<String, Object> scene : children(cat)) {
+                if (!sceneName.equals(name(scene))) continue;
+                Target t = toTarget(cat, scene);
+                boolean sameCat = firstName.isEmpty() || firstName.equals(name(cat));
+                if (sameCat) exact = better(exact, t);
+                else loose = better(loose, t);
             }
         }
-        return loose;
+        return exact != null ? exact : loose;
+    }
+
+    /** 两个候选里优先有客户分支的那个 */
+    private static Target better(Target cur, Target next) {
+        if (cur == null) return next;
+        return blank(cur.detailId()) && !blank(next.detailId()) ? next : cur;
     }
 
     @SuppressWarnings("unchecked")
-    private Target toTarget(Map<String, Object> l1, Map<String, Object> l2, Map<String, Object> l3) {
-        Object details = l3.get("detailList");
+    private Target toTarget(Map<String, Object> cat, Map<String, Object> scene) {
+        Object details = scene.get("detailList");
         String detailId = null;
         int problemType = -1;
         // 录入类型取该场景的第一条客户分支，与平台前端一致
@@ -246,8 +253,8 @@ public class ProblemReportRecordService {
                 }
             }
         }
-        return new Target(str(l1.get("categoryId")), str(l2.get("categoryId")), str(l3.get("categoryId")),
-                detailId, problemType, name(l3));
+        return new Target(str(cat.get("categoryId")), str(scene.get("categoryId")),
+                detailId, problemType, name(scene));
     }
 
     @SuppressWarnings("unchecked")

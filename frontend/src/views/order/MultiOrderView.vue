@@ -1381,38 +1381,28 @@ async function loadPlatformReportTree(force = false) {
   }
 }
 
+/** 平台分类 = 本地一级（平台没有二级这层） */
 function localL1(name: string) {
   return reportCategories.value.find((c) => !c.parentId && c.name === name)
 }
-function localL2(l1Name: string, name: string) {
-  const l1 = localL1(l1Name)
-  return reportCategories.value.find((c) => c.name === name && (!l1 || c.parentId === l1.id))
-}
-/** 平台场景 → 本地场景：先按三级名字对，再退回只按场景名对 */
-function localSceneOf(l1Name: string, l2Name: string, sceneName: string) {
-  const l2 = localL2(l1Name, l2Name)
+/** 平台场景 → 本地场景：先在同名一级下面（跨它的各个二级）找，再退回只按场景名对 */
+function localSceneOf(catName: string, sceneName: string) {
+  const l1 = localL1(catName)
+  const l2Ids = new Set(reportCategories.value.filter((c) => l1 && c.parentId === l1.id).map((c) => c.id))
   return (
-    reportScenes.value.find((s) => s.name === sceneName && l2 && s.categoryId === l2.id) ??
+    reportScenes.value.find((s) => s.name === sceneName && l2Ids.has(s.categoryId)) ??
     reportScenes.value.find((s) => s.name === sceneName)
   )
 }
 
-/** 报备类型（大类 / 二级）：值是**本地**分类编号，本地没有同名的置灰 */
+/** 报备类型（平台分类）：值是**本地**一级编号，本地没有同名的置灰 */
 const reportCategoryOptions = computed(() =>
-  platformTree.value.map((l1) => {
-    const mine = localL1(l1.categoryName)
+  platformTree.value.map((cat) => {
+    const mine = localL1(cat.categoryName)
     return {
       value: mine?.id ?? -1,
-      label: l1.categoryName + (mine ? '' : '（本地无同名类型）'),
+      label: cat.categoryName + (mine ? '' : '（本地无同名类型）'),
       disabled: !mine,
-      children: (l1.children ?? []).map((l2) => {
-        const sub = localL2(l1.categoryName, l2.categoryName)
-        return {
-          value: sub?.id ?? -1,
-          label: l2.categoryName + (sub ? '' : '（本地无同名类型）'),
-          disabled: !sub,
-        }
-      }),
     }
   }),
 )
@@ -1429,23 +1419,18 @@ interface ReportSceneOption {
 const reportSceneOptions = computed<ReportSceneOption[]>(() => {
   const path = sim.reportCategoryPath
   const out: ReportSceneOption[] = []
-  for (const l1 of platformTree.value) {
-    const mineL1 = localL1(l1.categoryName)
-    if (path.length >= 1 && mineL1?.id !== path[0]) continue
-    for (const l2 of l1.children ?? []) {
-      const mineL2 = localL2(l1.categoryName, l2.categoryName)
-      if (path.length === 2 && mineL2?.id !== path[1]) continue
-      for (const scene of l2.children ?? []) {
-        const mine = localSceneOf(l1.categoryName, l2.categoryName, scene.categoryName)
-        const branch = (scene.detailList ?? [])[0]
-        const kind = branch?.typeInCategoryDesc ? '（' + branch.typeInCategoryDesc + '）' : ''
-        out.push({
-          id: mine?.id ?? -1,
-          label: scene.categoryName + kind + (mine && mine.enabled ? '' : mine ? '（本地已停用）' : '（本地无同名场景）'),
-          disabled: !mine || !mine.enabled,
-          inputType: Number(branch?.typeInCategory ?? -1),
-        })
-      }
+  for (const cat of platformTree.value) {
+    if (path.length >= 1 && localL1(cat.categoryName)?.id !== path[0]) continue
+    for (const scene of cat.children ?? []) {
+      const mine = localSceneOf(cat.categoryName, scene.categoryName)
+      const branch = (scene.detailList ?? [])[0]
+      const kind = branch?.typeInCategoryDesc ? '（' + branch.typeInCategoryDesc + '）' : ''
+      out.push({
+        id: mine?.id ?? -1,
+        label: scene.categoryName + kind + (mine && mine.enabled ? '' : mine ? '（本地已停用）' : '（本地无同名场景）'),
+        disabled: !mine || !mine.enabled,
+        inputType: Number(branch?.typeInCategory ?? -1),
+      })
     }
   }
   return out
