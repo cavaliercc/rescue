@@ -68,6 +68,10 @@
           <el-icon><LocationInformation /></el-icon>
           <template #title>单任务模拟</template>
         </el-menu-item>
+        <el-menu-item index="/task-h5">
+          <el-icon><Cellphone /></el-icon>
+          <template #title>H5模拟</template>
+        </el-menu-item>
         <el-menu-item index="/order-query">
           <el-icon><Search /></el-icon>
           <template #title>订单查询</template>

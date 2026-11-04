@@ -65,7 +65,7 @@ src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welc
 src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
 src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
-              task/TaskView.vue (/task-single), task/TaskLogsModal.vue;
+              task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
               OrderQueryView.vue, SupplierAccountView.vue;
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
@@ -112,6 +112,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
 | GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
+| POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
 ### External API Integration
@@ -168,6 +169,54 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
 - **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.
 - **Photo upload during the rescue**: `uploadPhotos=true` (column `rescue_task.upload_photos`) uploads each step's photos after jisSign/jisArrive/jisStart and gates the next jis* on them (see 救援中分步上传). Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
+- **Channel (APP / H5)**: `rescue_task.channel` picks how the technician side talks to the platform. `APP` (default) is everything above — App token, `ExternalRescueApiService`. `H5` reuses the exact same scheduler / route-walking / 25-50-100% triggers / photo gating / restart recovery, but位置上报 and the four jis* steps go through `H5RescueApiService` instead (see 「H5 模拟」). `isH5(entity)` is the one switch; nothing else in the loop changes.
+
+### H5 模拟（TaskH5View `/task-h5` + TaskService 的 H5 通道）
+
+和单任务模拟跑一样的流程，但**技师端全部走技师 H5 页面（`jisH5`）那套接口**，身份不是技师 App token，而是
+**H5 链接里的 id + 任务级设备号 + 短信验证码**。为什么要单独一条路：H5 是发给「线下技师」用的，签收要短信验证码，
+没有 App token。
+
+**接口契约**（`H5RescueApiService`，2026-11 实测）：
+- openApi/H5 调用（getOrderInfo / 验证码 / 设备号 / jis* / uploadJisPosition / getSampleImageAndCasePicture）
+  **不带 token**，只要 `from-where: didisosJisH5` 头。
+- POST body 要 `JSON → base64 → text/plain`；GET 不编码。成功响应 `retCode==1`；带 `data`（字符串）时是 base64 要解码
+  （getOrderInfo / 取照片清单有 data，jis* / uploadJisPosition 的成功响应是纯 `{retCode,retMsg}` 无 data）。
+- 验证码校验 / 设备号校验（`checkMobileVerifyCode` / `checkCaseIdDeviceNumber`）用**普通 JSON**（不编码）。
+- genH5Link（`rms/openApi/H5/genH5Link/{rescueType}/{caseId}/{caseFromOrgId}/{caseToOrgId}`，明文 JSON）与派线下
+  （`rms/offline/*`）是**坐席**接口：用运营 esb-token、普通 JSON、不带 from-where，token 失效自动强刷重试一次。
+
+**关键：普通 dispatch 不行，必须「派线下」。** 用 `supplierDispatch`（单任务模拟那条）调度后，`getOrderInfo` 一直回
+`[-1] 订单尚未调度`。H5 这条要用 `rms/offline/supplierDispatchExecutive`（首调，无 taskId）/ `orgDispatchUpdate`（改调，带 taskId），
+**都带 `executeFlag:"3"`**（H5 执行方式）。派完 `getOrderInfo` 立刻可用。
+
+**验证码只有签收这一次需要**，且响应不含码（靠真实短信，测试号 18912979138）。`checkMobileVerifyCode` 成功后设备号
+与该单绑定，之后到达/开始/完成/GPS 只要 `checkCaseIdDeviceNumber`（不再要码）。所以 **H5 模拟是「签收半自动」**：
+前端发码 → 人填码 → 启动；设备号由后端**任务级**生成（`h5sim-<uuid>`）并入库，之后每步都用它。
+
+**启动**：前端（`TaskH5View`）准备阶段 查单 → agent-assign（`caseStatus<10` 才派）→ 派线下（executeFlag=3）→
+genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用）。然后发码拿 `sno`、人填 `verifyCode`，调
+`POST /api/task/start`（`channel:"H5"` + `h5Id`/`jisPhone`/`verifyCode`/`sno`/`workId`/`uploadPhotos` +
+`autoTechnicianFlow:true` + routePoints）。后端 `start()` 里 H5 的 `triggerSign` 在启动时
+`checkVerifyCode → checkDevice → jisSign` 一次做完（验证码/sno 只在 `TaskContext` 里，不入库），之后 GPS + 25/50/100%
+自动到达/开始/完成。jisComplete 要的 `rescueCategory` 从 `getOrderInfo` 的 `rescueCategoryList` 取一次后缓存。
+
+**照片走 H5 自己的清单**：`uploadPhotos=true` + 有 `workId` 时，分步上传（复用 `CaseFileService.uploadStepPhotosAsync`）
+对 H5 通道用 **`getSampleImageAndCasePicture/{h5Id}`**（按 h5Id 直接返回这单每步要拍什么，含 stepIdx/pictureType），
+而非 App 的 `getRescueSampleImage?companyId=2200&rescueCategory=`；`caseFromOrgId` 从 `getOrderInfo` 取。上传仍走
+`oms/caseFile/uploadImageAndDrawWatermark` + `from-where` 头，H5 任务没 token 就**回退坐席 token**（已验证能传）。
+**空驶照（pictureType=207）正常完成流程不传**——它是技师放空/空驶结算才拍的，H5 页面处处 `!== PictureType.KongShi`
+排除它，分步上传里一并排除。实测拖车单：到场 3 张（现场照2/人车合影202/行驶证4，stepIdx=2）+ 施救 4 张
+（背车上101/门头108/背车下102/确认书3，stepIdx≥3），jisComplete 不强制照片。
+
+**jisComplete 不强制照片**：那堆必拍照只是 H5 页面前端的校验，后端完成接口不卡，所以模拟即使不传照片也能走到 36 已完成。
+
+**老库迁移**：`db/rescue_h5.sql`（ALTER 都是 IF NOT EXISTS，给 `rescue_task` 加 `channel/h5_id/device_number/jis_phone`），
+文件名排在 `rescue_case.sql` 之后。`TaskController` 手工映射 `channel/h5Id/jisPhone/verifyCode/sno`（加字段两边都要改）。
+
+**已实跑验证**（2026-11-03）：订单 2611032700003/004 经 `TaskH5View` 的完整流程走到平台 36 已完成——
+H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完成；004 确认空驶照(207)被跳过（施救照 4 张而非 5 张）。
+测试建的 2611032700001/002/003/004 都是 H5 联调用的测试单，现已全部 36 已完成，可忽略（平台订单不支持删除）。
 
 ### RescueCase Status Codes
 

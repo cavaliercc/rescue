@@ -35,6 +35,12 @@ const router = createRouter({
           component: () => import('@/views/task/TaskView.vue'),
         },
         {
+          path: 'task-h5',
+          name: 'TaskH5',
+          meta: { title: 'H5模拟' },
+          component: () => import('@/views/task/TaskH5View.vue'),
+        },
+        {
           path: 'order',
           name: 'Order',
           meta: { title: '订单发起' },

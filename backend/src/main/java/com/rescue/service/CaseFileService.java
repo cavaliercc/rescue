@@ -36,9 +36,12 @@ public class CaseFileService {
     private static final String FALLBACK_RESCUE_CATEGORY = "1";
     /** 外部平台对连续上传有限流，每张之间留出间隔 */
     private static final long UPLOAD_GAP_MS = 3000;
+    /** 空驶照（空驶位置）——技师放空/空驶结算才拍，正常完成流程不上传 */
+    private static final int PIC_TYPE_KONGSHI = 207;
 
     private final RestTemplate restTemplate;
     private final ExternalAuthController externalAuthController;
+    private final H5RescueApiService h5Api;
 
     @Value("${external.rescue.base-url:https://sos.jsecode.com}")
     private String baseUrl;
@@ -160,9 +163,22 @@ public class CaseFileService {
     /** 拍照时的位置，取任务当前的 GPS 点（高德 GCJ-02） */
     public record PhotoSpot(String lon, String lat) {}
 
-    /** 一次分步上传的参数 */
+    /**
+     * 一次分步上传的参数。{@code h5Id} 非空 = H5 通道：必拍清单走 H5 自己的
+     * getSampleImageAndCasePicture/{h5Id}（而非 App 的 getRescueSampleImage）。
+     */
     public record StepUpload(String caseId, String workId, String token, String jisName,
-                             int minStep, int maxStep, String stageLabel) {}
+                             int minStep, int maxStep, String stageLabel, String h5Id) {
+        /** App 通道（无 h5Id） */
+        public StepUpload(String caseId, String workId, String token, String jisName,
+                          int minStep, int maxStep, String stageLabel) {
+            this(caseId, workId, token, jisName, minStep, maxStep, stageLabel, null);
+        }
+
+        boolean isH5() {
+            return h5Id != null && !h5Id.isBlank();
+        }
+    }
 
     /**
      * 后台上传 stepIdx 落在 [minStep, maxStep] 之间的必拍照片，走 H5 的
@@ -198,16 +214,29 @@ public class CaseFileService {
             throw new IllegalStateException("没有可用的 token");
         }
 
-        CaseInfo caseInfo = queryCaseInfo(req.caseId(), queryToken);
+        // 必拍清单与 caseFromOrgId：H5 通道用 H5 自己的接口（按 h5Id），App 通道用 getRescueSampleImage
+        String caseFromOrgId;
+        List<Map<String, Object>> config;
+        if (req.isH5()) {
+            config = h5Api.getSampleImageAndCasePicture(req.h5Id());
+            Object org = h5Api.getOrderInfo(req.h5Id()).get("caseFromOrgId");
+            caseFromOrgId = org == null ? "" : String.valueOf(org);
+        } else {
+            CaseInfo caseInfo = queryCaseInfo(req.caseId(), queryToken);
+            config = querySampleImageConfig(caseInfo.rescueCategory(), queryToken);
+            caseFromOrgId = caseInfo.caseFromOrgId();
+        }
         List<Map<String, Object>> todo = new ArrayList<>();
-        for (Map<String, Object> c : querySampleImageConfig(caseInfo.rescueCategory(), queryToken)) {
+        for (Map<String, Object> c : config) {
             if (!"1".equals(String.valueOf(c.get("requiredFlag")))) continue;
+            // 空驶照（pictureType=207）是技师放空/空驶结算才拍的，正常完成不传——与 H5 页面一致
+            if (PIC_TYPE_KONGSHI == toInt(c.get("pictureType"), -1)) continue;
             int step = toInt(c.get("stepIdx"), -1);
             if (step >= req.minStep() && step <= req.maxStep()) todo.add(c);
         }
         todo.sort((a, b) -> Integer.compare(toInt(a.get("stepIdx"), 0), toInt(b.get("stepIdx"), 0)));
         if (todo.isEmpty()) {
-            return req.stageLabel() + "：救援项目 " + caseInfo.rescueCategory() + " 这一步没有必拍照片";
+            return req.stageLabel() + "：这一步没有必拍照片";
         }
 
         File[] photos = new File(photoDir).listFiles(File::isFile);
@@ -235,7 +264,7 @@ public class CaseFileService {
                 body.add("openId", "H5");
                 body.add("caseId", req.caseId());
                 body.add("taskId", req.workId());
-                body.add("caseFromOrgId", caseInfo.caseFromOrgId());
+                body.add("caseFromOrgId", caseFromOrgId);
                 body.add("lon", at.lon());
                 body.add("lat", at.lat());
                 body.add("addr", queryAddress(at, queryToken));

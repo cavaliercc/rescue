@@ -24,6 +24,12 @@ export interface TaskStartParams {
   esbToken?: string
   autoTechnicianFlow?: boolean
   uploadPhotos?: boolean
+  /** H5 模拟：通道 + 链接 id + 技师手机号 + 签收短信验证码及其 sno */
+  channel?: 'APP' | 'H5'
+  h5Id?: string
+  jisPhone?: string
+  verifyCode?: string
+  sno?: string
   /** 订单服务类型 / 项目名，模拟报备匹配场景、渲染模板用 */
   rescueType?: number
   rescueCategoryName?: string

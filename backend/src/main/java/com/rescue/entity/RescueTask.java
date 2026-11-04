@@ -39,6 +39,15 @@ public class RescueTask {
     private String appVersion;
     private String esbToken;
 
+    /** 通道：APP（技师 App token，默认）/ H5（技师 H5 链接 + 设备号 + 短信验证码） */
+    private String channel;
+    /** genH5Link 返回链接里的 id，H5 全部接口都用它 */
+    private String h5Id;
+    /** 任务级设备号（签收时绑定，之后每步 checkCaseIdDeviceNumber 都用它） */
+    private String deviceNumber;
+    /** 技师手机号（H5 签收 / 发验证码用） */
+    private String jisPhone;
+
     /** 订单的服务类型（rescueType）与救援项目名称，模拟报备匹配场景 / 渲染模板用 */
     private Integer rescueType;
     private String rescueCategoryName;

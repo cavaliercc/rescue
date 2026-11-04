@@ -72,4 +72,16 @@ export const taskApi = {
   autoUpload: (caseId: string, taskId: string, token?: string) =>
     req<string>('post', '/api/external/caseFile/autoUpload', { caseId, taskId },
       token ? { 'X-Esb-Token': token } : undefined, 180000),
+
+  // ── H5 模拟（技师走 H5 页面接口，身份靠链接 id + 设备号 + 短信验证码）──
+  h5GenLink: (body: { rescueType: number; caseId: string; caseFromOrgId: number; caseToOrgId: number }, token?: string) =>
+    req<{ id: string }>('post', '/api/external/h5/gen-link', body,
+      token ? { 'X-Esb-Token': token } : undefined),
+  h5OfflineDispatch: (body: Record<string, unknown>, token?: string) =>
+    req<unknown>('post', '/api/external/h5/offline-dispatch', body,
+      token ? { 'X-Esb-Token': token } : undefined),
+  h5SendCode: (mobilePhone: string) =>
+    req<{ sno: string }>('post', '/api/external/h5/send-code', { mobilePhone }),
+  h5OrderInfo: (h5Id: string) =>
+    req<Record<string, unknown>>('get', `/api/external/h5/order-info/${h5Id}`),
 }
