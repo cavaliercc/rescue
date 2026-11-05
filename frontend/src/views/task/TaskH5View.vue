@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { OrderDetail, TaskStatus } from '@/types/task'
 import { taskApi } from '@/api/task'
-import { planDrivingRoute, resampleRoute } from '@/utils/amap'
+import { planDrivingRoute, resampleRoute, pickDestination } from '@/utils/amap'
 
 defineOptions({ name: 'TaskH5' })
 
@@ -40,6 +40,7 @@ const form = reactive({
   estArrDur: saved.estArrDur ?? 20,
   speed: saved.speed ?? 60,
   interval: saved.interval ?? 30,
+  randomDestKm: saved.randomDestKm ?? 5,
   uploadPhotos: saved.uploadPhotos ?? true,
 })
 function persist() {
@@ -51,6 +52,12 @@ const order = ref<OrderDetail | null>(null)
 const querying = ref(false)
 const originCoord = ref<{ lon: string; lat: string } | null>(null)
 const destCoord = ref<{ lon: string; lat: string } | null>(null)
+/** true = 该单本身没有目的地，终点是预览时就近随机生成的，只用来跑轨迹（不回传平台） */
+const destSimulated = ref(false)
+/** 随机终点的逆地理地址（只在 destSimulated 时有值） */
+const simDestAddr = ref('')
+/** 订单自身是否带目的地（搭电/换胎等非拖吊项目在平台上没有目的地） */
+const orderHasDest = computed(() => !!(order.value?.destLon && order.value?.destLat))
 
 async function queryOrder() {
   if (!form.caseId.trim()) { ElMessage.warning('请先输入订单号'); return }
@@ -61,6 +68,10 @@ async function queryOrder() {
     if (d.vehNo) form.vehNo = d.vehNo
     originCoord.value = d.rescueLon && d.rescueLat ? { lon: d.rescueLon, lat: d.rescueLat } : null
     destCoord.value = d.destLon && d.destLat ? { lon: d.destLon, lat: d.destLat } : null
+    destSimulated.value = false
+    simDestAddr.value = ''
+    routePoints.value = []
+    routeInfo.value = null
     ElMessage.success(`已读取订单：${d.rescueCategoryName ?? ''} / ${d.caseStatusName ?? ''}`)
     persist()
   } catch (e) {
@@ -152,17 +163,27 @@ const routePoints = ref<Array<{ lon: string; lat: string }>>([])
 const routeInfo = ref<{ distance: number; duration: number } | null>(null)
 
 async function previewRoute() {
-  if (!originCoord.value || !destCoord.value) {
-    ElMessage.warning('订单缺少起点或终点坐标（搭电/换胎类无目的地，请改用拖车单）')
+  if (!originCoord.value) {
+    ElMessage.warning('订单缺少救援起点坐标，无法规划路线')
     return
   }
   previewing.value = true
   try {
+    // 搭电/换胎等非拖吊单在平台上没有目的地：就近随机一个终点跑轨迹（参照多订单发起，终点不回传平台）
+    if (!destCoord.value) {
+      const dest = await pickDestination(originCoord.value, Math.max(0.5, form.randomDestKm))
+      destCoord.value = { lon: dest.point.lon, lat: dest.point.lat }
+      simDestAddr.value = dest.geo.address
+      destSimulated.value = true
+    }
     const result = await planDrivingRoute(originCoord.value, destCoord.value)
     const stepMeters = (form.speed / 3.6) * form.interval
     routePoints.value = resampleRoute(result.points, stepMeters)
     routeInfo.value = { distance: result.distance, duration: result.duration }
-    ElMessage.success(`路线规划成功，全程 ${(result.distance / 1000).toFixed(1)} km，共 ${routePoints.value.length} 个采样点`)
+    ElMessage.success(
+      `路线规划成功，全程 ${(result.distance / 1000).toFixed(1)} km，共 ${routePoints.value.length} 个采样点` +
+      (destSimulated.value ? '（随机终点）' : ''),
+    )
   } catch (e) {
     ElMessage.error((e as Error).message)
   } finally {
@@ -215,7 +236,7 @@ async function startSim() {
     const result = await taskApi.start({
       caseId: d.caseId,
       origin: { address: d.rescueAddress, ...(originCoord.value as any) },
-      destination: { address: d.destAddress ?? '', ...(destCoord.value as any) },
+      destination: { address: destSimulated.value ? simDestAddr.value : (d.destAddress ?? ''), ...(destCoord.value as any) },
       speed: form.speed,
       interval: form.interval,
       routePoints: routePoints.value,
@@ -317,7 +338,7 @@ const nodes = computed(() => {
             <div>{{ order.rescueAddress }}</div>
             <div class="text-gray-500">
               {{ order.rescueCategoryName }} · 来源 {{ order.caseFromOrgId }} · 状态 {{ order.caseStatusName }}
-              <span v-if="!destCoord" class="text-orange-500">· 无目的地（需拖车单才能跑路线）</span>
+              <span v-if="!orderHasDest" class="text-orange-500">· 无目的地（搭电/换胎等，预览时就近随机终点）</span>
             </div>
           </div>
         </el-form-item>
@@ -371,9 +392,14 @@ const nodes = computed(() => {
           <el-input-number v-model="form.interval" :min="3" :max="120" controls-position="right" @change="persist" />
           <span class="text-gray-400 ml-2 text-sm">秒</span>
         </el-form-item>
+        <el-form-item v-if="order && !orderHasDest" label="随机终点里程">
+          <el-input-number v-model="form.randomDestKm" :min="0.5" :max="100" :step="1" :precision="1" controls-position="right" @change="persist" />
+          <span class="text-gray-400 ml-2 text-sm">km · 无目的地时从救援点随机一个终点跑轨迹</span>
+        </el-form-item>
         <el-form-item>
-          <el-button :loading="previewing" :disabled="!destCoord" @click="previewRoute">预览路线</el-button>
+          <el-button :loading="previewing" :disabled="!originCoord" @click="previewRoute">预览路线</el-button>
           <span v-if="routeInfo" class="text-sm text-gray-500 ml-2">
+            <el-tag v-if="destSimulated" size="small" type="warning" effect="plain" class="mr-1">随机终点</el-tag>
             {{ (routeInfo.distance / 1000).toFixed(1) }} km · {{ routePoints.length }} 点
           </span>
         </el-form-item>
