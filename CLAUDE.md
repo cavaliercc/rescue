@@ -195,7 +195,10 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 前端发码 → 人填码 → 启动；设备号由后端**任务级**生成（`h5sim-<uuid>`）并入库，之后每步都用它。
 
 **启动**：前端（`TaskH5View`）准备阶段 查单 → agent-assign（`caseStatus<10` 才派）→ 派线下（executeFlag=3）→
-genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用）。然后发码拿 `sno`、人填 `verifyCode`，调
+genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用；`uploadPhotos = 开关 && !!workId`，**取不到 workId 照片开关直接关**）。
+查 workId 走 `GET /api/external/rms/task-list/{caseId}`，这个代理和订单查询一样走 `ExternalCaller`——前端准备阶段不带 token，
+**靠后端自动补缓存坐席 token**；曾经它是手写 try/catch、不带 token 就回「请求头缺少esb-token」，于是 workId 一直空、H5 单从不传照片。
+然后发码拿 `sno`、人填 `verifyCode`，调
 `POST /api/task/start`（`channel:"H5"` + `h5Id`/`jisPhone`/`verifyCode`/`sno`/`workId`/`uploadPhotos` +
 `autoTechnicianFlow:true` + routePoints）。后端 `start()` 里 H5 的 `triggerSign` 在启动时
 `checkVerifyCode → checkDevice → jisSign` 一次做完（验证码/sno 只在 `TaskContext` 里，不入库），之后 GPS + 25/50/100%

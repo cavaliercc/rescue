@@ -228,7 +228,7 @@ public class ExternalOrderController {
             url.append("&rescueResult=").append(UriUtils.encodeQueryParam(rescueResult, StandardCharsets.UTF_8));
         }
         return externalCaller.call("查询失败", token ->
-                handleSampleImageResponse(doGetSampleImage(url.toString(), token)));
+                handleRetCodeDetailResponse(doGetSampleImage(url.toString(), token)));
     }
 
     private ResponseEntity<Object> doGetSampleImage(String url, String token) {
@@ -237,8 +237,9 @@ public class ExternalOrderController {
         return restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), Object.class);
     }
 
+    /** 解包 retCode/detail 信封：List 直接返回；Map 看 retCode，成功取 detail（无则整个 map）。被取照片清单和查救援任务号共用。 */
     @SuppressWarnings("unchecked")
-    private ApiResponse<Object> handleSampleImageResponse(ResponseEntity<Object> resp) {
+    private ApiResponse<Object> handleRetCodeDetailResponse(ResponseEntity<Object> resp) {
         Object respBody = resp.getBody();
         if (respBody == null) return ApiResponse.fail("外部接口无响应");
         if (respBody instanceof java.util.List) {
@@ -270,51 +271,22 @@ public class ExternalOrderController {
         return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
     }
 
-    @SuppressWarnings("unchecked")
+    // 查救援任务号（取 workId / 已派技师）。和订单查询一样走 externalCaller：客户端不带 token 时
+    // 自动补缓存的坐席 token——H5 模拟准备阶段就是不带 token 调的，少了这步 workId 取不到、照片开关被关。
     @GetMapping("/rms/task-list/{caseId}")
-    public ApiResponse<Object> queryRescueTaskListByCaseId(
-            @PathVariable String caseId,
-            @RequestHeader(value = "X-Esb-Token", required = false) String token) {
+    public ApiResponse<Object> queryRescueTaskListByCaseId(@PathVariable String caseId) {
         String url = baseUrl + "/api/rms/queryRescueTaskListByCaseId";
+        return externalCaller.call("查询救援任务失败", token ->
+                handleRetCodeDetailResponse(doQueryRescueTaskList(url, caseId, token)));
+    }
+
+    private ResponseEntity<Object> doQueryRescueTaskList(String url, String caseId, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        if (token != null && !token.isBlank()) {
-            headers.set("esb-token", token);
-        }
+        headers.set("esb-token", token);
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("caseId", caseId);
-        try {
-            ResponseEntity<Object> resp = restTemplate.exchange(
-                url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
-            Object respBody = resp.getBody();
-            if (respBody == null) return ApiResponse.fail("外部接口无响应");
-            if (respBody instanceof java.util.List) {
-                return ApiResponse.ok(respBody);
-            }
-            if (respBody instanceof Map) {
-                Map<String, Object> respMap = (Map<String, Object>) respBody;
-                Object retCode = respMap.get("retCode");
-                if (retCode != null && !isRetCodeSuccess(retCode)) {
-                    return ApiResponse.fail(respMap.getOrDefault("retMsg", "查询失败").toString());
-                }
-                Object detail = respMap.get("detail");
-                return ApiResponse.ok(detail != null ? detail : respMap);
-            }
-            return ApiResponse.ok(respBody);
-        } catch (ResourceAccessException e) {
-            Throwable cause = e.getCause();
-            String causeType = cause != null ? cause.getClass().getSimpleName() : "unknown";
-            String causeMsg = cause != null ? cause.getMessage() : e.getMessage();
-            log.error("Query rescue task list network error caseId={} causeType={} causeMsg={}",
-                    caseId, causeType, causeMsg, e);
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时(SocketTimeout)，请检查出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达(" + causeType + "): " + causeMsg;
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Query rescue task list failed caseId={}: {}", caseId, e.getMessage(), e);
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        }
+        return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
     }
 
     /**
