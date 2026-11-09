@@ -112,7 +112,9 @@ public class ProblemReportRecordService {
             }
             String suffix = "（" + typeLabel(target.problemType()) + "，detailId=" + target.detailId() + "）";
             Set<String> after = recordIds(sub.getCaseId(), token);
-            if (before != null && after != null) {
+            // 提交后列表仍是空的：说明列表接口本身查不出数据（2026-11-08 起任何订单都回 4098，
+            // 实际记录在平台上是有的），没法据此判断，按平台的成功算。列表有数据却没有新编号才算没落库
+            if (before != null && after != null && !after.isEmpty()) {
                 after.removeAll(before);
                 if (after.isEmpty()) {
                     // 不只补贴类：实测部分文本说明 / 预约时间场景在新单上也会这样，原因在平台侧
@@ -304,7 +306,7 @@ public class ProblemReportRecordService {
         try {
             Map<String, Object> resp = exchange(HttpMethod.POST,
                     baseUrl + "/api/oms/problemReport/record/pageList",
-                    Map.of("caseId", caseId, "pageNum", 1, "pageSize", 50), token);
+                    Map.of("caseId", caseId, "startRow", 0, "maxSize", 50), token);
             Set<String> ids = new HashSet<>();
             if (resp.get("list") instanceof List<?> list) {
                 for (Object o : list) {
