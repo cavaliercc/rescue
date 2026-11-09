@@ -245,8 +245,8 @@ public class ReportSceneService {
                     ReportScene s = new ReportScene();
                     s.setCategoryId(c2.getId());
                     s.setName(sc.name);
-                    s.setSourceMode(SOURCE_ALL);
-                    s.setSourceOrgIdsJson("[]");
+                    s.setSourceMode(sc.sourceMode == null ? SOURCE_ALL : sc.sourceMode);
+                    s.setSourceOrgIdsJson(writeIds(sc.sourceIds));
                     s.setServiceTypesJson("[]");
                     s.setInputType(sc.inputType);
                     s.setSystemReply(sc.reply == null ? DEFAULT_REPLY : sc.reply);
@@ -275,93 +275,131 @@ public class ReportSceneService {
         return c;
     }
 
-    private record SeedScene(String name, String inputType, String reply, boolean notifyCustomer, boolean csIntervene, String note) {}
+    private String writeIds(List<Integer> ids) {
+        try {
+            return objectMapper.writeValueAsString(ids == null ? List.of() : ids);
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    private record SeedScene(String name, String inputType, String reply, boolean notifyCustomer, boolean csIntervene,
+                             String sourceMode, List<Integer> sourceIds, String note) {}
     private record SeedSecond(String name, List<SeedScene> scenes) {}
     private record SeedFirst(String name, List<SeedSecond> children) {}
 
-    private static SeedScene sc(String name, String reply, boolean cs, String note) {
-        return new SeedScene(name, INPUT_NONE, reply, false, cs, note);
-    }
-    private static SeedScene scCustomer(String name, String reply, String note) {
-        return new SeedScene(name, INPUT_CUSTOMER, reply, true, true, note);
-    }
-    private static SeedScene scInput(String name, String inputType, String reply, boolean cs, String note) {
-        return new SeedScene(name, inputType, reply, false, cs, note);
-    }
-
     /**
-     * 《报备.xlsx》的整理：一级 → 二级 → 情形。表里「机构控制」列区分的人保/非人保等，
-     * 因为客户 ID 要从平台客户名录里选，这里先都按「全部来源」灌入并把机构说明放进备注，由页面再细化。
-     * 「客服相关操作」写着向甲方报备的，按「报备客户」处理。
+     * 《分类汇总（梳理）-新版11.2.xlsx》的整理：一级（分类）→ 二级（情形，仅用于分组）→ 场景。
+     * 「机构控制」列已按平台客户名录展开成具体公司编号（补单/第三方账号不含）：人保 = 名称含「中国人民」的 20 家
+     * + 爱保科技(5478) + 车友部落(1129) + HZBZ(5489)；其余太平洋/平安/紫金/永诚/安华/大地/小鹏等按名称匹配。
+     * 同一情形的「其他」行按「全部客户」(all) 处理（Excel 里「其他」= 全部客户）；导入平台时同一分类下同名场景只建一个场景，
+     * 但该场景下每条本地场景各推一条客户分支，所以这类情形在平台上是「适用客户(限定)」+「全部客户(其他)」两条分支。
+     * 「报备甲方/向甲方报备」→ 报备客户。
      */
+    // —— 适用客户组（公司编号，来自平台客户名录；补单/第三方账号一律不含） ——
+    private static final List<Integer> G_RENBAO = List.of(1016, 1169, 1208, 1399, 1419, 1513, 3129, 3134, 3151, 3155, 3156, 3214, 3277, 3382, 3429, 3431, 3675, 3724, 3770, 5483, 5478, 1129, 5489); // 23 家
+    private static final List<Integer> G_XIUGAI = List.of(1016, 1169, 1208, 1399, 1419, 1513, 3129, 3134, 3151, 3155, 3156, 3214, 3277, 3382, 3429, 3431, 3675, 3724, 3770, 5483, 5478, 1129, 5489, 135, 4767, 4829, 4839, 5164, 5186, 1762, 2200, 5035, 5337, 1144, 3360, 4920, 5430, 4025, 4863, 5488, 5501, 5502, 5503, 4098); // 44 家
+    private static final List<Integer> G_JIAXIAOLUN = List.of(4879, 4746, 4775, 4744); // 4 家
+    private static final List<Integer> G_MUDIDI_BIANGENG = List.of(135, 1016, 1129, 1169, 1208, 1399, 1419, 1513, 3129, 3134, 3151, 3155, 3156, 3214, 3277, 3382, 3429, 3431, 3675, 3724, 3770, 4098, 4767, 4829, 4839, 5164, 5186, 5478, 5483, 5489); // 30 家
+    private static final List<Integer> G_MUDIDI_FEI = List.of(1016, 1169, 1208, 1399, 1419, 1513, 3129, 3134, 3151, 3155, 3156, 3214, 3277, 3382, 3429, 3431, 3675, 3724, 3770, 5483, 5478, 1129, 5489, 4879, 135, 4767, 4829, 4839, 5164, 5186); // 30 家
+    private static final List<Integer> G_BAOYUE = List.of(135, 1016, 1129, 1169, 1208, 1399, 1419, 1513, 3129, 3134, 3151, 3155, 3156, 3214, 3277, 3382, 3429, 3431, 3675, 3724, 3770, 4767, 4829, 4839, 5164, 5186, 5478, 5483, 5489); // 29 家
+    private static final List<Integer> G_PINGAN = List.of(134, 3670, 4555, 4609, 4741, 4743, 4744, 4745, 4746, 4747, 4748, 4749, 4750, 4751, 4752, 4753, 4769, 4773, 4775, 4780, 4782, 4783, 4786, 4787, 4789, 4791, 4805, 4806, 4807, 4808, 4809, 4856, 4873, 4878, 4879, 5458, 5584, 5585); // 38 家
+
+    private static final List<Integer> G_NONE = List.of();
+
     private static final List<SeedFirst> SEED = List.of(
-        new SeedFirst("派单类", List.of(
-            new SeedSecond("反馈所需时效较长", List.of(
-                sc("客户同意（人保）", "已记录", true, "机构控制：人保"),
-                sc("客户同意（非人保）", "已记录，请先正常安排", true, "机构控制：非人保"),
-                sc("客户等不及", "收到，请调度退回订单", true, null))),
-            new SeedSecond("拒单/要求改派", List.of(
-                sc("无师傅", "收到，请调度退回订单", true, null),
-                sc("地址、目的地问题要求改派其他服务商", "收到，请调度退回订单", true, null))),
-            new SeedSecond("取消订单", List.of(
-                sc("车主取消（车辆故障恢复、由其他方安排等）", "收到，平台客服将在核实后取消", true, null),
-                sc("事故车，已说服客户取消故障订单", "收到，平台客服将在核实后取消", true, null),
-                sc("订单重复", "收到，平台客服将在核实后取消", true, null),
-                sc("非正常路段客户同意取消订单（高速、高架）", "收到，平台客服将在核实后取消", true, null),
-                sc("车主等不及同意取消", "收到，平台客服将在核实后取消", true, null),
-                sc("车主希望改时间，先取消", "收到，平台客服将在核实后取消", true, null),
-                sc("车牌号报错，客户同意取消", "收到，平台客服将在核实后取消", true, null),
-                sc("无法施救要求取消", "收到，平台客服将在核实后取消", true, null))),
-            new SeedSecond("事故车报备/询问是否安排", List.of(
-                scCustomer("事故车报备/询问是否安排", "收到，请等待平台客服确认和通知", "客服相关操作：向甲方报备"))),
-            new SeedSecond("改项目", List.of(
-                scCustomer("修改项目/增加项目（需报备机构）", "收到，请等待平台客服确认和通知",
-                        "机构控制：人保、太平洋、紫金、永诚、安华、大地均需报备；客服操作：反馈甲方，截图留存"),
-                sc("修改项目/增加项目（无需报备机构）", "已记录，请直接自行修改", false, "机构控制：平安、国寿、中华无需报备，直接修改"),
-                scCustomer("架小轮（需报备机构）", "已记录，请自行添加项目",
-                        "机构控制：厦门平安、青岛平安、山东平安；建议采用机器人直接向甲方报备"),
-                sc("架小轮（其他）", "收到，请自行添加项目", false, "机构控制：其他"))),
-            new SeedSecond("转预约", List.of(
-                scInput("反馈客户需要延迟安排", INPUT_BOOK_TIME, "收到，请自行将订单转为预约单", true, null),
-                scInput("报备预约（需客服转预约）", INPUT_BOOK_TIME, "收到，平台客服将在核实后转为预约", true, "机构控制：人保、辽宁太平洋"),
-                scInput("报备预约（其他）", INPUT_BOOK_TIME, "收到，请自行转预约", false, "机构控制：其他"))))),
-        new SeedFirst("拍照问题报备", List.of(
-            new SeedSecond("无故障码", List.of(scCustomer("无故障码", "已记录", "平安订单需报备，其他机构要求需要详细整理；建议机器人直接向甲方报备"))),
-            new SeedSecond("无车牌", List.of(scCustomer("无车牌", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("无好评照报备", List.of(scCustomer("无好评照报备", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("无行驶证", List.of(scCustomer("无行驶证", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("仪表盘不亮", List.of(scCustomer("仪表盘不亮", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("因特殊原因拍不了某种照片", List.of(scCustomer("因特殊原因拍不了某种照片", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("电瓶检测仪异常值报备", List.of(scCustomer("电瓶检测仪异常值报备", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("反馈无门头照", List.of(scCustomer("反馈无门头照", "已记录", "建议采用机器人直接向甲方报备"))),
-            new SeedSecond("反馈其他照片异常", List.of(scCustomer("反馈其他照片异常", "已记录", "建议采用机器人直接向甲方报备"))))),
-        new SeedFirst("地址问题", List.of(
-            new SeedSecond("反馈救援地点预订单不符需变更", List.of(
-                sc("仍由己方承接", "已记录，请输入正确地址", false, null),
-                sc("要求改派", "收到，请调度退回订单", true, null))),
+        new SeedFirst("常规报备", List.of(
+            new SeedSecond("修改项目/增加项目", List.of(
+                new SeedScene("修改项目/增加项目", INPUT_NONE, "收到，请等待平台客服确认和通知", true, true, SOURCE_INCLUDE, G_XIUGAI, "机构控制：人保、太平洋、紫金、永诚、安华、大地、小鹏"),
+                new SeedScene("修改项目/增加项目", INPUT_NONE, "已记录，请直接自行修改", false, false, SOURCE_ALL, G_NONE, "机构控制：其他（=全部客户），自行修改无需报备"))),
+            new SeedSecond("架小轮", List.of(
+                new SeedScene("架小轮", INPUT_NONE, "已记录，请自行添加项目", true, true, SOURCE_INCLUDE, G_JIAXIAOLUN, "机构控制：厦门平安、青岛平安、山东平安、福建平安"),
+                new SeedScene("架小轮", INPUT_NONE, "收到，请自行添加项目", false, false, SOURCE_ALL, G_NONE, "机构控制：其他（=全部客户）"))),
+            new SeedSecond("反馈救援地点预订单不符需变更-无需改派", List.of(
+                new SeedScene("反馈救援地点预订单不符需变更-无需改派", INPUT_NONE, "已记录，请输入正确地址", false, false, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("反馈救援地点预订单不符需变更-要求改派", List.of(
+                new SeedScene("反馈救援地点预订单不符需变更-要求改派", INPUT_NONE, "收到，请调度退回订单", false, true, SOURCE_ALL, G_NONE, "所有；要求改派其他服务商，调度退回订单"))),
             new SeedSecond("反馈目的地变更", List.of(
-                scCustomer("有目的地的事故订单（需报备）", "已记录，请关注平台客服通知", "机构控制：江苏人保有目的地的订单事故订单（阳光）、小鹏；建议机器人直接向甲方报备"),
-                sc("其他故障订单", "已记录，请输入正确地址", false, "机构控制：其他故障订单"))),
+                new SeedScene("反馈目的地变更", INPUT_NONE, "已记录，请等待平台客服通知", true, false, SOURCE_INCLUDE, G_MUDIDI_BIANGENG, "机构控制：事故案件、小鹏、人保、太平洋（“事故案件”为服务类型，未并入适用客户，如需按事故单限制请加服务类型）"),
+                new SeedScene("反馈目的地变更", INPUT_NONE, "已记录，请输入正确地址", false, false, SOURCE_ALL, G_NONE, "机构控制：其他故障订单（=全部客户）"))),
             new SeedSecond("报备目的地非维修单位", List.of(
-                scCustomer("报备目的地非维修单位", "已记录，请关注平台客服通知", "客服相关操作：向甲方报备"))))),
-        new SeedFirst("费用问题", List.of(
-            new SeedSecond("申请补贴", List.of(
-                scInput("申请补贴", INPUT_SUBSIDY, "录入金额及事由", true, "按项目设置警戒线，线内直接记录，超限客服介入，并通知供应商经理"))),
-            new SeedSecond("吊车报价", List.of(
-                scInput("吊车报价", INPUT_CRANE_QUOTE, "已记录，请等待平台客服确认", true, "涉及统一议价界面，一并计算"))),
-            new SeedSecond("困境议价", List.of(
-                scInput("困境议价", INPUT_TRAP_BARGAIN, "已记录，请等待平台客服确认", true, "涉及统一议价界面，一并计算"))),
-            new SeedSecond("复杂事故订单议价", List.of(
-                scInput("复杂事故订单议价", INPUT_TRAP_BARGAIN, "已记录，请等待平台客服确认", true, null))))),
-        new SeedFirst("报备线下", List.of(
-            new SeedSecond("报备为线下H5", List.of(sc("报备为线下H5", "已记录，请调度自行发送H5链接", false, null))),
-            new SeedSecond("报备为纯线下非H5", List.of(sc("报备为纯线下非H5", "已记录", true, null))),
-            new SeedSecond("线下要求介入完成", List.of(sc("线下要求介入完成", "收到，请调度自行介入完成", false,
-                    "后续处理：给供应商调度端开放权限，对线下订单给与状态介入、照片上传功能"))))),
-        new SeedFirst("其他", List.of(
-            new SeedSecond("联系不上车主", List.of(scCustomer("联系不上车主", "收到，平台客服将尝试联系处理", "客服相关操作：反馈甲方看有没有其他联系方式"))),
-            new SeedSecond("反馈客户提出特殊要求", List.of(sc("反馈客户提出特殊要求", "收到，平台客服将尝试联系处理，请等待客服通知", true, null))),
-            new SeedSecond("无好评报备", List.of(sc("无好评报备", "已记录", false, null))),
-            new SeedSecond("开车上板/免责报备", List.of(sc("开车上板/免责报备", "收到，平台不建议开车上板，请做好安全措施，并留存证据", false, null)))))
+                new SeedScene("报备目的地非维修单位", INPUT_NONE, "已记录，请等待平台客服通知", true, true, SOURCE_INCLUDE, G_MUDIDI_FEI, "机构控制：人保、厦门平安、太平洋"))),
+            new SeedSecond("无好评照报备", List.of(
+                new SeedScene("无好评照报备", INPUT_NONE, "已记录", false, false, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("无好评报备", List.of(
+                new SeedScene("无好评报备", INPUT_NONE, "已记录", false, false, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("事故车报备/询问是否安排", List.of(
+                new SeedScene("事故车报备/询问是否安排", INPUT_NONE, "收到，请等待平台客服确认和通知", true, true, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("非正常路段报备", List.of(
+                new SeedScene("非正常路段报备", INPUT_NONE, "收到，请等待平台客服确认和通知", true, true, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("开车上板", List.of(
+                new SeedScene("开车上板", INPUT_NONE, "收到，平台不建议开车上板，请做好安全措施，并留存证据", false, false, SOURCE_ALL, G_NONE, "所有"))),
+            new SeedSecond("不同意签免责", List.of(
+                new SeedScene("不同意签免责", INPUT_NONE, "收到，请等待平台客服确认和通知", true, true, SOURCE_ALL, G_NONE, "所有"))))),
+        new SeedFirst("时效与改派", List.of(
+            new SeedSecond("客户同意", List.of(
+                new SeedScene("客户同意", INPUT_NONE, "已记录", false, true, SOURCE_INCLUDE, G_RENBAO, "机构控制：人保"),
+                new SeedScene("客户同意", INPUT_NONE, "已记录，请先正常安排", false, true, SOURCE_EXCLUDE, G_RENBAO, "机构控制：非人保"))),
+            new SeedSecond("客户等不及", List.of(
+                new SeedScene("客户等不及", INPUT_NONE, "收到，请调度退回订单", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("无师傅", List.of(
+                new SeedScene("无师傅", INPUT_NONE, "收到，请调度退回订单", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("地址、目的地问题要求改派其他服务商", List.of(
+                new SeedScene("地址、目的地问题要求改派其他服务商", INPUT_NONE, "收到，请调度退回订单", false, true, SOURCE_ALL, G_NONE, null))))),
+        new SeedFirst("订单取消", List.of(
+            new SeedSecond("车主取消（车辆故障恢复、由其他方安排等）", List.of(
+                new SeedScene("车主取消（车辆故障恢复、由其他方安排等）", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("事故车，已说服客户取消故障订单", List.of(
+                new SeedScene("事故车，已说服客户取消故障订单", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("订单重复", List.of(
+                new SeedScene("订单重复", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("非正常路段客户同意取消订单（高速、高架）", List.of(
+                new SeedScene("非正常路段客户同意取消订单（高速、高架）", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("车主等不及同意取消", List.of(
+                new SeedScene("车主等不及同意取消", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("车主希望改时间，先取消", List.of(
+                new SeedScene("车主希望改时间，先取消", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("车牌号报错，客户同意取消", List.of(
+                new SeedScene("车牌号报错，客户同意取消", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("无法施救要求取消", List.of(
+                new SeedScene("无法施救要求取消", INPUT_NONE, "收到，平台客服将在核实后取消", false, true, SOURCE_ALL, G_NONE, null))))),
+        new SeedFirst("转预约", List.of(
+            new SeedSecond("反馈客户需要延迟安排", List.of(
+                new SeedScene("反馈客户需要延迟安排", INPUT_BOOK_TIME, "收到，请自行将订单转为预约单", false, true, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("报备预约", List.of(
+                new SeedScene("报备预约", INPUT_BOOK_TIME, "收到，平台客服将在核实后转为预约", false, true, SOURCE_INCLUDE, G_BAOYUE, "机构控制：人保、太平洋"),
+                new SeedScene("报备预约", INPUT_BOOK_TIME, "收到，请自行转预约", false, false, SOURCE_ALL, G_NONE, "机构控制：其他（=全部客户）"))))),
+        new SeedFirst("照片异常", List.of(
+            new SeedSecond("无故障码", List.of(
+                new SeedScene("无故障码", INPUT_NONE, "已记录", true, true, SOURCE_INCLUDE, G_PINGAN, "机构控制：平安订单需报备，其他机构要求需要详细整理；向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("无车牌", List.of(
+                new SeedScene("无车牌", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "Excel机构控制为空（按全部来源）；平台现把照片异常各场景限平安；向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("无行驶证", List.of(
+                new SeedScene("无行驶证", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("仪表盘不亮", List.of(
+                new SeedScene("仪表盘不亮", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("因特殊原因拍不了某种照片", List.of(
+                new SeedScene("因特殊原因拍不了某种照片", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("电瓶检测仪异常值报备", List.of(
+                new SeedScene("电瓶检测仪异常值报备", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("反馈无门头照", List.of(
+                new SeedScene("反馈无门头照", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))),
+            new SeedSecond("反馈其他照片异常", List.of(
+                new SeedScene("反馈其他照片异常", INPUT_NONE, "已记录", true, true, SOURCE_ALL, G_NONE, "同上，向甲方报备，建议采用机器人直接向甲方报备"))))),
+        new SeedFirst("转线下", List.of(
+            new SeedSecond("报备为线下H5", List.of(
+                new SeedScene("报备为线下H5", INPUT_NONE, "已记录，请调度自行发送H5链接", false, false, SOURCE_ALL, G_NONE, null))),
+            new SeedSecond("报备为纯线下非H5", List.of(
+                new SeedScene("报备为纯线下非H5", INPUT_NONE, "已记录", false, true, SOURCE_ALL, G_NONE, "系统回复Excel留空，按默认“已记录”"))),
+            new SeedSecond("线下要求介入完成", List.of(
+                new SeedScene("线下要求介入完成", INPUT_NONE, "收到，请调度自行介入完成", false, false, SOURCE_ALL, G_NONE, "后续处理：给供应商调度端开放权限，对线下订单给予状态介入、照片上传功能"))))),
+        new SeedFirst("客户问题", List.of(
+            new SeedSecond("联系不上车主", List.of(
+                new SeedScene("联系不上车主", INPUT_NONE, "收到，平台客服将尝试联系处理", true, true, SOURCE_ALL, G_NONE, "客服相关操作：反馈甲方看有没有其他联系方式"))),
+            new SeedSecond("反馈客户提出特殊要求", List.of(
+                new SeedScene("反馈客户提出特殊要求", INPUT_NONE, "收到，平台客服将尝试联系处理，请等待客服通知", false, true, SOURCE_ALL, G_NONE, null))))),
+        new SeedFirst("其他报备", List.of(
+            new SeedSecond("沟通界面", List.of(
+                new SeedScene("沟通界面", INPUT_NONE, "已记录", false, false, SOURCE_ALL, G_NONE, "Excel仅列“沟通界面”，其余列留空")))))
     );
 }

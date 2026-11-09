@@ -6,7 +6,7 @@
     <div class="li-head">
       <span class="rc-sub">
         勾选本地场景，本地一级 → 平台分类、场景直接挂在分类下（平台没有二级这层，本地二级只用来分组）；
-        按名字在平台上找不到的就建出来——平台不会自动去重，所以同名的一律复用，不会建出第二份。
+        同名场景平台只建一个，但同名的每条本地场景各推一条客户分支（如「适用客户」+「全部客户」），不会建出重复场景。
       </span>
     </div>
 
@@ -241,21 +241,15 @@ async function run() {
       }
       if (!cat) continue
 
-      // 本地二级在平台上没有对应层：把一级下勾中的场景收拢到一起，同名只取第一条
-      const seen = new Set<string>()
-      const wanted: TreeNode[] = []
+      // 本地二级在平台上没有对应层：把一级下勾中的场景收拢到一起（不去重——
+      // 同名场景平台只建一个，但每条本地场景各推一条客户分支，如「适用客户」+「全部客户」）
+      const picked: TreeNode[] = []
       for (const l2 of l1.children ?? []) {
         for (const sc of l2.children ?? []) {
-          if (!keys.has(sc.key)) continue
-          if (seen.has(sc.label)) {
-            log(`${l1.label} / ${sc.label}`, 'skipped', `本地「${l2.label}」下的同名场景，平台同一分类下只建一个`)
-            continue
-          }
-          seen.add(sc.label)
-          wanted.push(sc)
+          if (keys.has(sc.key)) picked.push(sc)
         }
       }
-      if (wanted.length) await importScenes(l1.label, cat.categoryId, wanted, dictCodes, log)
+      if (picked.length) await importScenes(l1.label, cat.categoryId, picked, dictCodes, log)
     }
     emit('done')
     const failed = rows.value.filter((r) => r.status === 'failed').length
@@ -268,28 +262,33 @@ async function run() {
   }
 }
 
-/** 一个分类下的场景：缺的场景建出来，客户分支按本地规则一次性提交 */
+/**
+ * 一个分类下的场景：**同名场景平台只建一个**，但同名的每条本地场景**各推一条客户分支**
+ * （例如「修改项目」的 适用客户(限定) + 全部客户(其他) 两条，都挂在同一个平台场景下）。
+ */
 async function importScenes(
-  catName: string, catId: string, wanted: TreeNode[],
+  catName: string, catId: string, picked: TreeNode[],
   dictCodes: number[], log: (p: string, s: Status, n?: string) => void,
 ) {
   let list: PlatformScene[] = []
   try {
     list = await reportCfgApi.sceneTree(catId)
   } catch (e) {
-    wanted.forEach((sc) => log(`${catName} / ${sc.label}`, 'failed', msgOf(e)))
+    picked.forEach((sc) => log(`${catName} / ${sc.label}`, 'failed', msgOf(e)))
     return
   }
 
+  // 1) 建场景：同名只建一个
+  const names = [...new Set(picked.map((sc) => sc.label))]
   let dirty = false
-  for (const sc of wanted) {
-    const path = `${catName} / ${sc.label}`
-    if (list.some((x) => x.categoryName === sc.label)) {
+  for (const name of names) {
+    const path = `${catName} / ${name}`
+    if (list.some((x) => x.categoryName === name)) {
       log(path, 'reused')
       continue
     }
     try {
-      await reportCfgApi.addCategory({ parentCategoryId: catId, categoryName: sc.label })
+      await reportCfgApi.addCategory({ parentCategoryId: catId, categoryName: name })
       dirty = true
       log(path, 'created')
     } catch (e) {
@@ -300,33 +299,63 @@ async function importScenes(
   if (dirty) list = await reportCfgApi.sceneTree(catId)
   if (!withBranch.value) return
 
+  // 2) 分支：按场景名分组，组内每条本地场景各推一条分支
   const items: PlatformBranch[] = []
   const labels: string[] = []
-  for (const sc of wanted) {
-    const scene = list.find((x) => x.categoryName === sc.label)
-    if (!scene) continue
-    const local = props.scenes.find((x) => x.id === sc.id)
-    const branchName = branchNameOfLocal(local)
+  const byName = new Map<string, TreeNode[]>()
+  for (const sc of picked) {
+    const arr = byName.get(sc.label) ?? []
+    arr.push(sc)
+    byName.set(sc.label, arr)
+  }
+
+  for (const [name, group] of byName) {
+    const scene = list.find((x) => x.categoryName === name)
+    if (!scene) continue // 建场景失败的已记日志
     const branches = scene.customerBranchList ?? []
-    // 先认同名；再认之前导入留下的分支——本地适用方式变过（全部客户 → 适用客户）时名字对不上，
-    // 按名字找就会在同一场景下再建一条。手工建的其它名字的分支不碰
-    const exist = branches.find((b) => b.branchName === branchName)
-      ?? branches.find((b) => IMPORT_BRANCH_NAMES.includes(b.branchName.trim()))
-    const path = `${catName} / ${sc.label} · ${branchName}`
-    if (exist && !overwriteBranch.value) {
-      log(path, 'skipped', `平台已有分支「${exist.branchName}」`)
-      continue
+    const consumed = new Set<string>() // 本场景内已占用的平台分支 detailId
+
+    // 本批会产生的分支名——同一场景内两条本地同适用方式时挂 -2/-3，避免平台按名互相覆盖
+    const nameCount = new Map<string, number>()
+    const locals = group.map((sc) => props.scenes.find((x) => x.id === sc.id))
+    const branchNames = locals.map((local) => {
+      let bn = branchNameOfLocal(local)
+      const c = (nameCount.get(bn) ?? 0) + 1
+      nameCount.set(bn, c)
+      return c > 1 ? `${bn}-${c}` : bn
+    })
+    const targetNames = new Set(branchNames)
+
+    for (let i = 0; i < group.length; i++) {
+      const local = locals[i]
+      const branchName = branchNames[i]
+      const path = `${catName} / ${name} · ${branchName}`
+      // 先认同名且未被本批占用的；再认之前导入留下、且不会被本批精确认领的分支
+      // （本地适用方式变过时名字对不上，按 IMPORT_BRANCH_NAMES 找回原地更新）。手工建的其它名字分支不碰
+      const exist =
+        branches.find((b) => b.branchName === branchName && !consumed.has(b.detailId ?? '')) ??
+        branches.find(
+          (b) =>
+            IMPORT_BRANCH_NAMES.includes(b.branchName.trim()) &&
+            !targetNames.has(b.branchName.trim()) &&
+            !consumed.has(b.detailId ?? ''),
+        )
+      if (exist?.detailId) consumed.add(exist.detailId)
+      if (exist && !overwriteBranch.value) {
+        log(path, 'skipped', `平台已有分支「${exist.branchName}」`)
+        continue
+      }
+      items.push(toPlatformBranch({
+        sceneId: scene.categoryId,
+        branchName,
+        local,
+        dictCodes,
+        detailId: exist?.detailId,
+      }))
+      labels.push(path)
+      const renamed = exist && exist.branchName !== branchName
+      log(path, exist ? 'updated' : 'created', renamed ? `客户分支（原「${exist!.branchName}」改名）` : '客户分支')
     }
-    items.push(toPlatformBranch({
-      sceneId: scene.categoryId,
-      branchName,
-      local,
-      dictCodes,
-      detailId: exist?.detailId,
-    }))
-    labels.push(path)
-    const renamed = exist && exist.branchName !== branchName
-    log(path, exist ? 'updated' : 'created', renamed ? `客户分支（原「${exist!.branchName}」改名）` : '客户分支')
   }
   if (!items.length) return
   try {
