@@ -19,6 +19,8 @@ public class ReportRecord {
     private Long sceneId;
     /** 一级 / 二级 / 场景 */
     private String scenePath;
+    /** 本地实际走的客户分支：适用客户 / 排除客户 / 全部客户；「本地无适用分支」= 这个客户在本地没有对应分支，沿用指定的那条 */
+    private String branchName;
     /** start / signed / arrived / started / completed / manual */
     private String triggerStage;
     private String inputType;
@@ -37,6 +39,12 @@ public class ReportRecord {
     private String status;
     private Boolean platformSync;
     private String platformResult;
+    /** 平台「报备甲方消息」里这次提交生成的反馈客户记录（只有需报备客户的分支才有） */
+    private String customerRecordId;
+    /** 平台发送状态，如「发送成功」「发送失败」 */
+    private String customerSendStatus;
+    /** 平台按报备客户模板渲染后发给客户的内容 */
+    private String customerSendMsg;
     private String vehNo;
     private String jisName;
     private String rescueCategoryName;

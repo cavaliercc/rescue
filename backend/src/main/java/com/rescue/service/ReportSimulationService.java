@@ -111,6 +111,10 @@ public class ReportSimulationService {
         ReportScene scene = sceneService.getScene(req.getSceneId());
         if (scene == null) throw new IllegalArgumentException("报备场景不存在: " + req.getSceneId());
         if (req.getCaseId() == null || req.getCaseId().isBlank()) throw new IllegalArgumentException("缺少订单号");
+        // 指定的是场景，实际规则按这单的来源 / 服务类型落到同名场景的某条客户分支上
+        ReportScene branch = sceneService.resolveBranch(scene, req.getCaseFromOrgId(), req.getRescueType());
+        String branchName = branch != null ? ReportSceneService.branchName(branch) : "本地无适用分支";
+        if (branch != null) scene = branch;
 
         String inputType = scene.getInputType() == null ? ReportSceneService.INPUT_NONE : scene.getInputType();
         String inputValue = blank(req.getInputValue()) ? generateInput(inputType) : req.getInputValue();
@@ -122,6 +126,7 @@ public class ReportSimulationService {
         rec.setWorkId(req.getWorkId());
         rec.setSceneId(scene.getId());
         rec.setScenePath(sceneService.scenePath(scene));
+        rec.setBranchName(branchName);
         rec.setTriggerStage(req.getTriggerStage() == null ? "manual" : req.getTriggerStage());
         rec.setInputType(inputType);
         rec.setInputValue(inputValue);
@@ -154,7 +159,14 @@ public class ReportSimulationService {
         boolean sync = Boolean.TRUE.equals(req.getSyncPlatform());
         rec.setPlatformSync(sync);
         if (sync) {
-            rec.setPlatformResult(submitToPlatform(req, scene, remark, inputValue));
+            ProblemReportRecordService.SubmitResult res = submitToPlatform(req, scene, remark, inputValue);
+            rec.setPlatformResult(res.summary());
+            Map<String, Object> cr = res.customerRecord();
+            if (cr != null) {
+                rec.setCustomerRecordId(str(cr.get("recordId")));
+                rec.setCustomerSendStatus(str(cr.get("sendStatusDesc")));
+                rec.setCustomerSendMsg(str(cr.get("sendMsg")));
+            }
         }
 
         rec.setCreatedAt(LocalDateTime.now());
@@ -166,19 +178,28 @@ public class ReportSimulationService {
 
     // ── 记录查询 / 处理 ─────────────────────────────────────────
 
-    public Map<String, Object> listRecords(String caseId, String status, int page, int limit) {
-        LambdaQueryWrapper<ReportRecord> where = new LambdaQueryWrapper<>();
-        if (!blank(caseId)) where.like(ReportRecord::getCaseId, caseId.trim());
-        if (!blank(status)) where.eq(ReportRecord::getStatus, status);
-        long total = recordMapper.selectCount(where);
+    public Map<String, Object> listRecords(String caseId, String status, String customer, int page, int limit) {
+        long total = recordMapper.selectCount(recordFilter(caseId, status, customer));
         // PostgreSQL 不接受 COUNT 带 ORDER BY，排序和分页只加在取列表的那条上
-        LambdaQueryWrapper<ReportRecord> q = new LambdaQueryWrapper<>();
-        if (!blank(caseId)) q.like(ReportRecord::getCaseId, caseId.trim());
-        if (!blank(status)) q.eq(ReportRecord::getStatus, status);
+        LambdaQueryWrapper<ReportRecord> q = recordFilter(caseId, status, customer);
         q.orderByDesc(ReportRecord::getId)
                 .last("LIMIT " + Math.max(1, limit) + " OFFSET " + Math.max(0, (page - 1) * limit));
         List<ReportRecord> list = recordMapper.selectList(q);
         return Map.of("total", total, "list", list);
+    }
+
+    /** customer：yes = 本地规则要报备客户 或 平台生成了反馈客户记录；no = 两边都没有 */
+    private LambdaQueryWrapper<ReportRecord> recordFilter(String caseId, String status, String customer) {
+        LambdaQueryWrapper<ReportRecord> q = new LambdaQueryWrapper<>();
+        if (!blank(caseId)) q.like(ReportRecord::getCaseId, caseId.trim());
+        if (!blank(status)) q.eq(ReportRecord::getStatus, status);
+        if ("yes".equals(customer)) {
+            q.and(w -> w.eq(ReportRecord::getNotifyCustomer, true).or().isNotNull(ReportRecord::getCustomerRecordId));
+        } else if ("no".equals(customer)) {
+            q.and(w -> w.and(x -> x.isNull(ReportRecord::getNotifyCustomer).or().eq(ReportRecord::getNotifyCustomer, false))
+                    .isNull(ReportRecord::getCustomerRecordId));
+        }
+        return q;
     }
 
     public ReportRecord getRecord(Long id) {
@@ -266,7 +287,7 @@ public class ReportSimulationService {
      * 平台侧的供应商报备已经改成 `problemReport/record/add`，见 ProblemReportRecordService。
      * 失败只记结果，不影响本地模拟。
      */
-    private String submitToPlatform(SimulateRequest req, ReportScene scene, String remark, String inputValue) {
+    private ProblemReportRecordService.SubmitResult submitToPlatform(SimulateRequest req, ReportScene scene, String remark, String inputValue) {
         ProblemReportRecordService.Submission sub = new ProblemReportRecordService.Submission();
         sub.setCaseId(req.getCaseId());
         sub.setCompanyId(req.getCaseFromOrgId());
@@ -283,7 +304,11 @@ public class ReportSimulationService {
         sub.setInputValue(inputValue);
         sub.setSubType(req.getSubType());
         sub.setMile(req.getMile());
-        return platformRecordService.submit(sub);
+        return platformRecordService.submitWithRecord(sub);
+    }
+
+    private static String str(Object o) {
+        return o == null ? null : String.valueOf(o);
     }
 
     private static boolean blank(String s) {

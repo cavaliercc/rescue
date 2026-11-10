@@ -37,6 +37,8 @@ export interface ReportRecord {
   workId?: string
   sceneId?: number
   scenePath?: string
+  /** 本地实际走的客户分支 */
+  branchName?: string
   triggerStage?: string
   inputType?: InputType
   inputValue?: string
@@ -49,6 +51,10 @@ export interface ReportRecord {
   status?: 'recorded' | 'cs_pending' | 'cs_handled'
   platformSync?: boolean
   platformResult?: string
+  /** 平台「报备甲方消息」里这次提交生成的反馈客户记录（只有需报备客户的分支才有） */
+  customerRecordId?: string
+  customerSendStatus?: string
+  customerSendMsg?: string
   vehNo?: string
   jisName?: string
   rescueCategoryName?: string
@@ -100,7 +106,7 @@ export const reportApi = {
   reset: () => req<null>('post', '/api/report/config/reset', {}),
   customers: () => req<ReportCustomer[]>('get', '/api/report/customers'),
   simulate: (body: SimulateReportRequest) => req<ReportRecord>('post', '/api/report/simulate', body),
-  records: (params: { caseId?: string; status?: string; page?: number; limit?: number }) =>
+  records: (params: { caseId?: string; status?: string; customer?: 'yes' | 'no'; page?: number; limit?: number }) =>
     req<{ total: number; list: ReportRecord[] }>('get', '/api/report/records', params),
   handle: (id: number) => req<ReportRecord>('post', `/api/report/records/${id}/handle`, {}),
   deleteRecord: (id: number) => req<null>('delete', `/api/report/records/${id}`),

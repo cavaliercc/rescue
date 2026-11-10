@@ -152,9 +152,11 @@ public class ReportController {
     public ApiResponse<Map<String, Object>> records(
             @RequestParam(required = false) String caseId,
             @RequestParam(required = false) String status,
+            /** yes = 触发了报备客户（本地规则或平台任一边），no = 两边都没触发 */
+            @RequestParam(required = false) String customer,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int limit) {
-        return ApiResponse.ok(simulationService.listRecords(caseId, status, page, limit));
+        return ApiResponse.ok(simulationService.listRecords(caseId, status, customer, page, limit));
     }
 
     @GetMapping("/records/{id}")

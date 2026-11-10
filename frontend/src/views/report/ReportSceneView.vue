@@ -137,6 +137,10 @@
                 <el-option label="待客服处理" value="cs_pending" />
                 <el-option label="客服已处理" value="cs_handled" />
               </el-select>
+              <el-select v-model="recordQuery.customer" size="small" clearable placeholder="报备客户" style="width: 130px" @change="loadRecords">
+                <el-option label="触发报备客户" value="yes" />
+                <el-option label="未触发" value="no" />
+              </el-select>
               <el-button size="small" :loading="recordsLoading" @click="loadRecords">查询</el-button>
               <el-button size="small" type="primary" @click="openManual">手动模拟报备</el-button>
             </div>
@@ -147,9 +151,13 @@
                 <div class="rs-expand">
                   <div><b>供应商提交：</b>{{ row.remark }}</div>
                   <div><b>系统回复：</b>{{ row.systemReply }}</div>
-                  <div v-if="row.customerMessage"><b>报备客户信息：</b><pre class="rs-pre">{{ row.customerMessage }}</pre></div>
+                  <div v-if="row.customerMessage"><b>本地报备客户信息：</b><pre class="rs-pre">{{ row.customerMessage }}</pre></div>
                   <div v-if="row.csAbnormal"><b>客服沟通异常：</b>{{ row.csAbnormal }}</div>
                   <div v-if="row.platformSync"><b>同步平台：</b>{{ row.platformResult }}</div>
+                  <div v-if="row.customerRecordId">
+                    <b>平台反馈客户记录：</b>{{ row.customerRecordId }} · {{ row.customerSendStatus || '—' }}
+                    <pre v-if="row.customerSendMsg" class="rs-pre">{{ row.customerSendMsg }}</pre>
+                  </div>
                   <div class="rs-sub">
                     任务 {{ row.taskId || '—' }} · 工单 {{ row.workId || '—' }} · 技师 {{ row.jisName || '—' }}
                     · 来源机构 {{ row.caseFromOrgId ?? '—' }} · 服务类型 {{ serviceTypeName(row.rescueType) }}
@@ -166,7 +174,12 @@
                 <div class="rs-sub">{{ row.vehNo }} {{ row.rescueCategoryName }}</div>
               </template>
             </el-table-column>
-            <el-table-column label="场景" min-width="220" show-overflow-tooltip prop="scenePath" />
+            <el-table-column label="场景" min-width="220" show-overflow-tooltip>
+              <template #default="{ row }">
+                <div class="rs-ellipsis">{{ row.scenePath }}</div>
+                <el-tag v-if="row.branchName" size="small" :type="row.branchName === '本地无适用分支' ? 'danger' : 'info'" effect="plain">{{ row.branchName }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column label="触发" width="100">
               <template #default="{ row }">{{ triggerLabel(row.triggerStage) }}</template>
             </el-table-column>
@@ -179,9 +192,24 @@
               </template>
             </el-table-column>
             <el-table-column label="系统回复" min-width="180" show-overflow-tooltip prop="systemReply" />
+            <el-table-column label="报备客户" min-width="230">
+              <template #default="{ row }">
+                <div class="rs-cust">
+                  <el-tag size="small" :type="row.notifyCustomer ? 'success' : 'info'" effect="plain">本地：{{ row.notifyCustomer ? '触发' : '不触发' }}</el-tag>
+                  <el-tag v-if="!row.platformSync" size="small" type="info" effect="plain">平台：未同步</el-tag>
+                  <el-tag v-else-if="!row.platformResult?.startsWith('已')" size="small" type="warning" effect="plain">平台：提交失败</el-tag>
+                  <el-tag v-else size="small" :type="row.customerRecordId ? 'success' : 'info'" effect="plain">
+                    平台：{{ row.customerRecordId ? `触发（${row.customerSendStatus || '已生成'}）` : '不触发' }}
+                  </el-tag>
+                  <el-tag v-if="customerMismatch(row)" size="small" type="danger">不一致</el-tag>
+                </div>
+                <el-tooltip v-if="row.customerSendMsg || row.customerMessage" placement="top" :content="row.customerSendMsg || row.customerMessage" popper-class="rs-pre-tip">
+                  <div class="rs-sub rs-ellipsis">{{ (row.customerSendMsg || row.customerMessage).replace(/\n/g, ' ') }}</div>
+                </el-tooltip>
+              </template>
+            </el-table-column>
             <el-table-column label="处理" width="190">
               <template #default="{ row }">
-                <el-tag v-if="row.notifyCustomer" size="small" type="success" effect="plain" class="mr-1">已报备客户</el-tag>
                 <el-tag v-if="row.status === 'cs_pending'" size="small" type="danger">客服待处理</el-tag>
                 <el-tag v-else-if="row.status === 'cs_handled'" size="small" type="info">客服已处理</el-tag>
                 <el-tag v-else size="small" type="info" effect="plain">已记录</el-tag>
@@ -351,6 +379,7 @@ import { MagicStick, Plus, Upload } from '@element-plus/icons-vue'
 import PlatformCfgPanel from '@/components/report/PlatformCfgPanel.vue'
 import LocalImportDialog from '@/components/report/LocalImportDialog.vue'
 import LocalRandomizeDialog from '@/components/report/LocalRandomizeDialog.vue'
+import { taskApi } from '@/api/task'
 import {
   reportApi, SERVICE_TYPES, INPUT_TYPES, SOURCE_MODES,
   inputTypeLabel, triggerLabel, parseIntList,
@@ -645,7 +674,13 @@ const records = ref<ReportRecord[]>([])
 const recordTotal = ref(0)
 const recordsLoading = ref(false)
 const pendingCs = ref(0)
-const recordQuery = reactive({ caseId: '', status: '', page: 1, limit: 20 })
+const recordQuery = reactive({ caseId: '', status: '', customer: '' as '' | 'yes' | 'no', page: 1, limit: 20 })
+
+/** 本地规则和平台实际结果对不上：平台提交成功了才比较 */
+function customerMismatch(row: ReportRecord) {
+  if (!row.platformSync || !row.platformResult?.startsWith('已')) return false
+  return !!row.notifyCustomer !== !!row.customerRecordId
+}
 
 async function loadRecords() {
   recordsLoading.value = true
@@ -653,6 +688,7 @@ async function loadRecords() {
     const res = await reportApi.records({
       caseId: recordQuery.caseId || undefined,
       status: recordQuery.status || undefined,
+      customer: recordQuery.customer || undefined,
       page: recordQuery.page,
       limit: recordQuery.limit,
     })
@@ -701,15 +737,21 @@ async function runManual() {
   }
   manual.running = true
   try {
+    // 报备客户等规则挂在客户分支上，后端要按订单来源 / 服务类型挑分支，同步平台也要来源机构，所以先查单
+    const order = await taskApi.queryOrder(manual.caseId.trim()).catch(() => null) as Record<string, any> | null
     const rec = await reportApi.simulate({
       caseId: manual.caseId.trim(),
+      caseFromOrgId: order?.caseFromOrgId != null ? Number(order.caseFromOrgId) : undefined,
+      rescueType: order?.rescueType != null ? Number(order.rescueType) : undefined,
+      vehNo: order?.vehNo || undefined,
+      rescueCategoryName: order?.rescueCategoryName || undefined,
       sceneId: manual.scenePath[2],
       remark: manual.remark || undefined,
       inputValue: manual.inputValue || undefined,
       syncPlatform: manual.syncPlatform,
     })
     manual.visible = false
-    ElMessage.success(`系统回复：${rec.systemReply}${rec.csIntervene ? '（已生成客服沟通异常）' : ''}`)
+    ElMessage.success(`${rec.branchName ? `【${rec.branchName}】` : ''}系统回复：${rec.systemReply}${rec.csIntervene ? '（已生成客服沟通异常）' : ''}`)
     await loadRecords()
   } finally {
     manual.running = false
@@ -732,6 +774,8 @@ onMounted(async () => {
 .rs-config { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .rs-config { grid-template-columns: 1fr; } }
 
+.rs-cust { display: flex; flex-wrap: wrap; gap: 4px; }
+.rs-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .rs-tree-card, .rs-scene-card, .rs-records-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .rs-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .rs-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -749,4 +793,8 @@ onMounted(async () => {
 .rs-expand { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--rc-text-2); }
 .rs-pre { margin: 4px 0 0; white-space: pre-wrap; font-family: inherit; background: var(--rc-surface-2); border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); padding: 8px 10px; }
 .rs-pager { display: flex; justify-content: flex-end; }
+</style>
+
+<style>
+.rs-pre-tip { white-space: pre-line; max-width: 360px; }
 </style>

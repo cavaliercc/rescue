@@ -393,6 +393,12 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   `serviceTypesJson`（rescueType 数组，空 = 全部；0 事故 1 故障 2 代为驾驶——2 是需求单列的，平台建单只有 0/1）；
   `inputType` none/customer/book_time/subsidy/crane_quote/trap_bargain；`systemReply`；`notifyCustomer` + `customerTemplate`
   （token：`{workId} {caseId} {vehNo} {category} {remark} {scene} {scenePath} {bookTime} {amount} {jisName} {now}`）；`csIntervene`。
+- **客户分支**：本地一行 `report_scene` = 平台「场景 + 一条客户分支」，**同一分类下同名的行就是同一场景的各条分支**
+  （如「架小轮」= 适用客户 4 家平安〔报备客户=是〕+ 全部客户〔否〕）。报备客户 / 客服介入 / 系统回复都挂在分支上，
+  所以 `simulate` 即使指定了 `sceneId`，也会经 `ReportSceneService.resolveBranch` 按订单 `caseFromOrgId` / `rescueType`
+  重挑分支（适用客户 > 排除客户 > 全部客户，同级按 sortNo，与平台下发顺序一致），实际走的分支写进
+  `report_record.branch_name`；没有一条适用时记「本地无适用分支」并沿用指定那行。曾经直接用指定那行，
+  1069 的单报「架小轮」会套上适用客户（平安）的「报备客户=是」。「手动模拟报备」弹窗提交前先查单补来源 / 服务类型。
 - **匹配**：`ReportSceneService.match(categoryId, orgId, rescueType, random)`——categoryId 可以是一级（展开到其下二级）或空；
   多个适用按 `sort_no` 取第一个，`random=true` 随机。**在任务启动时就定下场景**（`TaskService.resolveReportScene`），
   没命中不算启动失败，只把原因写进 `report_message`，状态里 `reportEnabled=false` + 该说明，行上显示「未报备」。
@@ -405,8 +411,9 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 - **同步到平台**（`ProblemReportRecordService`）：入参按
   《新增问题报备-各录入类型入参变更记录-20260927》（`~/.openclaw/workspace/rescue/web-refactoring/issues/`）的 v3——
   公共字段 `caseId` + `categoryId`/`secondCategoryId`/`thirdCategoryId` + `problemType` + `detailId`，再按录入类型补
-  （2026-11-04 平台改成两级后：`categoryId`=分类，**`secondCategoryId` 与 `thirdCategoryId` 都填场景编号**——
-  不带 third 回成功但不落库，不带 second 报 `second_category_id` 不能为空）：
+  （2026-11-04 平台改成两级后：`categoryId`=分类，**`secondCategoryId` 填场景编号**，不带报 `second_category_id` 不能为空；
+  ⚠️ 2026-11-09 平台删了 `third_category_id` 列，**再传 `thirdCategoryId` 会回 `[-1] 系统异常 BadSqlGrammarException`
+  （INSERT 列数与值个数不一致）**，所以不再传）：
   `-1` 文本说明 → `remark`（≤200 字）；`0` → `bookTime`（`yyyy-MM-dd HH:mm:ss`）；
   `>0` 补贴类 → `subType` + `problemCost`(>0) + `mile`(>0) + `remark`，四个都必填。
   - 分类 / 场景编号和 `detailId` **是平台的编号，不是本地的**，从
@@ -441,9 +448,14 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
     134 的「因特殊原因拍不了某种照片」）在新单上回成功却不落库，同一单换别的场景照常落库，原因在平台侧；
     「报备线下 / 线下要求介入完成」则直接回 `[-1] 系统异常：NullPointerException`。所以提交前后各查一次 `record/pageList` 比对 `recordId`，没多出来就写
     「平台回成功但没查到新记录…」，别把假成功报成成功（校验本身失败时跳过，不影响正常提交）。
-    ⚠️ 2026-11-08 起 `record/pageList` 对**任何**订单都回 `4098` 无数据（坐席、供应商账号都一样，旧单也查不到），
-    但记录实际已落库（订单 2611092700002 报 14 条、平台上 14 条齐全）。所以**提交后列表仍为空时按成功算**，
-    只有列表查得出记录、却没有新编号时才报未落库；分页参数按平台前端用 `startRow`/`maxSize`。
+    ⚠️ **上面这套「前后比对」已经废掉**：`record/pageList` 其实是平台「报备甲方消息」页的接口，**只列需要报备客户的
+    分支生成的记录**（2026-11-09 实测：订单 2611092700002 报 14 条，平台上 14 条都在，列表只有报备甲方的那 3 条）。
+    所以不报备甲方的场景永远「查不到新记录」，以前那些「回成功但不落库」的结论多半是这个误判。现在列表只用来补一句
+    「报备甲方记录已生成」，查不到照样算已提交；分页参数按平台前端用 `startRow`/`maxSize`。
+    新多出来的那条就是这次的**反馈客户记录**：`submitWithRecord` 把它带回来，模拟报备写进
+    `report_record.customer_record_id / customer_send_status / customer_send_msg`（`sendStatusDesc` / `sendMsg`，
+    老库执行 `rescue_report.sql` 末尾三条 ALTER）。「模拟记录」页的「报备客户」列把**本地规则**（`notifyCustomer`）和**平台实际**（有没有这条记录）并排显示，平台提交成功而两边不一致时标「不一致」；`GET /api/report/records?customer=yes|no` 按任一边触发过滤。`/api/report/platform-submit`
+    （新增报备页）仍不写 `report_record`，在那里跑的报备不会出现在模拟记录里。
   - 任务状态里多了 `reportPlatformResult`（来自 `report_record.platform_result`），批量页行上据此显示
     平台已提交 / 平台失败 + 原因 / 仅本地模拟——**「同步到平台」开关默认关**，只开模拟报备的话平台上什么都不会有。
 - **报备类型 / 场景的候选来自平台**：批量对话框里那两个下拉不再列本地全部配置，而是拉

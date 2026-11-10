@@ -72,3 +72,10 @@ ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_record_id     BIGINT;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS report_message       VARCHAR(500);
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS rescue_type          INT;
 ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS rescue_category_name VARCHAR(100);
+
+-- 平台「报备甲方消息」里对应的反馈客户记录（2026-11-09）
+ALTER TABLE report_record ADD COLUMN IF NOT EXISTS customer_record_id   VARCHAR(50);
+ALTER TABLE report_record ADD COLUMN IF NOT EXISTS customer_send_status VARCHAR(20);
+ALTER TABLE report_record ADD COLUMN IF NOT EXISTS customer_send_msg    TEXT;
+-- 本地实际走的客户分支（2026-11-10）
+ALTER TABLE report_record ADD COLUMN IF NOT EXISTS branch_name VARCHAR(20);

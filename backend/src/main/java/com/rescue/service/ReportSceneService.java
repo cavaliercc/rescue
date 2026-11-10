@@ -103,7 +103,44 @@ public class ReportSceneService {
             candidates.add(s);
         }
         if (candidates.isEmpty()) return null;
-        return random ? candidates.get(new Random().nextInt(candidates.size())) : candidates.get(0);
+        ReportScene picked = random ? candidates.get(new Random().nextInt(candidates.size())) : candidates.get(0);
+        ReportScene branch = resolveBranch(picked, orgId, rescueType);
+        return branch != null ? branch : picked;
+    }
+
+    /**
+     * 本地一行 report_scene = 平台的「场景 + 一条客户分支」：同一分类下**同名的行就是同一场景的各条分支**
+     * （如「架小轮」= 适用客户 4 家平安 + 全部客户）。按订单来源 / 服务类型挑出这单实际走的那条，
+     * 优先级同平台下发顺序：适用客户 > 排除客户 > 全部客户，同级按 sortNo。
+     * 报备客户 / 客服介入 / 系统回复都挂在分支上，所以指定了场景也要再挑一次，不然 1069 的单会套上
+     * 「适用客户」那条的规则。orgId 为空返回原行；没有一条适用返回 null（本地缺这个客户的分支）。
+     */
+    public ReportScene resolveBranch(ReportScene picked, Integer orgId, Integer rescueType) {
+        if (picked == null || orgId == null) return picked;
+        ReportScene best = null;
+        for (ReportScene s : listScenes()) {
+            if (!picked.getCategoryId().equals(s.getCategoryId()) || !picked.getName().equals(s.getName())) continue;
+            if (Boolean.FALSE.equals(s.getEnabled())) continue;
+            if (!sourceApplies(s, orgId) || !serviceTypeApplies(s, rescueType)) continue;
+            if (best == null || branchRank(s) < branchRank(best)
+                    || branchRank(s) == branchRank(best) && sortNo(s) < sortNo(best)) best = s;
+        }
+        return best;
+    }
+
+    /** 分支名：适用客户 / 排除客户 / 全部客户，与平台客户分支名一致 */
+    public static String branchName(ReportScene s) {
+        String mode = s.getSourceMode() == null ? SOURCE_ALL : s.getSourceMode();
+        return SOURCE_INCLUDE.equals(mode) ? "适用客户" : SOURCE_EXCLUDE.equals(mode) ? "排除客户" : "全部客户";
+    }
+
+    private static int branchRank(ReportScene s) {
+        String mode = s.getSourceMode() == null ? SOURCE_ALL : s.getSourceMode();
+        return SOURCE_INCLUDE.equals(mode) ? 0 : SOURCE_EXCLUDE.equals(mode) ? 1 : 2;
+    }
+
+    private static int sortNo(ReportScene s) {
+        return s.getSortNo() == null ? 0 : s.getSortNo();
     }
 
     /** categoryId 是一级时展开成它下面所有二级；null 表示不限 */

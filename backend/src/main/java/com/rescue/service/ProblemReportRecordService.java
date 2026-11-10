@@ -17,13 +17,12 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 往平台提交一条**真实的**问题报备记录（`POST oms/problemReport/record/add`）。
@@ -32,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 公共字段 `caseId` + 分类 / 场景编号 + `problemType` + `detailId`，再按录入类型补
  * `remark`(-1) / `bookTime`(0) / `subType`+`problemCost`+`mile`+`remark`(>0，补贴类)。
  * 2026-11-04 平台去掉了一级：现在是 **分类 → 场景 → 客户分支**，`categoryId`=分类，
- * `secondCategoryId` 与 `thirdCategoryId` **都填场景编号**（只填 second 会回成功但不落库）。
+ * `secondCategoryId` 填场景编号；2026-11-09 平台删了 `third_category_id`，**不能再传 `thirdCategoryId`**（传了回 SQL 异常）。
  *
  * 分类 / 场景编号和 `detailId` 不是本系统的编号，要从平台按客户 + 服务类型算好的那棵树上取
  * （`problem/detail/listCategoryByCompanyIdForApp`），所以这里按**本地场景路径的名字**去树上匹配
@@ -85,10 +84,21 @@ public class ProblemReportRecordService {
         private Double mile;
     }
 
+    /**
+     * 提交结果：summary 给 report_record.platform_result；customerRecord 是这次提交在平台
+     * 「报备甲方消息」里新生成的那条（recordId / sendStatusDesc / sendMsg / createTime…），不报备甲方的场景为 null
+     */
+    public record SubmitResult(String summary, Map<String, Object> customerRecord) {}
+
     /** 返回一句给 report_record.platform_result 用的说明 */
     public String submit(Submission sub) {
-        if (blank(sub.getCaseId())) return "失败：缺少订单号";
-        if (sub.getCompanyId() == null) return "失败：订单没有来源机构(caseFromOrgId)，平台按它算适用配置";
+        return submitWithRecord(sub).summary();
+    }
+
+    public SubmitResult submitWithRecord(Submission sub) {
+        if (blank(sub.getCaseId())) return new SubmitResult("失败：缺少订单号", null);
+        if (sub.getCompanyId() == null) return new SubmitResult("失败：订单没有来源机构(caseFromOrgId)，平台按它算适用配置", null);
+        AtomicReference<Map<String, Object>> customerRecord = new AtomicReference<>();
 
         int rescueType = sub.getRescueType() == null ? 1 : sub.getRescueType();
         ApiResponse<String> res = externalCaller.call("提交平台报备", token -> {
@@ -102,30 +112,32 @@ public class ProblemReportRecordService {
                 return ApiResponse.ok("失败：平台场景「" + target.sceneName()
                         + "」下没有客户分支，规则不生效也没法报备");
             }
-            // retCode=1 不代表真建了：同一单已有待审批补贴时，补贴类的 add 照样回「新增报备记录成功」，
-            // 记录却不会出现在 record/pageList 里。所以提交前后各查一次，对比 recordId 看是否真的多了一条
-            Set<String> before = recordIds(sub.getCaseId(), token);
+            // record/pageList 是「报备甲方消息」列表，只收需要报备客户的分支生成的记录（2026-11-09 实测：
+            // 一单报 14 条、其中 3 条报备甲方，列表就只有这 3 条，平台上 14 条都在）。所以它不能用来判断落库，
+            // 只在查到新编号时补一句「报备甲方记录已生成」；没查到照样算已提交
+            Map<String, Map<String, Object>> before = customerRecords(sub.getCaseId(), token);
             Map<String, Object> resp = postAsSupplier(buildBody(sub, target, tree), token);
             Object retCode = resp.get("retCode");
             if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
                 return ApiResponse.ok("失败 [" + retCode + "] " + resp.getOrDefault("retMsg", "") + reassignHint(resp));
             }
-            String suffix = "（" + typeLabel(target.problemType()) + "，detailId=" + target.detailId() + "）";
-            Set<String> after = recordIds(sub.getCaseId(), token);
-            // 提交后列表仍是空的：说明列表接口本身查不出数据（2026-11-08 起任何订单都回 4098，
-            // 实际记录在平台上是有的），没法据此判断，按平台的成功算。列表有数据却没有新编号才算没落库
-            if (before != null && after != null && !after.isEmpty()) {
-                after.removeAll(before);
-                if (after.isEmpty()) {
-                    // 不只补贴类：实测部分文本说明 / 预约时间场景在新单上也会这样，原因在平台侧
-                    return ApiResponse.ok("平台回成功但没查到新记录" + suffix
-                            + "：平台没有落库（补贴类常见于该单已有待审批补贴，其它类型原因在平台侧）");
+            // 成功的 retMsg 形如「新增报备记录成功，自动回复:<系统回复>」，带出来方便核对规则
+            String msg = String.valueOf(resp.getOrDefault("retMsg", ""));
+            int at = msg.indexOf("自动回复:");
+            String reply = at >= 0 ? "，自动回复：" + msg.substring(at + "自动回复:".length()).trim() : "";
+            String suffix = "（" + typeLabel(target.problemType()) + "，detailId=" + target.detailId() + "）" + reply;
+            Map<String, Map<String, Object>> after = customerRecords(sub.getCaseId(), token);
+            if (before != null && after != null) {
+                after.keySet().removeAll(before.keySet());
+                if (!after.isEmpty()) {
+                    customerRecord.set(after.values().iterator().next());
+                    return ApiResponse.ok("已提交" + suffix + "，报备甲方记录已生成");
                 }
             }
             return ApiResponse.ok("已提交" + suffix);
         });
         // 网络 / token 这类整体失败由 ExternalCaller 兜底，它的 msg 就是失败原因
-        return res.getData() != null ? res.getData() : "失败：" + res.getMsg();
+        return new SubmitResult(res.getData() != null ? res.getData() : "失败：" + res.getMsg(), customerRecord.get());
     }
 
     // ── 入参 ────────────────────────────────────────────────────
@@ -138,10 +150,10 @@ public class ProblemReportRecordService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("caseId", sub.getCaseId());
         body.put("categoryId", target.categoryId());
-        // 平台只剩 分类 → 场景 两级，但入参仍是三个字段：2026-11-04 实测 second / third 都填场景编号才落库——
-        // 不带 third 时回「新增报备记录成功」却查不到，不带 second 则报 second_category_id 不能为空
+        // 平台只剩 分类 → 场景 两级：secondCategoryId 填场景编号（不带报 second_category_id 不能为空）。
+        // 2026-11-09 平台删了 third_category_id 列，再带 thirdCategoryId 会让 INSERT 列数与值个数不一致，
+        // 回 [-1] 系统异常 BadSqlGrammarException，所以不能再传
         body.put("secondCategoryId", target.sceneId());
-        body.put("thirdCategoryId", target.sceneId());
         body.put("detailId", target.detailId());
         body.put("problemType", target.problemType());
 
@@ -298,22 +310,25 @@ public class ProblemReportRecordService {
     }
 
     /**
-     * 该订单现有报备记录的编号集合；查不到（接口出错）返回 null，调用方就跳过校验，
-     * 不会因为校验本身失败把一次成功的提交误报成失败
+     * 该订单在「报备甲方消息」列表里的记录，按 recordId；查不到（接口出错）返回 null，调用方就跳过，
+     * 不会因为查询本身失败把一次成功的提交误报成失败
      */
-    @SuppressWarnings("unchecked")
-    private Set<String> recordIds(String caseId, String token) {
+    private Map<String, Map<String, Object>> customerRecords(String caseId, String token) {
         try {
             Map<String, Object> resp = exchange(HttpMethod.POST,
                     baseUrl + "/api/oms/problemReport/record/pageList",
                     Map.of("caseId", caseId, "startRow", 0, "maxSize", 50), token);
-            Set<String> ids = new HashSet<>();
+            Map<String, Map<String, Object>> records = new LinkedHashMap<>();
             if (resp.get("list") instanceof List<?> list) {
                 for (Object o : list) {
-                    if (o instanceof Map<?, ?> m && m.get("recordId") != null) ids.add(str(m.get("recordId")));
+                    if (o instanceof Map<?, ?> m && m.get("recordId") != null) {
+                        Map<String, Object> r = new LinkedHashMap<>();
+                        m.forEach((k, v) -> r.put(String.valueOf(k), v));
+                        records.put(str(m.get("recordId")), r);
+                    }
                 }
             }
-            return ids;
+            return records;
         } catch (Exception e) {
             log.warn("[report] 查订单 {} 的平台报备记录失败，跳过落库校验: {}", caseId, e.getMessage());
             return null;
