@@ -15,8 +15,8 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                        # Run all tests (note: no test sources exist yet under src/test)
-mvn test -Dtest=UserServiceTest # Run a single test class once tests are added
+mvn test                              # Run all tests (only a few: ExternalCallerTest, ExternalOrderControllerCaseListTest, ExternalRetCodeTest)
+mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
 
@@ -32,7 +32,9 @@ npm run preview  # Preview production build
 ```bash
 docker compose up --build       # Postgres + backend :8080 + frontend :80
 ```
-The `db/` SQL files are auto-applied by Postgres on first run via `docker-entrypoint-initdb.d`.
+The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
+
+The frontend has no test runner or linter configured; `npm run build` (vue-tsc) is the only type check.
 
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`)
@@ -67,7 +69,8 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue, SupplierAccountView.vue;
+              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue;
+              vehicle/SupplierVehicleView.vue (/vehicle-supplier), vehicle/PlatformVehicleView.vue (/vehicle-platform);
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
               report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
               order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单),
@@ -112,6 +115,9 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
 | GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
+| POST/GET | `/api/external/order/query` `/order/by-key` `/order/sample-image` `/rms/task-list/{caseId}` `/oms/acct/list` `/caseFile/autoUpload` `/caseFile/uploadImage` | No | 其余订单/任务/照片代理（`ExternalOrderController`，经 `ExternalCaller` 自动补坐席 token） |
+| GET/POST | `/api/external/pre-dispatch/accounts` `/info/{caseId}` `/vehicles` `/arrive-options` `/submit` | No | 多任务预派单（见「多任务预派单」） |
+| GET/POST | `/api/external/vehicle/**` | No | 供应商车辆管理代理（见「供应商车辆管理」） |
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
@@ -541,7 +547,7 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
   与本地模拟报备的那套 token 不是一回事。
 - 真实报备记录接口是 `POST oms/problemReport/record/add`（还有
   `problemReport/record/failTemplateMsg/{caseId}` 与 `PATCH problemReport/record/handSendMsg/{recordId}`），
-  目前**没有接**——本系统的模拟报备仍走本地 + 值班记录。
+  其中 `record/add` 已由 `ProblemReportRecordService` 接入（见「模拟报备 → 同步到平台」），后两个仍未接。
 
 **已实跑验证**（2026-09-21，经后端代理走完 建大类→建二级→建场景→建分支→停用/启用→更新→改名→删分支→删场景→删二级→删大类
 并清理干净）：更新带 `detailId` 是原地改（分支数不变），停用后 `recStatus=0`，三级删除都生效；
