@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { OrderDetail, TaskStatus } from '@/types/task'
 import { taskApi } from '@/api/task'
+import { onEsbTokenChanged } from '@/stores/externalToken'
 import { planDrivingRoute, resampleRoute, pickDestination } from '@/utils/amap'
 
 defineOptions({ name: 'TaskH5' })
@@ -17,7 +18,7 @@ async function fetchToken(force = false) {
     const res = force ? await taskApi.refreshToken() : await taskApi.autoLogin()
     esbToken.value = res.token
     localStorage.setItem('esb_token', res.token)
-    tokenHint.value = '已获取坐席令牌'
+    tokenHint.value = res.manual ? '使用顶栏「令牌」里手动填写的令牌' : '已获取坐席令牌'
   } catch {
     tokenHint.value = '获取失败，可稍后重试'
   } finally {
@@ -25,6 +26,12 @@ async function fetchToken(force = false) {
   }
 }
 if (!esbToken.value) fetchToken()
+// 顶栏「令牌」里换了坐席令牌：跟着换
+const stopEsbSync = onEsbTokenChanged((token) => {
+  esbToken.value = token
+  tokenHint.value = token ? '已换成手动填写的令牌' : '手动令牌已清除'
+})
+onBeforeUnmount(stopEsbSync)
 
 // ── 表单 ───────────────────────────────────────────────────────────────
 const STORAGE = 'task_h5_config'

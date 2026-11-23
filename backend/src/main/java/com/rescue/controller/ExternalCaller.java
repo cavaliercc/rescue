@@ -9,7 +9,8 @@ import org.springframework.web.client.ResourceAccessException;
 import java.net.SocketTimeoutException;
 
 /**
- * 用缓存的坐席令牌调外部平台。令牌被拒（401）时刷新一次再试。
+ * 用缓存的坐席令牌调外部平台。令牌被拒（401）时刷新一次再试；
+ * 用的是手动填写的令牌时不重试，直接提示去顶栏「令牌」里换（见 {@link ExternalAuthController}）。
  * 订单、车辆、报备配置的代理都走这里，避免各写一遍重试。
  */
 @Slf4j
@@ -27,7 +28,7 @@ public class ExternalCaller {
     public <T> ApiResponse<T> call(String failLabel, Attempt<T> attempt) {
         String token = externalAuthController.getCachedToken();
         if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
+            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置；自动登录不可用时可在顶栏「令牌」里手动填写 esb-token");
         }
         try {
             return attempt.run(token);
@@ -35,6 +36,12 @@ public class ExternalCaller {
             if (e.getStatusCode().value() != 401) {
                 log.error("{} HTTP 错误 status={}: {}", failLabel, e.getStatusCode(), e.getMessage());
                 return ApiResponse.fail(failLabel + ": " + e.getMessage());
+            }
+            if (externalAuthController.usingManualToken()) {
+                // 手动令牌没法自动刷新，再试一次还是同一个令牌，直接让人去换
+                externalAuthController.markManualTokenRejected(token);
+                log.warn("{} 401，手动填写的令牌被平台拒绝", failLabel);
+                return ApiResponse.fail(failLabel + ": 平台拒绝了手动填写的 esb-token（401），可能已过期，请在顶栏「令牌」里重新填写");
             }
             log.warn("{} 401，刷新 token 后重试", failLabel);
             String fresh = externalAuthController.getCachedToken(true);

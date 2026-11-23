@@ -133,6 +133,17 @@
             <span class="rc-mono">LIVE</span>
           </div>
           <button
+            class="topbar-token"
+            :class="`is-${tokenStore.indicator}`"
+            type="button"
+            :title="TOKEN_TITLES[tokenStore.indicator]"
+            @click="tokenDialog = true"
+          >
+            <el-icon><Key /></el-icon>
+            <span class="topbar-token-text">{{ TOKEN_LABELS[tokenStore.indicator] }}</span>
+            <span class="topbar-token-dot"></span>
+          </button>
+          <button
             class="topbar-icon-btn"
             type="button"
             :title="theme.isDark ? '切换为浅色' : '切换为深色'"
@@ -174,6 +185,8 @@
         </router-view>
       </el-main>
     </el-container>
+
+    <TokenSettingsDialog v-model="tokenDialog" />
   </el-container>
 </template>
 
@@ -183,11 +196,24 @@ import { useRoute, useRouter } from 'vue-router'
 import type { TabsPaneContext, TabPaneName } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { useExternalTokenStore } from '@/stores/externalToken'
+import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const theme = useThemeStore()
+const tokenStore = useExternalTokenStore()
+const tokenDialog = ref(false)
+const TOKEN_LABELS = { auto: '令牌', manual: '手动令牌', ok: '手动令牌', bad: '令牌失效' } as const
+const TOKEN_TITLES = {
+  auto: '外部平台令牌：自动登录（点此手动填写 esb-token）',
+  manual: '外部平台令牌：手动填写，尚未校验',
+  ok: '外部平台令牌：手动填写，已校验通过',
+  bad: '外部平台令牌：手动填写的令牌被平台拒绝，请重新填写',
+} as const
+// 平台拒绝手动令牌是在后端某次调用里发现的，隔一会儿拉一次状态让顶栏能变红
+let tokenTimer: number | undefined
 const isCollapsed = ref(false)
 const isMobile = ref(window.matchMedia('(max-width: 768px)').matches)
 const navOpen = ref(false)
@@ -216,9 +242,12 @@ function toggleMenu() {
 onMounted(() => {
   syncMobile()
   window.addEventListener('resize', syncMobile)
+  tokenStore.load()
+  tokenTimer = window.setInterval(() => tokenStore.load(), 60_000)
 })
 onUnmounted(() => {
   window.removeEventListener('resize', syncMobile)
+  window.clearInterval(tokenTimer)
   document.body.style.overflow = ''
 })
 
@@ -513,6 +542,41 @@ html.dark .topbar {
   border-color: color-mix(in srgb, var(--rc-cyan, var(--rc-primary)) 50%, var(--rc-border));
   box-shadow: var(--rc-glow-cyan);
 }
+.topbar-token {
+  --tk-color: var(--rc-text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.topbar-token:hover {
+  color: var(--rc-primary);
+  border-color: color-mix(in srgb, var(--rc-primary) 50%, var(--rc-border));
+}
+.topbar-token.is-manual { --tk-color: var(--rc-primary); }
+.topbar-token.is-ok { --tk-color: var(--rc-success); }
+.topbar-token.is-bad {
+  --tk-color: var(--rc-danger);
+  color: var(--rc-danger);
+  border-color: color-mix(in srgb, var(--rc-danger) 45%, var(--rc-border));
+  background: var(--rc-danger-soft);
+}
+.topbar-token-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tk-color);
+}
+.topbar-token.is-auto .topbar-token-dot { opacity: 0.5; }
 .topbar-user { display: flex; align-items: center; gap: 9px; padding-left: 4px; }
 .topbar-avatar {
   width: 32px;
@@ -615,8 +679,9 @@ html.dark .tabs-bar {
     white-space: nowrap;
   }
   .topbar-right { gap: 8px; flex: none; }
-  .topbar-status, .topbar-username { display: none; }
+  .topbar-status, .topbar-username, .topbar-token-text { display: none; }
   .topbar-toggle, .topbar-icon-btn { width: 44px; height: 44px; }
+  .topbar-token { height: 44px; padding: 0 12px; }
   .tabs-bar {
     position: relative;
     z-index: 3;

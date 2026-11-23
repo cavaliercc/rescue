@@ -104,6 +104,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET | `/api/external/ping` | No | Connectivity check to external SOS base URL |
 | POST | `/api/external/auth/login` \| `/refresh` | No | Server-side operator auto-login; returns/caches ESB token |
 | POST | `/api/external/auth/app-login` | No | Technician App login (`?tech=hu\|chen`) |
+| GET/POST/DELETE | `/api/external/auth/manual-token` (+ `POST /verify?role=`) | No | 手动填写的 esb-token（`role=operator\|supplier`），见「手动令牌」 |
 | POST | `/api/task/start` | JWT | Start a GPS simulation task; returns `taskId` |
 | POST | `/api/task/pause` \| `/resume` \| `/stop` | JWT | Control a task (`?taskId=` query param, accepts workId) |
 | GET | `/api/task/status` | JWT | One task's state (`?taskId=`, accepts workId) |
@@ -162,6 +163,19 @@ image pixel-identical — no watermark is actually drawn, so `photo/` assets kee
 - `getCachedToken()` / `getCachedToken(true)` expose the cached operator token to other beans. `ExternalOrderController` calls it for order query/create and retries once with a forced refresh if the external call rejects the token — so `X-Esb-Token` is auto-supplied when the client omits it.
 - `POST /app-login?tech=hu|chen` performs the technician **App** login (single POST to `/api/auth/v2/appLogin`); its passwords in config are already SM2 ciphertext and are forwarded verbatim (no re-encryption, not cached). **Each technician must send their own `appUUID`/`deviceToken`** (`app-uuid-2`/`device-token-2` for the second one): the platform keeps one App session per device, so logging two technicians in from the same device identity silently invalidates the first one's token and every later jis* call answers `[-999] 无效的token凭证`. Adding a third technician means adding a third uuid/device-token pair too.
 - All external calls retry transient failures (timeout/unreachable **and** truncated large-response extraction errors) up to `MAX_RETRIES` with linear backoff; HTTP 4xx/5xx are not retried.
+
+**手动令牌**（自动登录用不了时）：顶栏「令牌」按钮 → `components/layout/TokenSettingsDialog.vue`，贴一个从平台网页
+F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken()` 的所有调用方）和 `supplier`
+（报备账号，`getSupplierToken()`，只用于 `problemReport/record/add`）。**填了就优先用、完全不走自动登录**——
+`getCachedToken(true)` 也回手动令牌（被拒的可能是前端带来的旧头令牌），`/login` `/refresh` 直接回它并带 `manual:true`；
+清除才恢复自动登录。`ExternalCaller` 遇 401 且在用手动令牌时**不重试**，标 `rejectedAt` 并提示去顶栏换，
+顶栏每 60 s 拉一次状态，被拒就变红。`/manual-token/verify` 拿令牌调一次 `oms/getDictItemList` 判断平台认不认。
+令牌存在 `app_setting` 表（`ManualTokenService` 启动时 `CREATE TABLE IF NOT EXISTS`，老库不用手工迁移），重启不丢；
+后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
+`localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
+单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
+⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 起这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout
+（最后一次成功调用是 11-11），网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。
 
 Credentials and App-login device params live under `external.rescue.auth.*` / `external.rescue.app-login.*` in `application.yml` (env-overridable, e.g. `EXTERNAL_RESCUE_LOGIN_NAME`, `EXTERNAL_RESCUE_APP_PASSWORD`).
 

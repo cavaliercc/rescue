@@ -13,10 +13,11 @@ async function req<T>(method: 'get' | 'post', path: string, payload?: unknown, h
 }
 
 export const taskApi = {
+  /** manual=true：后端在用顶栏「令牌」里手动填写的 esb-token，没走自动登录 */
   autoLogin: () =>
-    req<{ token: string; user?: unknown }>('post', '/api/external/auth/login', {}),
+    req<{ token: string; user?: unknown; manual?: boolean }>('post', '/api/external/auth/login', {}),
   refreshToken: () =>
-    req<{ token: string; user?: unknown }>('post', '/api/external/auth/refresh', {}),
+    req<{ token: string; user?: unknown; manual?: boolean }>('post', '/api/external/auth/refresh', {}),
   appLogin: (tech: 'hu' | 'chen' = 'hu') =>
     req<{ token: string; user?: unknown }>('post', `/api/external/auth/app-login?tech=${tech}`, {}),
   queryOrder: (caseId: string) =>

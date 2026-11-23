@@ -11,7 +11,7 @@
           <div class="flex items-center gap-2 w-full">
             <el-tag v-if="autoToken" type="success" class="shrink-0">
               <el-icon class="align-middle"><CircleCheck /></el-icon>
-              已自动获取
+              {{ tokenManual ? '手动令牌' : '已自动获取' }}
             </el-tag>
             <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
             <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
@@ -251,11 +251,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { Search, CircleCheck } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
+import { onEsbTokenChanged } from '@/stores/externalToken'
 import type { CreateOrderRequest } from '@/types/task'
 import { geocodeAddress } from '@/utils/amap'
 import { RESCUE_TYPES, RESCUE_CATEGORIES } from '@/constants/rescue'
@@ -360,13 +361,23 @@ const resultOk = ref(false)
 const autoToken = ref('')
 const tokenLoading = ref(false)
 const tokenHint = ref('页面加载时自动获取')
+const tokenManual = ref(false)
+
+// 顶栏「令牌」里换了坐席令牌：跟着换
+const stopEsbSync = onEsbTokenChanged((token) => {
+  autoToken.value = token
+  tokenManual.value = !!token
+  tokenHint.value = token ? '已换成顶栏「令牌」里手动填写的令牌' : '手动令牌已清除，点「重新获取」走自动登录'
+})
+onUnmounted(stopEsbSync)
 
 async function fetchToken(force = false) {
   tokenLoading.value = true
   try {
     const res = force ? await taskApi.refreshToken() : await taskApi.autoLogin()
     autoToken.value = res.token
-    tokenHint.value = force ? '已重新获取 token' : '自动登录成功'
+    tokenManual.value = !!res.manual
+    tokenHint.value = res.manual ? '使用顶栏「令牌」里手动填写的令牌' : force ? '已重新获取 token' : '自动登录成功'
   } catch (e: unknown) {
     autoToken.value = ''
     tokenHint.value = e instanceof Error ? e.message : '自动获取失败'

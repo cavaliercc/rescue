@@ -11,7 +11,12 @@ import org.springframework.web.client.ResourceAccessException;
 
 import java.net.SocketTimeoutException;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -41,6 +46,24 @@ class ExternalCallerTest {
 
         assertEquals(200, resp.getCode());
         assertEquals("new", resp.getData());
+    }
+
+    @Test
+    void doesNotRetryARejectedManualTokenAndFlagsIt() {
+        when(auth.getCachedToken()).thenReturn("manual");
+        when(auth.usingManualToken()).thenReturn(true);
+        AtomicInteger calls = new AtomicInteger();
+
+        ApiResponse<String> resp = caller.call("查询失败", token -> {
+            calls.incrementAndGet();
+            throw new HttpClientErrorException(HttpStatus.UNAUTHORIZED);
+        });
+
+        assertEquals(500, resp.getCode());
+        assertEquals(1, calls.get());
+        assertTrue(resp.getMsg().contains("顶栏「令牌」"), resp.getMsg());
+        verify(auth).markManualTokenRejected("manual");
+        verify(auth, never()).getCachedToken(true);
     }
 
     @Test

@@ -7,7 +7,7 @@
         <h2 class="mo-title">{{ isPre ? '多任务预派单' : '多订单发起' }}</h2>
       </div>
       <div class="mo-head-right">
-        <el-tag v-if="autoToken" type="success" size="small">ESB Token 已获取</el-tag>
+        <el-tag v-if="autoToken" type="success" size="small">{{ tokenManual ? 'ESB Token 手动填写' : 'ESB Token 已获取' }}</el-tag>
         <el-tag v-else-if="tokenLoading" type="info" size="small">Token 获取中…</el-tag>
         <el-tag v-else type="danger" size="small">Token 未获取</el-tag>
         <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
@@ -672,6 +672,7 @@ import { useRouter } from 'vue-router'
 import type { CascaderProps, FormInstance, FormRules, TableInstance } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { taskApi } from '@/api/task'
+import { onEsbTokenChanged } from '@/stores/externalToken'
 import type { CreateOrderRequest, OrderDetail, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
 import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
@@ -856,12 +857,21 @@ watch(
 
 const autoToken = ref('')
 const tokenLoading = ref(false)
+const tokenManual = ref(false)
+
+// 顶栏「令牌」里换了坐席令牌：跟着换（清除时置空，下次用到时会重新获取）
+const stopEsbSync = onEsbTokenChanged((token) => {
+  autoToken.value = token
+  tokenManual.value = !!token
+})
+onUnmounted(stopEsbSync)
 
 async function fetchToken(force = false) {
   tokenLoading.value = true
   try {
     const res = force ? await taskApi.refreshToken() : await taskApi.autoLogin()
     autoToken.value = res.token
+    tokenManual.value = !!res.manual
   } catch {
     autoToken.value = ''
     ElMessage.error('ESB Token 自动获取失败')
