@@ -469,15 +469,16 @@ html.dark .rc-eyebrow {
   transition: transform 0.18s var(--rc-ease), box-shadow 0.18s var(--rc-ease), filter 0.18s;
 }
 .el-button:active:not(:disabled) { transform: scale(0.97); }
-.el-button--primary {
+/* 文字按钮（link / text）与朴素按钮（plain）不能套实心渐变，否则字会糊在色块里 */
+.el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   box-shadow: 0 8px 20px -8px rgba(37, 99, 235, 0.65);
 }
-html.dark .el-button--primary {
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
   background: linear-gradient(135deg, #2563eb, #3b82f6);
   border-color: transparent;
   box-shadow: var(--rc-glow-primary);
 }
-html.dark .el-button--primary:hover {
+html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover {
   filter: brightness(1.08);
 }
 
@@ -493,6 +494,203 @@ html.dark .el-message-box {
   border: 1px solid rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(20px);
   box-shadow: var(--rc-shadow-lg), 0 0 0 1px rgba(34, 211, 238, 0.08);
+}
+
+/* 手机（iPhone Air 视口 420×912，断点覆盖到 768） */
+@media (max-width: 768px) {
+  .oq-head, .co-head, .mo-head, .rs-head, .sv-head, .pv-head, .rp-head, .tv-head,
+  .sv-head-ops, .rs-head-right, .mo-head-right, .sv-sup {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .sv-sup .el-select { width: 100% !important; }
+
+  .el-main { overflow-x: hidden; }
+
+  .el-col-6,
+  .el-col-8,
+  .el-col-12,
+  .el-col-16 {
+    max-width: 100%;
+    flex: 0 0 100%;
+  }
+
+  .el-form-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .el-form-item__label {
+    width: 100% !important;
+    height: auto;
+    line-height: 1.4;
+    padding: 0 0 6px;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    float: none;
+  }
+  .el-form-item__content {
+    margin-left: 0 !important;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .el-form--inline .el-form-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    margin-right: 0;
+  }
+  .el-form--inline .el-input,
+  .el-form--inline .el-select,
+  .el-form--inline .el-date-editor,
+  .el-form .el-input-number {
+    width: 100% !important;
+  }
+
+  .el-input__inner,
+  .el-textarea__inner,
+  .el-select__wrapper,
+  .el-input__wrapper input {
+    font-size: 16px;
+  }
+
+  .el-radio-group { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+
+  /* 手机上弹层铺满可视区域：标题和关闭按钮固定，正文单独滚动。不用 100vw，避免关闭按钮落到屏幕外。 */
+  .el-overlay-dialog {
+    display: flex !important;
+    align-items: stretch;
+    justify-content: center;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  html.dark .el-dialog {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .el-dialog {
+    width: 100% !important;
+    max-width: 100% !important;
+    height: 100% !important;
+    max-height: 100% !important;
+    margin: 0 !important;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+  .el-dialog__header,
+  .el-dialog__footer {
+    flex: none;
+  }
+  .el-dialog__header {
+    padding-top: calc(12px + env(safe-area-inset-top));
+    background: var(--el-dialog-bg-color, var(--rc-surface));
+  }
+  .el-dialog__header.show-close {
+    padding-right: 56px;
+  }
+  .el-dialog__headerbtn {
+    top: env(safe-area-inset-top);
+    right: 4px;
+    width: 48px;
+    height: 48px;
+    z-index: 2;
+  }
+  .el-dialog__body {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    max-height: none !important;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .el-dialog__body pre,
+  .el-dialog__body .oq-json {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  .el-dialog__footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    background: var(--el-dialog-bg-color, var(--rc-surface));
+  }
+  .el-message-box {
+    width: calc(100% - 16px) !important;
+    max-width: calc(100% - 16px) !important;
+  }
+  .el-image-viewer__close {
+    top: calc(12px + env(safe-area-inset-top));
+    right: 12px;
+  }
+
+  .el-pagination {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    justify-content: center;
+  }
+
+  .el-table { max-width: 100%; }
+  /* 固定列用 sticky 贴在可视区域上，会盖住旁边的列名和单元格。窄屏改为普通列，整表横向滑动。 */
+  .el-table__header-wrapper tr td.el-table-fixed-column--left,
+  .el-table__header-wrapper tr td.el-table-fixed-column--right,
+  .el-table__header-wrapper tr th.el-table-fixed-column--left,
+  .el-table__header-wrapper tr th.el-table-fixed-column--right,
+  .el-table__body-wrapper tr td.el-table-fixed-column--left,
+  .el-table__body-wrapper tr td.el-table-fixed-column--right,
+  .el-table__body-wrapper tr th.el-table-fixed-column--left,
+  .el-table__body-wrapper tr th.el-table-fixed-column--right,
+  .el-table__footer-wrapper tr td.el-table-fixed-column--left,
+  .el-table__footer-wrapper tr td.el-table-fixed-column--right,
+  .el-table__footer-wrapper tr th.el-table-fixed-column--left,
+  .el-table__footer-wrapper tr th.el-table-fixed-column--right {
+    position: static !important;
+    left: auto !important;
+    right: auto !important;
+  }
+  .el-table .el-table-fixed-column--left::before,
+  .el-table .el-table-fixed-column--right::before {
+    display: none !important;
+  }
+  .el-table__body-wrapper .el-scrollbar__wrap,
+  .el-table__header-wrapper {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ml-36 { margin-left: 0 !important; }
+
+  .oq, .co, .mo, .sv, .pv, .rs, .rp {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+  .oq-table-card, .mo-table-card, .sv-body, .pv-body, .rs-scene-card, .rs-records-card {
+    flex: none;
+    overflow: visible;
+  }
+  .oq-table-card .el-table,
+  .mo-table-card .el-table,
+  .sv-body .el-table,
+  .pv-body .el-table {
+    flex: none !important;
+  }
+  .rc-panel-title, .mo-cond-head, .oq-table-head, .mo-table-head {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 6px;
+  }
+  .rc-panel-title .rc-sub {
+    flex: 1 1 140px;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.45;
+  }
 }
 
 /* 减少动效 */

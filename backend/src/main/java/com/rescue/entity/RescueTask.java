@@ -38,6 +38,33 @@ public class RescueTask {
     private Integer companyId;
     private String appVersion;
     private String esbToken;
+
+    /** 通道：APP（技师 App token，默认）/ H5（技师 H5 链接 + 设备号 + 短信验证码） */
+    private String channel;
+    /** genH5Link 返回链接里的 id，H5 全部接口都用它 */
+    private String h5Id;
+    /** 任务级设备号（签收时绑定，之后每步 checkCaseIdDeviceNumber 都用它） */
+    private String deviceNumber;
+    /** 技师手机号（H5 签收 / 发验证码用） */
+    private String jisPhone;
+
+    /** 订单的服务类型（rescueType）与救援项目名称，模拟报备匹配场景 / 渲染模板用 */
+    private Integer rescueType;
+    private String rescueCategoryName;
+
+    /** 模拟报备：命中的场景（空 = 本任务不报备）、触发阶段、供应商说明文字、录入值、是否同步平台 */
+    private Long reportSceneId;
+    private String reportTrigger;
+    private String reportRemark;
+    private String reportInputValue;
+    /** 补贴类报备的补贴子类型 / 预估里程，空则提交时随机 */
+    private Integer reportSubType;
+    private Double reportMile;
+    private Boolean reportSyncPlatform;
+    private Boolean reportDone;
+    private Long reportRecordId;
+    /** 场景名 / 未命中原因等给前端看的一句话 */
+    private String reportMessage;
     
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

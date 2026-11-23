@@ -7,7 +7,18 @@
       <span class="blob blob-c"></span>
     </div>
 
-    <el-aside :width="isCollapsed ? '72px' : '240px'" class="sidebar transition-all duration-300">
+    <button
+      v-if="isMobile && navOpen"
+      class="sidebar-mask"
+      type="button"
+      aria-label="关闭菜单"
+      @click="navOpen = false"
+    />
+    <el-aside
+      :width="asideWidth"
+      class="sidebar"
+      :class="{ 'sidebar--mobile': isMobile, 'is-open': navOpen }"
+    >
       <div class="brand" :class="{ 'brand--mini': isCollapsed }">
         <div class="brand-mark">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -24,7 +35,7 @@
       <div v-if="!isCollapsed" class="nav-group-label">操作台 · OPS</div>
       <el-menu
         :default-active="activeMenu"
-        :collapse="isCollapsed"
+        :collapse="!isMobile && isCollapsed"
         :collapse-transition="false"
         class="console-menu"
         router
@@ -45,17 +56,57 @@
           <el-icon><Files /></el-icon>
           <template #title>多订单发起</template>
         </el-menu-item>
+        <el-menu-item index="/order-claim">
+          <el-icon><Warning /></el-icon>
+          <template #title>一体化事故订单</template>
+        </el-menu-item>
+        <el-menu-item index="/order-predispatch">
+          <el-icon><Share /></el-icon>
+          <template #title>多任务预派单</template>
+        </el-menu-item>
         <el-menu-item index="/task-single">
           <el-icon><LocationInformation /></el-icon>
           <template #title>单任务模拟</template>
+        </el-menu-item>
+        <el-menu-item index="/task-h5">
+          <el-icon><Cellphone /></el-icon>
+          <template #title>H5模拟</template>
         </el-menu-item>
         <el-menu-item index="/order-query">
           <el-icon><Search /></el-icon>
           <template #title>订单查询</template>
         </el-menu-item>
+        <el-menu-item index="/order-customer">
+          <el-icon><Tickets /></el-icon>
+          <template #title>客户订单查询</template>
+        </el-menu-item>
+        <el-menu-item index="/vehicle-supplier">
+          <el-icon><Van /></el-icon>
+          <template #title>供应商车辆</template>
+        </el-menu-item>
+        <el-menu-item index="/vehicle-platform">
+          <el-icon><Stamp /></el-icon>
+          <template #title>车辆审批</template>
+        </el-menu-item>
         <el-menu-item index="/supplier-account">
           <el-icon><User /></el-icon>
           <template #title>供应商账号</template>
+        </el-menu-item>
+        <el-menu-item index="/report">
+          <el-icon><Memo /></el-icon>
+          <template #title>报备</template>
+        </el-menu-item>
+        <el-menu-item index="/report-scene">
+          <el-icon><Setting /></el-icon>
+          <template #title>报备场景配置</template>
+        </el-menu-item>
+        <el-menu-item index="/report-batch">
+          <el-icon><Files /></el-icon>
+          <template #title>报备用例批量</template>
+        </el-menu-item>
+        <el-menu-item index="/report-add">
+          <el-icon><DocumentAdd /></el-icon>
+          <template #title>新增报备</template>
         </el-menu-item>
       </el-menu>
 
@@ -68,8 +119,8 @@
     <el-container class="main-col">
       <el-header class="topbar">
         <div class="topbar-left">
-          <button class="topbar-toggle" type="button" :title="isCollapsed ? '展开侧栏' : '收起侧栏'" @click="isCollapsed = !isCollapsed">
-            <el-icon><Fold v-if="!isCollapsed" /><Expand v-else /></el-icon>
+          <button class="topbar-toggle" type="button" :title="menuTitle" :aria-expanded="isMobile ? navOpen : !isCollapsed" @click="toggleMenu">
+            <el-icon><Fold v-if="menuOpen" /><Expand v-else /></el-icon>
           </button>
           <div class="topbar-crumb">
             <span class="rc-eyebrow">当前工作台</span>
@@ -81,6 +132,17 @@
             <span class="rc-pulse"></span>
             <span class="rc-mono">LIVE</span>
           </div>
+          <button
+            class="topbar-token"
+            :class="`is-${tokenStore.indicator}`"
+            type="button"
+            :title="TOKEN_TITLES[tokenStore.indicator]"
+            @click="tokenDialog = true"
+          >
+            <el-icon><Key /></el-icon>
+            <span class="topbar-token-text">{{ TOKEN_LABELS[tokenStore.indicator] }}</span>
+            <span class="topbar-token-dot"></span>
+          </button>
           <button
             class="topbar-icon-btn"
             type="button"
@@ -123,21 +185,71 @@
         </router-view>
       </el-main>
     </el-container>
+
+    <TokenSettingsDialog v-model="tokenDialog" />
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { TabsPaneContext, TabPaneName } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
+import { useExternalTokenStore } from '@/stores/externalToken'
+import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const theme = useThemeStore()
+const tokenStore = useExternalTokenStore()
+const tokenDialog = ref(false)
+const TOKEN_LABELS = { auto: '令牌', manual: '手动令牌', ok: '手动令牌', bad: '令牌失效' } as const
+const TOKEN_TITLES = {
+  auto: '外部平台令牌：自动登录（点此手动填写 esb-token）',
+  manual: '外部平台令牌：手动填写，尚未校验',
+  ok: '外部平台令牌：手动填写，已校验通过',
+  bad: '外部平台令牌：手动填写的令牌被平台拒绝，请重新填写',
+} as const
+// 平台拒绝手动令牌是在后端某次调用里发现的，隔一会儿拉一次状态让顶栏能变红
+let tokenTimer: number | undefined
 const isCollapsed = ref(false)
+const isMobile = ref(window.matchMedia('(max-width: 768px)').matches)
+const navOpen = ref(false)
+
+const asideWidth = computed(() => {
+  if (isMobile.value) return 'min(300px, 86vw)'
+  return isCollapsed.value ? '72px' : '240px'
+})
+const menuOpen = computed(() => (isMobile.value ? navOpen.value : !isCollapsed.value))
+const menuTitle = computed(() => {
+  if (isMobile.value) return navOpen.value ? '关闭菜单' : '打开菜单'
+  return isCollapsed.value ? '展开侧栏' : '收起侧栏'
+})
+
+function syncMobile() {
+  const next = window.matchMedia('(max-width: 768px)').matches
+  isMobile.value = next
+  if (!next) navOpen.value = false
+}
+
+function toggleMenu() {
+  if (isMobile.value) navOpen.value = !navOpen.value
+  else isCollapsed.value = !isCollapsed.value
+}
+
+onMounted(() => {
+  syncMobile()
+  window.addEventListener('resize', syncMobile)
+  tokenStore.load()
+  tokenTimer = window.setInterval(() => tokenStore.load(), 60_000)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', syncMobile)
+  window.clearInterval(tokenTimer)
+  document.body.style.overflow = ''
+})
 
 const activeMenu = computed(() => route.path)
 const currentTitle = computed(
@@ -153,6 +265,7 @@ const tabs = ref<TabItem[]>([])
 watch(
   () => route.path,
   () => {
+    navOpen.value = false
     if (route.path === '/welcome') return
     if (!tabs.value.some((t) => t.path === route.path)) {
       const title = (route.meta.title as string) || (route.name as string) || route.path
@@ -161,6 +274,10 @@ watch(
   },
   { immediate: true },
 )
+
+watch(navOpen, (open) => {
+  document.body.style.overflow = open ? 'hidden' : ''
+})
 
 function onTabClick(pane: TabsPaneContext) {
   const path = pane.paneName as string
@@ -247,6 +364,7 @@ html.dark .ambient { display: block; }
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: width 0.24s ease;
   background:
     linear-gradient(180deg, rgba(10, 16, 30, 0.96) 0%, rgba(6, 10, 18, 0.98) 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.07);
@@ -312,6 +430,9 @@ html:not(.dark) .sidebar {
   background: transparent;
   padding: 0 12px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   --el-menu-bg-color: transparent;
   --el-menu-text-color: #94a3b8;
   --el-menu-hover-bg-color: rgba(255, 255, 255, 0.04);
@@ -421,6 +542,41 @@ html.dark .topbar {
   border-color: color-mix(in srgb, var(--rc-cyan, var(--rc-primary)) 50%, var(--rc-border));
   box-shadow: var(--rc-glow-cyan);
 }
+.topbar-token {
+  --tk-color: var(--rc-text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rc-border);
+  background: var(--rc-surface-2);
+  color: var(--rc-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.topbar-token:hover {
+  color: var(--rc-primary);
+  border-color: color-mix(in srgb, var(--rc-primary) 50%, var(--rc-border));
+}
+.topbar-token.is-manual { --tk-color: var(--rc-primary); }
+.topbar-token.is-ok { --tk-color: var(--rc-success); }
+.topbar-token.is-bad {
+  --tk-color: var(--rc-danger);
+  color: var(--rc-danger);
+  border-color: color-mix(in srgb, var(--rc-danger) 45%, var(--rc-border));
+  background: var(--rc-danger-soft);
+}
+.topbar-token-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tk-color);
+}
+.topbar-token.is-auto .topbar-token-dot { opacity: 0.5; }
 .topbar-user { display: flex; align-items: center; gap: 9px; padding-left: 4px; }
 .topbar-avatar {
   width: 32px;
@@ -475,6 +631,81 @@ html.dark .tabs-bar {
 .content-main {
   position: relative;
   z-index: 1;
+}
+
+.sidebar-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  border: 0;
+  padding: 0;
+  background: rgba(2, 6, 16, 0.55);
+}
+
+@media (max-width: 768px) {
+  .shell { height: 100dvh; }
+  .sidebar--mobile {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 50;
+    height: 100dvh;
+    max-width: 86vw;
+    transform: translateX(-105%);
+    transition: transform 0.24s ease;
+    pointer-events: none;
+    visibility: hidden;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .sidebar--mobile.is-open {
+    transform: translateX(0);
+    pointer-events: auto;
+    visibility: visible;
+  }
+  .topbar {
+    height: auto !important;
+    overflow: visible;
+    min-height: 56px;
+    padding: 8px 12px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+    gap: 8px;
+  }
+  .topbar-left { min-width: 0; gap: 8px; flex: 1; }
+  .topbar-crumb { min-width: 0; }
+  .topbar-page {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar-right { gap: 8px; flex: none; }
+  .topbar-status, .topbar-username, .topbar-token-text { display: none; }
+  .topbar-toggle, .topbar-icon-btn { width: 44px; height: 44px; }
+  .topbar-token { height: 44px; padding: 0 12px; }
+  .tabs-bar {
+    position: relative;
+    z-index: 3;
+    padding: 8px 10px 0;
+    overflow: visible;
+  }
+  .app-tabs { max-width: 100%; }
+  .app-tabs :deep(.el-tabs__nav-wrap.is-scrollable) { padding: 0 !important; }
+  .app-tabs :deep(.el-tabs__nav-prev),
+  .app-tabs :deep(.el-tabs__nav-next) { display: none !important; }
+  .app-tabs :deep(.el-tabs__nav-scroll) {
+    overflow-x: auto !important;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .app-tabs :deep(.el-tabs__nav) { transform: none !important; }
+  .app-tabs :deep(.el-tabs__item) {
+    flex-shrink: 0;
+    padding: 0 14px !important;
+  }
+  .content-main {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

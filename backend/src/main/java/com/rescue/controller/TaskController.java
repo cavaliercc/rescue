@@ -32,8 +32,25 @@ public class TaskController {
         req.setCompanyId(body.get("companyId") instanceof Number n ? n.intValue() : null);
         req.setAppVersion((String) body.get("appVersion"));
         req.setEsbToken((String) body.get("esbToken"));
+        req.setChannel((String) body.get("channel"));
+        req.setH5Id((String) body.get("h5Id"));
+        req.setJisPhone((String) body.get("jisPhone"));
+        req.setVerifyCode((String) body.get("verifyCode"));
+        req.setSno((String) body.get("sno"));
         req.setAutoTechnicianFlow(body.get("autoTechnicianFlow") instanceof Boolean b ? b : Boolean.FALSE);
         req.setUploadPhotos(body.get("uploadPhotos") instanceof Boolean up ? up : Boolean.FALSE);
+        req.setRescueType(body.get("rescueType") instanceof Number n ? n.intValue() : null);
+        req.setRescueCategoryName((String) body.get("rescueCategoryName"));
+        req.setReportEnabled(body.get("reportEnabled") instanceof Boolean b ? b : Boolean.FALSE);
+        req.setReportSceneId(body.get("reportSceneId") instanceof Number n ? n.longValue() : null);
+        req.setReportCategoryId(body.get("reportCategoryId") instanceof Number n ? n.longValue() : null);
+        req.setReportRandom(body.get("reportRandom") instanceof Boolean b ? b : Boolean.FALSE);
+        req.setReportTrigger((String) body.get("reportTrigger"));
+        req.setReportRemark((String) body.get("reportRemark"));
+        req.setReportInputValue((String) body.get("reportInputValue"));
+        req.setReportSubType(body.get("reportSubType") instanceof Number n ? n.intValue() : null);
+        req.setReportMile(body.get("reportMile") instanceof Number n ? n.doubleValue() : null);
+        req.setReportSyncPlatform(body.get("reportSyncPlatform") instanceof Boolean b ? b : Boolean.FALSE);
 
         @SuppressWarnings("unchecked")
         List<Map<String, String>> rawPoints = (List<Map<String, String>>) body.get("routePoints");

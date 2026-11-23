@@ -14,7 +14,8 @@ export default defineConfig({
     allowedHosts: ['rescue.289111.xyz'],
     proxy: {
       '/api': {
-        target: 'http://localhost:8081',
+        // 后端固定在 8080（docker-compose 与 CLAUDE.md 都是这个口），8081 上没有服务
+        target: 'http://localhost:8080',
         changeOrigin: true,
       },
     },

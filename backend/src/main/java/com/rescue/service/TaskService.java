@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rescue.dto.rescue.TechnicianActionRequest;
 import com.rescue.dto.task.TaskStartRequest;
+import com.rescue.entity.ReportScene;
 import com.rescue.entity.RescueTask;
 import com.rescue.mapper.RescueTaskMapper;
 import lombok.Data;
@@ -54,6 +55,19 @@ public class TaskService {
         private boolean arrived;
         private boolean started;
         private boolean completed;
+        /** 模拟报备：是否挂了场景、场景/未命中说明、是否已提交、系统回复、是否报备客户、客服是否介入 */
+        private boolean reportEnabled;
+        private String reportMessage;
+        private boolean reportDone;
+        private String reportReply;
+        private boolean reportCustomerNotified;
+        private boolean reportCsIntervene;
+        private Long reportRecordId;
+        /** 同步到平台的结果（「已提交…」/「失败…」），没开同步就是空 */
+        private String reportPlatformResult;
+        /** 救援过程中按步骤传照片：是否开启 + 当前进度说明（只在内存里，重启后为空） */
+        private boolean uploadPhotos;
+        private String photoMessage;
     }
 
     @Data
@@ -75,8 +89,13 @@ public class TaskService {
         private int routeDistance;
     }
 
+    public static final String CHANNEL_H5 = "H5";
+
     private final ExternalRescueApiService externalApi;
+    private final H5RescueApiService h5Api;
     private final CaseFileService caseFileService;
+    private final ReportSceneService reportSceneService;
+    private final ReportSimulationService reportSimulationService;
     private final RescueTaskMapper taskMapper;
     private final ThreadPoolTaskScheduler taskScheduler;
     private final ObjectMapper objectMapper;
@@ -92,6 +111,20 @@ public class TaskService {
         private ScheduledFuture<?> future;
         private TaskState state;
         private ReportLog lastLog;
+        /** 最近一次分步传照片的后台任务；没传完之前不触发下一个技师动作 */
+        private volatile Future<?> photoJob;
+        private volatile String photoMessage;
+        /** 路线跑完、还在等照片 / 完成时的起始时间 */
+        private Long endWaitSince;
+        /** H5 签收用的验证码 + sno（只在启动签收那一次用，不入库） */
+        private String verifyCode;
+        private String sno;
+        /** H5 完成时要带的救援项目（逗号串），首次从 getOrderInfo 取回后缓存 */
+        private volatile String h5RescueCategory;
+    }
+
+    private static boolean isH5(RescueTask entity) {
+        return CHANNEL_H5.equalsIgnoreCase(entity.getChannel());
     }
 
     @PostConstruct
@@ -134,8 +167,18 @@ public class TaskService {
         }
 
         boolean autoTechnicianFlow = Boolean.TRUE.equals(req.getAutoTechnicianFlow());
-        if (autoTechnicianFlow && (req.getWorkId() == null || req.getWorkId().isEmpty())) {
+        boolean reqH5 = CHANNEL_H5.equalsIgnoreCase(req.getChannel());
+        if (autoTechnicianFlow && !reqH5 && (req.getWorkId() == null || req.getWorkId().isEmpty())) {
             throw new IllegalArgumentException("自动执行技师流程需要填写任务号(taskId/workId)");
+        }
+        if (reqH5) {
+            if (req.getH5Id() == null || req.getH5Id().isBlank()) {
+                throw new IllegalArgumentException("H5 模拟需要链接 id(h5Id)，请先生成技师 H5 链接");
+            }
+            if (autoTechnicianFlow && (req.getVerifyCode() == null || req.getVerifyCode().isBlank()
+                    || req.getSno() == null || req.getSno().isBlank())) {
+                throw new IllegalArgumentException("H5 自动流程需要短信验证码（请先发送验证码并填入）");
+            }
         }
 
         String taskId = "TASK_" + System.currentTimeMillis();
@@ -161,6 +204,18 @@ public class TaskService {
         entity.setCompanyId(req.getCompanyId());
         entity.setAppVersion(req.getAppVersion());
         entity.setEsbToken(req.getEsbToken());
+        boolean h5 = CHANNEL_H5.equalsIgnoreCase(req.getChannel());
+        entity.setChannel(h5 ? CHANNEL_H5 : "APP");
+        entity.setH5Id(req.getH5Id());
+        entity.setJisPhone(req.getJisPhone());
+        // H5 设备号：任务级生成一个并绑定，之后每步都用它
+        entity.setDeviceNumber(h5 ? ("h5sim-" + UUID.randomUUID()) : null);
+        entity.setRescueType(req.getRescueType());
+        entity.setRescueCategoryName(req.getRescueCategoryName());
+        entity.setReportDone(false);
+        if (Boolean.TRUE.equals(req.getReportEnabled())) {
+            resolveReportScene(entity, req, autoTechnicianFlow);
+        }
         entity.setCreatedAt(LocalDateTime.now());
         entity.setUpdatedAt(LocalDateTime.now());
         
@@ -178,12 +233,15 @@ public class TaskService {
         ctx.setPoints(new ArrayList<>(routePoints));
         ctx.setLogs(new CopyOnWriteArrayList<>());
         ctx.setState(TaskState.running);
-        
+        ctx.setVerifyCode(req.getVerifyCode());
+        ctx.setSno(req.getSno());
+
         activeTasks.put(taskId, ctx);
 
         if (autoTechnicianFlow) {
             triggerSign(ctx);
         }
+        fireReportIfDue(ctx, REPORT_STAGE_START);
 
         scheduleNext(ctx);
 
@@ -368,8 +426,14 @@ public class TaskService {
         int idx = entity.getCurrentPointIndex();
         
         if (idx >= ctx.getPoints().size()) {
-            ctx.setState(TaskState.completed);
-            updateTaskStatusInDb(ctx);
+            // 路线已跑完，只剩照片 / 技师完成没走完
+            advanceTechnicianFlow(ctx, 1.0);
+            if (waitingForPhotos(ctx)) {
+                scheduleNext(ctx);
+            } else {
+                ctx.setState(TaskState.completed);
+                updateTaskStatusInDb(ctx);
+            }
             return;
         }
 
@@ -380,13 +444,23 @@ public class TaskService {
         try {
             double lon = Double.parseDouble(point.getLon());
             double lat = Double.parseDouble(point.getLat());
-            Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
-            log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}", 
-                entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
-            Object respCode = resp != null ? resp.get("code") : null;
-            if (respCode != null && !respCode.toString().equals("200") && !respCode.toString().equals("0")) {
-                success = false;
-                msg = resp.get("msg") != null ? resp.get("msg").toString() : "上报失败";
+            if (isH5(entity)) {
+                try {
+                    h5Api.uploadPosition(entity.getH5Id(), entity.getCaseId(), lon, lat);
+                } catch (RuntimeException e) {
+                    log.warn("H5 位置上报失败 caseId={} (已忽略): {}", entity.getCaseId(), e.getMessage());
+                }
+                log.info("任务 [{}] H5上报位置 [{}/{}] lon={} lat={}",
+                        entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat());
+            } else {
+                Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
+                log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
+                    entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
+                Object respCode = resp != null ? resp.get("code") : null;
+                if (respCode != null && !respCode.toString().equals("200") && !respCode.toString().equals("0")) {
+                    success = false;
+                    msg = resp.get("msg") != null ? resp.get("msg").toString() : "上报失败";
+                }
             }
         } catch (Exception e) {
             success = false;
@@ -409,16 +483,12 @@ public class TaskService {
         entity.setCurrentPointIndex(idx + 1);
         entity.setUpdatedAt(LocalDateTime.now());
         
-        if (Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) && !ctx.getPoints().isEmpty()) {
-            double progress = (idx + 1) * 1.0 / ctx.getPoints().size();
-            if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) triggerArrive(ctx);
-            if (progress >= 0.50 && !Boolean.TRUE.equals(entity.getStarted())) triggerStart(ctx);
-            if (progress >= 1.00 && !Boolean.TRUE.equals(entity.getCompleted())) triggerComplete(ctx);
-        }
+        advanceTechnicianFlow(ctx, (idx + 1) * 1.0 / ctx.getPoints().size());
         
         updateTaskProgressInDb(ctx);
 
-        if (ctx.getState() == TaskState.running && entity.getCurrentPointIndex() < ctx.getPoints().size()) {
+        if (ctx.getState() == TaskState.running
+                && (entity.getCurrentPointIndex() < ctx.getPoints().size() || waitingForPhotos(ctx))) {
             scheduleNext(ctx);
         } else if (entity.getCurrentPointIndex() >= ctx.getPoints().size()) {
             ctx.setState(TaskState.completed);
@@ -444,35 +514,236 @@ public class TaskService {
     }
 
     private void triggerSign(TaskContext ctx) {
-        if (tryWithRetry("jisSign", ctx, () -> externalApi.technicianSign(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
-            ctx.getEntity().setSigned(true);
+        RescueTask e = ctx.getEntity();
+        Runnable action = isH5(e)
+                ? () -> {
+                    double[] p = currentLonLat(ctx);
+                    h5Api.checkVerifyCode(e.getJisPhone(), ctx.getSno(), ctx.getVerifyCode(),
+                            e.getCaseId(), e.getDeviceNumber(), resolveH5RescueCategory(ctx));
+                    h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
+                    h5Api.jisSign(e.getH5Id(), e.getCaseId(), e.getJisName(), e.getJisPhone(), p[0], p[1]);
+                }
+                : () -> externalApi.technicianSign(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+        if (tryWithRetry("jisSign", ctx, action)) {
+            e.setSigned(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 1, 1, "签收照片");
+            fireReportIfDue(ctx, "signed");
         }
     }
 
     private void triggerArrive(TaskContext ctx) {
-        if (tryWithRetry("jisArrive", ctx, () -> externalApi.technicianArrive(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
-            ctx.getEntity().setArrived(true);
+        RescueTask e = ctx.getEntity();
+        Runnable action = isH5(e)
+                ? () -> {
+                    double[] p = currentLonLat(ctx);
+                    h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
+                    h5Api.jisArrive(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
+                }
+                : () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+        if (tryWithRetry("jisArrive", ctx, action)) {
+            e.setArrived(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 2, 2, "到场照片");
+            fireReportIfDue(ctx, "arrived");
         }
     }
 
     private void triggerStart(TaskContext ctx) {
-        if (tryWithRetry("jisStart", ctx, () -> externalApi.technicianStart(ctx.getEntity().getCaseId(), buildAutoActionRequest(ctx), ctx.getEntity().getEsbToken()))) {
-            ctx.getEntity().setStarted(true);
+        RescueTask e = ctx.getEntity();
+        Runnable action = isH5(e)
+                ? () -> {
+                    double[] p = currentLonLat(ctx);
+                    h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
+                    h5Api.jisStart(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
+                }
+                : () -> externalApi.technicianStart(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+        if (tryWithRetry("jisStart", ctx, action)) {
+            e.setStarted(true);
             updateTaskProgressInDb(ctx);
+            startStepPhotos(ctx, 3, Integer.MAX_VALUE, "施救照片");
+            fireReportIfDue(ctx, "started");
         }
     }
 
     private void triggerComplete(TaskContext ctx) {
-        RescueTask entity = ctx.getEntity();
-        if (tryWithRetry("jisComplete", ctx, () -> externalApi.technicianComplete(entity.getCaseId(), buildAutoActionRequest(ctx), entity.getEsbToken()))) {
-            entity.setCompleted(true);
+        RescueTask e = ctx.getEntity();
+        Runnable action = isH5(e)
+                ? () -> {
+                    double[] p = currentLonLat(ctx);
+                    h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
+                    h5Api.jisComplete(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1], resolveH5RescueCategory(ctx));
+                }
+                : () -> externalApi.technicianComplete(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+        if (tryWithRetry("jisComplete", ctx, action)) {
+            e.setCompleted(true);
             updateTaskProgressInDb(ctx);
-            // 现场照片必须等技师流程走完再传，提前传会让平台按完成处理，跳过到达/开始
-            if (Boolean.TRUE.equals(entity.getUploadPhotos())) {
-                caseFileService.uploadRequiredPhotosAsync(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken());
+            fireReportIfDue(ctx, "completed");
+        }
+    }
+
+    /** 当前采样点的 [lon, lat]（double）；没有点时回退 [0,0] */
+    private double[] currentLonLat(TaskContext ctx) {
+        List<RoutePoint> pts = ctx.getPoints();
+        if (pts.isEmpty()) return new double[]{0, 0};
+        int idx = Math.min(Math.max(0, ctx.getEntity().getCurrentPointIndex() - 1), pts.size() - 1);
+        RoutePoint p = pts.get(idx);
+        try {
+            return new double[]{Double.parseDouble(p.getLon()), Double.parseDouble(p.getLat())};
+        } catch (NumberFormatException ex) {
+            return new double[]{0, 0};
+        }
+    }
+
+    /** H5 完成 / 验证码校验要带的救援项目（逗号串）；从 getOrderInfo 的 rescueCategoryList 取一次后缓存 */
+    @SuppressWarnings("unchecked")
+    private String resolveH5RescueCategory(TaskContext ctx) {
+        if (ctx.getH5RescueCategory() != null) return ctx.getH5RescueCategory();
+        String result = "1";
+        try {
+            Map<String, Object> info = h5Api.getOrderInfo(ctx.getEntity().getH5Id());
+            Object list = info.get("rescueCategoryList");
+            if (list instanceof List<?> l && !l.isEmpty()) {
+                result = l.stream().map(String::valueOf).collect(Collectors.joining(","));
             }
+        } catch (RuntimeException ex) {
+            log.warn("H5 取 rescueCategory 失败 caseId={}，用默认 1: {}", ctx.getEntity().getCaseId(), ex.getMessage());
+        }
+        ctx.setH5RescueCategory(result);
+        return result;
+    }
+
+    // ── 救援过程中传照片 ─────────────────────────────────────────
+
+    /** 路线跑完后最多再等多久（照片传完 + 技师完成），超时就按已完成收尾 */
+    private static final long END_WAIT_LIMIT_MS = 15 * 60 * 1000L;
+
+    /**
+     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，
+     * 与技师 App 一致：到达后拍完第 2 步才能「开始」，开始后拍完第 3…N 步才能「救援完成」。
+     */
+    private void advanceTechnicianFlow(TaskContext ctx, double progress) {
+        RescueTask entity = ctx.getEntity();
+        if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || ctx.getPoints().isEmpty()) return;
+        if (!photosIdle(ctx)) return;
+        if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
+            triggerArrive(ctx);
+            if (!photosIdle(ctx)) return;
+        }
+        if (progress >= 0.50 && Boolean.TRUE.equals(entity.getArrived()) && !Boolean.TRUE.equals(entity.getStarted())) {
+            triggerStart(ctx);
+            if (!photosIdle(ctx)) return;
+        }
+        if (progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
+            triggerComplete(ctx);
+        }
+    }
+
+    private static boolean photosIdle(TaskContext ctx) {
+        Future<?> job = ctx.getPhotoJob();
+        return job == null || job.isDone();
+    }
+
+    /** 路线已跑完，但照片还在传（或传完还没来得及点完成）——任务先别结束 */
+    private boolean waitingForPhotos(TaskContext ctx) {
+        RescueTask entity = ctx.getEntity();
+        if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || !Boolean.TRUE.equals(entity.getUploadPhotos())) return false;
+        if (entity.getCurrentPointIndex() < ctx.getPoints().size()) return false;
+        if (Boolean.TRUE.equals(entity.getCompleted())) return false;
+        if (ctx.getEndWaitSince() == null) ctx.setEndWaitSince(System.currentTimeMillis());
+        if (System.currentTimeMillis() - ctx.getEndWaitSince() > END_WAIT_LIMIT_MS) {
+            log.warn("[photo] 任务 {} 跑完后等照片/完成超时，按已完成收尾", entity.getTaskId());
+            return false;
+        }
+        // 照片传完后的那一拍会先 advanceTechnicianFlow 去点开始 / 完成，再来这里判断，所以只需等照片
+        return !photosIdle(ctx);
+    }
+
+    private void startStepPhotos(TaskContext ctx, int minStep, int maxStep, String label) {
+        RescueTask entity = ctx.getEntity();
+        // App / H5 都走同一套分步上传（caseFile/uploadImageAndDrawWatermark + from-where didisosJisH5，
+        // 上传用坐席 token）；需要开了开关且拿到了救援任务号(workId)
+        if (!Boolean.TRUE.equals(entity.getUploadPhotos()) || entity.getWorkId() == null) return;
+        ctx.setPhotoMessage(label + "准备上传");
+        ctx.setPhotoJob(caseFileService.uploadStepPhotosAsync(
+                new CaseFileService.StepUpload(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken(),
+                        entity.getJisName(), minStep, maxStep, label, isH5(entity) ? entity.getH5Id() : null),
+                () -> currentSpot(ctx),
+                ctx::setPhotoMessage));
+    }
+
+    private CaseFileService.PhotoSpot currentSpot(TaskContext ctx) {
+        List<RoutePoint> pts = ctx.getPoints();
+        int idx = Math.min(Math.max(0, ctx.getEntity().getCurrentPointIndex() - 1), pts.size() - 1);
+        RoutePoint p = pts.get(idx);
+        return new CaseFileService.PhotoSpot(p.getLon(), p.getLat());
+    }
+
+    // ── 模拟报备 ─────────────────────────────────────────────────
+
+    private static final String REPORT_STAGE_START = "start";
+
+    /**
+     * 启动时把报备场景定下来：前端指定了场景就用它，否则在给定类型下按订单来源 / 服务类型匹配。
+     * 没命中不算启动失败，只在状态里说明原因。没开自动技师流程就没有签收/到达那些阶段，触发点退回到启动。
+     */
+    private void resolveReportScene(RescueTask entity, TaskStartRequest req, boolean autoTechnicianFlow) {
+        ReportScene scene = null;
+        if (req.getReportSceneId() != null) {
+            scene = reportSceneService.getScene(req.getReportSceneId());
+            if (scene == null) {
+                entity.setReportMessage("指定的报备场景不存在");
+                return;
+            }
+        } else {
+            scene = reportSceneService.match(req.getReportCategoryId(), req.getCompanyId(), req.getRescueType(),
+                    Boolean.TRUE.equals(req.getReportRandom()));
+            if (scene == null) {
+                entity.setReportMessage("没有适用于该订单来源/服务类型的报备场景");
+                return;
+            }
+        }
+        String trigger = req.getReportTrigger() == null || req.getReportTrigger().isBlank()
+                ? REPORT_STAGE_START : req.getReportTrigger();
+        if (!autoTechnicianFlow && !REPORT_STAGE_START.equals(trigger)) trigger = REPORT_STAGE_START;
+        entity.setReportSceneId(scene.getId());
+        entity.setReportTrigger(trigger);
+        entity.setReportRemark(req.getReportRemark());
+        entity.setReportInputValue(req.getReportInputValue());
+        entity.setReportSubType(req.getReportSubType());
+        entity.setReportMile(req.getReportMile());
+        entity.setReportSyncPlatform(Boolean.TRUE.equals(req.getReportSyncPlatform()));
+        entity.setReportMessage(reportSceneService.scenePath(scene));
+    }
+
+    /** 到了任务上配置的触发阶段就把报备交给 ReportSimulationService（异步），只提交一次 */
+    private void fireReportIfDue(TaskContext ctx, String stage) {
+        RescueTask entity = ctx.getEntity();
+        if (entity.getReportSceneId() == null || Boolean.TRUE.equals(entity.getReportDone())) return;
+        if (!stage.equals(entity.getReportTrigger())) return;
+        entity.setReportDone(true); // 先占位，免得下一拍再触发一次
+        updateTaskProgressInDb(ctx);
+        reportSimulationService.simulateAsync(ReportSimulationService.fromTask(entity, stage), rec -> {
+            entity.setReportRecordId(rec.getId());
+            updateTaskProgressInDb(ctx);
+        });
+    }
+
+    private void fillReportStatus(TaskStatus s, RescueTask entity) {
+        s.setReportEnabled(entity.getReportSceneId() != null);
+        s.setReportMessage(entity.getReportMessage());
+        s.setReportDone(Boolean.TRUE.equals(entity.getReportDone()));
+        s.setReportRecordId(entity.getReportRecordId());
+        if (entity.getReportRecordId() != null) {
+            try {
+                var rec = reportSimulationService.getRecord(entity.getReportRecordId());
+                if (rec != null) {
+                    s.setReportReply(rec.getSystemReply());
+                    s.setReportCustomerNotified(Boolean.TRUE.equals(rec.getNotifyCustomer()));
+                    s.setReportCsIntervene(Boolean.TRUE.equals(rec.getCsIntervene()));
+                    s.setReportPlatformResult(rec.getPlatformResult());
+                }
+            } catch (Exception ignored) {}
         }
     }
 
@@ -547,6 +818,9 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        s.setUploadPhotos(Boolean.TRUE.equals(entity.getUploadPhotos()));
+        s.setPhotoMessage(ctx.getPhotoMessage());
+        fillReportStatus(s, entity);
         return s;
     }
     
@@ -585,6 +859,7 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        fillReportStatus(s, entity);
         return s;
     }
 }

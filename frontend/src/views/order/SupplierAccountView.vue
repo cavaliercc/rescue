@@ -4,73 +4,155 @@
     <div class="oq-head">
       <div>
         <span class="rc-eyebrow">SUPPLIER · 供应商账号</span>
-        <h2 class="oq-title">供应商账号</h2>
+        <h2 class="oq-title" v-if="mode === 'supplier'">供应商列表</h2>
+        <h2 class="oq-title oq-title--crumb" v-else>
+          <el-button link class="oq-back" @click="backToSuppliers">
+            <el-icon><ArrowLeft /></el-icon>
+            供应商列表
+          </el-button>
+          <span class="oq-sep">/</span>
+          <span>{{ selectedSupplier?.companyName || selectedSupplier?.companyId }}</span>
+        </h2>
       </div>
-      <span v-if="total > 0" class="rc-badge rc-badge--info"><span class="rc-dot"></span>共 {{ total }} 条</span>
+      <span v-if="mode === 'supplier' && supplierTotal > 0" class="rc-badge rc-badge--info"><span class="rc-dot"></span>共 {{ supplierTotal }} 家</span>
+      <span v-else-if="mode === 'account' && total > 0" class="rc-badge rc-badge--info"><span class="rc-dot"></span>共 {{ total }} 条</span>
     </div>
 
-    <!-- Filter -->
-    <div class="rc-card oq-filter">
-      <div class="rc-panel-title" style="margin-bottom:14px">查询条件 <span class="rc-sub">按供应商 ID 检索账号</span></div>
-      <el-form :model="filter" inline label-width="90px" size="default" @submit.prevent="doQuery">
-        <el-form-item label="供应商ID">
-          <el-input v-model="filter.companyId" placeholder="例：1030" style="width:140px" />
-        </el-form-item>
-        <el-form-item label="每页条数">
-          <el-select v-model="filter.maxSize" style="width:90px">
-            <el-option :value="10" label="10" />
-            <el-option :value="20" label="20" />
-            <el-option :value="50" label="50" />
-            <el-option :value="100" label="100" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="loading" @click="doQuery">查询</el-button>
-          <el-button @click="resetFilter">重置</el-button>
-        </el-form-item>
-      </el-form>
-    </div>
-
-    <!-- Table -->
-    <div class="rc-card oq-table-card">
-      <div class="oq-table-head">
-        <div class="rc-panel-title">账号列表</div>
-        <span v-if="total > 0" class="oq-count rc-mono">{{ total }} 条</span>
+    <!-- 供应商列表 -->
+    <template v-if="mode === 'supplier'">
+      <div class="rc-card oq-filter">
+        <div class="rc-panel-title" style="margin-bottom:14px">查询条件 <span class="rc-sub">按供应商ID / 名称检索，留空则查询全部供应商</span></div>
+        <el-form :model="supplierFilter" inline label-width="90px" size="default" @submit.prevent="doQuerySuppliers">
+          <el-form-item label="供应商ID">
+            <el-input v-model="supplierFilter.companyId" placeholder="例：1030" style="width:140px" clearable />
+          </el-form-item>
+          <el-form-item label="供应商名称">
+            <el-input v-model="supplierFilter.companyName" placeholder="支持模糊搜索" style="width:220px" clearable />
+          </el-form-item>
+          <el-form-item label="每页条数">
+            <el-select v-model="supplierFilter.maxSize" style="width:90px">
+              <el-option :value="10" label="10" />
+              <el-option :value="20" label="20" />
+              <el-option :value="50" label="50" />
+              <el-option :value="100" label="100" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="supplierLoading" @click="doQuerySuppliers">查询</el-button>
+            <el-button @click="resetSupplierFilter">重置</el-button>
+          </el-form-item>
+        </el-form>
       </div>
 
-      <el-table
-        :data="rows"
-        v-loading="loading"
-        border
-        stripe
-        size="small"
-        style="flex:1"
-        max-height="520"
-        @row-click="onRowClick"
-      >
-        <el-table-column type="index" width="50" :index="indexOffset" />
-        <el-table-column v-for="col in columns" :key="col" :prop="col" :label="col" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" width="70" fixed="right">
-          <template #default="{ row }">
-            <el-button link size="small" @click.stop="showDetail(row)">详情</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="rc-card oq-table-card">
+        <div class="oq-table-head">
+          <div class="rc-panel-title">供应商列表 <span class="rc-sub">点击供应商ID查看其账号</span></div>
+          <span v-if="supplierTotal > 0" class="oq-count rc-mono">{{ supplierTotal }} 家</span>
+        </div>
 
-      <div class="oq-pager">
-        <el-pagination
-          v-model:current-page="currentPage"
-          :page-size="filter.maxSize"
-          :total="total"
-          layout="total, prev, pager, next"
-          background
-          @current-change="doQuery"
-        />
+        <el-table
+          :data="supplierRows"
+          v-loading="supplierLoading"
+          border
+          stripe
+          size="small"
+          style="flex:1"
+          max-height="520"
+          @row-click="selectSupplier"
+        >
+          <el-table-column type="index" width="50" :index="supplierIndexOffset" />
+          <el-table-column prop="companyId" label="供应商ID" width="100">
+            <template #default="{ row }">
+              <el-button link type="primary" @click.stop="selectSupplier(row)">{{ row.companyId }}</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column prop="companyName" label="供应商名称" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="provinceName" label="省" width="100" show-overflow-tooltip />
+          <el-table-column prop="cityName" label="市" width="100" show-overflow-tooltip />
+          <el-table-column prop="countyName" label="区/县" width="100" show-overflow-tooltip />
+          <el-table-column label="操作" width="140" fixed="right">
+            <template #default="{ row }">
+              <el-button link size="small" type="primary" @click.stop="selectSupplier(row)">查看账号</el-button>
+              <el-button link size="small" @click.stop="showDetail(row)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="oq-pager">
+          <el-pagination
+            v-model:current-page="supplierPage"
+            :page-size="supplierFilter.maxSize"
+            :total="supplierTotal"
+            layout="total, prev, pager, next"
+            background
+            @current-change="doQuerySuppliers"
+          />
+        </div>
       </div>
-    </div>
+    </template>
+
+    <!-- 账号列表 -->
+    <template v-else>
+      <div class="rc-card oq-filter">
+        <div class="rc-panel-title" style="margin-bottom:14px">
+          供应商 <span class="rc-sub">{{ selectedSupplier?.companyName }}（ID {{ selectedSupplier?.companyId }}）</span>
+        </div>
+        <el-form inline label-width="90px" size="default" @submit.prevent="doQuery">
+          <el-form-item label="每页条数">
+            <el-select v-model="filter.maxSize" style="width:90px">
+              <el-option :value="10" label="10" />
+              <el-option :value="20" label="20" />
+              <el-option :value="50" label="50" />
+              <el-option :value="100" label="100" />
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="loading" @click="doQuery">查询</el-button>
+            <el-button @click="backToSuppliers">返回供应商列表</el-button>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <div class="rc-card oq-table-card">
+        <div class="oq-table-head">
+          <div class="rc-panel-title">账号列表</div>
+          <span v-if="total > 0" class="oq-count rc-mono">{{ total }} 条</span>
+        </div>
+
+        <el-table
+          :data="rows"
+          v-loading="loading"
+          border
+          stripe
+          size="small"
+          style="flex:1"
+          max-height="520"
+          @row-click="onRowClick"
+        >
+          <el-table-column type="index" width="50" :index="indexOffset" />
+          <el-table-column v-for="col in columns" :key="col" :prop="col" :label="col" min-width="140" show-overflow-tooltip />
+          <el-table-column label="操作" width="70" fixed="right">
+            <template #default="{ row }">
+              <el-button link size="small" @click.stop="showDetail(row)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="oq-pager">
+          <el-pagination
+            v-model:current-page="currentPage"
+            :page-size="filter.maxSize"
+            :total="total"
+            layout="total, prev, pager, next"
+            background
+            @current-change="doQuery"
+          />
+        </div>
+      </div>
+    </template>
 
     <!-- Detail Dialog -->
-    <el-dialog v-model="detailVisible" title="账号详情" width="700px" destroy-on-close>
+    <el-dialog v-model="detailVisible" title="详情" width="700px" destroy-on-close append-to-body>
       <pre class="oq-json rc-mono">{{ JSON.stringify(detailRow, null, 2) }}</pre>
     </el-dialog>
   </div>
@@ -79,14 +161,81 @@
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ArrowLeft } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
+import { vehicleApi } from '@/api/vehicle'
 
+const mode = ref<'supplier' | 'account'>('supplier')
+const selectedSupplier = ref<{ companyId: number; companyName: string } | null>(null)
+
+const detailVisible = ref(false)
+const detailRow = ref<unknown>(null)
+
+// ---- 供应商列表 ----
+const supplierLoading = ref(false)
+const supplierRows = ref<Record<string, any>[]>([])
+const supplierTotal = ref(0)
+const supplierPage = ref(1)
+
+const supplierFilter = reactive({
+  companyId: '',
+  companyName: '',
+  maxSize: 20,
+})
+
+const supplierIndexOffset = computed(() => (supplierPage.value - 1) * supplierFilter.maxSize + 1)
+
+async function doQuerySuppliers() {
+  supplierLoading.value = true
+  try {
+    const startRow = (supplierPage.value - 1) * supplierFilter.maxSize
+    const res = await vehicleApi.companyList({
+      startRow,
+      maxSize: supplierFilter.maxSize,
+      companyType: 2,
+      ...(supplierFilter.companyId ? { companyId: Number(supplierFilter.companyId) } : {}),
+      ...(supplierFilter.companyName ? { companyName: supplierFilter.companyName } : {}),
+    })
+    supplierRows.value = res?.list ?? []
+    supplierTotal.value = res?.totalNum ?? supplierRows.value.length
+  } catch {
+    // error shown by axios interceptor
+  } finally {
+    supplierLoading.value = false
+  }
+}
+
+function resetSupplierFilter() {
+  supplierFilter.companyId = ''
+  supplierFilter.companyName = ''
+  supplierFilter.maxSize = 20
+  supplierPage.value = 1
+  doQuerySuppliers()
+}
+
+function selectSupplier(row: Record<string, any>) {
+  if (row?.companyId == null) return
+  selectedSupplier.value = { companyId: Number(row.companyId), companyName: String(row.companyName ?? '') }
+  mode.value = 'account'
+  filter.companyId = String(row.companyId)
+  currentPage.value = 1
+  rows.value = []
+  total.value = 0
+  doQuery()
+}
+
+function backToSuppliers() {
+  mode.value = 'supplier'
+  selectedSupplier.value = null
+  rows.value = []
+  total.value = 0
+}
+
+// ---- 账号列表 ----
 const loading = ref(false)
 const rows = ref<Record<string, unknown>[]>([])
 const total = ref(0)
 const currentPage = ref(1)
-const detailVisible = ref(false)
-const detailRow = ref<unknown>(null)
 
 const filter = reactive({
   companyId: '',
@@ -100,7 +249,7 @@ const columns = computed(() => (rows.value.length ? Object.keys(rows.value[0]) :
 
 async function doQuery() {
   if (!filter.companyId) {
-    ElMessage.warning('请输入供应商ID')
+    ElMessage.warning('请先选择供应商')
     return
   }
   loading.value = true
@@ -141,19 +290,17 @@ function showDetail(row: unknown) {
   detailVisible.value = true
 }
 
-function resetFilter() {
-  filter.companyId = ''
-  filter.maxSize = 20
-  currentPage.value = 1
-  rows.value = []
-  total.value = 0
-}
+doQuerySuppliers()
 </script>
 
 <style scoped>
 .oq { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; }
 .oq-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .oq-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+.oq-title--crumb { display: flex; align-items: center; gap: 8px; }
+.oq-back { font-size: 20px; font-weight: 800; padding: 0; }
+.oq-back :deep(.el-icon) { margin-right: 2px; }
+.oq-sep { color: var(--rc-text-3); font-weight: 400; }
 
 .oq-filter { padding: 18px 20px; }
 .oq-filter :deep(.el-form-item) { margin-bottom: 12px; margin-right: 18px; }

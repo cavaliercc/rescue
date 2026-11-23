@@ -12,8 +12,11 @@ html,
 body,
 #app {
   height: 100%;
+  height: 100dvh;
   font-family: 'Inter', 'Helvetica Neue', Helvetica, 'PingFang SC', 'Hiragino Sans GB',
     'Microsoft YaHei', system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 /* 键盘焦点可见（a11y） */

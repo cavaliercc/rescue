@@ -24,6 +24,27 @@ export interface TaskStartParams {
   esbToken?: string
   autoTechnicianFlow?: boolean
   uploadPhotos?: boolean
+  /** H5 模拟：通道 + 链接 id + 技师手机号 + 签收短信验证码及其 sno */
+  channel?: 'APP' | 'H5'
+  h5Id?: string
+  jisPhone?: string
+  verifyCode?: string
+  sno?: string
+  /** 订单服务类型 / 项目名，模拟报备匹配场景、渲染模板用 */
+  rescueType?: number
+  rescueCategoryName?: string
+  /** 模拟报备：指定场景或按类型匹配，到 reportTrigger 阶段由后端提交 */
+  reportEnabled?: boolean
+  reportSceneId?: number
+  reportCategoryId?: number
+  reportRandom?: boolean
+  reportTrigger?: string
+  reportRemark?: string
+  reportInputValue?: string
+  /** 补贴类：补贴子类型（平台 AllowanceSubType）/ 预估里程（公里） */
+  reportSubType?: number
+  reportMile?: number
+  reportSyncPlatform?: boolean
 }
 
 export interface TaskStartResult {
@@ -50,6 +71,18 @@ export interface TaskStatus {
   arrived?: boolean
   started?: boolean
   completed?: boolean
+  /** 救援过程中分步传照片：是否开启 + 当前进度（「到场照片 3/3 张已传」等） */
+  uploadPhotos?: boolean
+  photoMessage?: string
+  reportEnabled?: boolean
+  reportMessage?: string
+  reportDone?: boolean
+  reportReply?: string
+  /** 同步到平台的结果；没开「同步到平台」时为空 */
+  reportPlatformResult?: string
+  reportCustomerNotified?: boolean
+  reportCsIntervene?: boolean
+  reportRecordId?: number
 }
 
 export interface ReportLog {
@@ -81,6 +114,7 @@ export interface OrderDetail {
   rescueCountyName: string
   caseFromOrgId: number
   rescueType: number
+  rescueCategory?: number
   rescueCategoryName: string
   caseStatusName: string
   rescueJsName?: string

@@ -416,16 +416,34 @@ async function onLogin() {
 }
 
 @media (max-width: 860px) {
+  .cover {
+    min-height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    padding: calc(28px + env(safe-area-inset-top)) 0 calc(28px + env(safe-area-inset-bottom));
+  }
   .cover-shell {
     grid-template-columns: 1fr;
     gap: 32px;
     text-align: center;
-    width: min(420px, 90vw);
+    width: min(420px, 92vw);
   }
   .cover-brand { display: flex; flex-direction: column; align-items: center; }
+  .subtitle { letter-spacing: 0.16em; }
+  .brand-badge { max-width: 100%; white-space: normal; text-align: left; }
   .cover-feats { align-items: flex-start; }
   .cover-metrics { justify-content: center; }
-  .cover-footer { right: 50%; transform: translateX(50%); text-align: center; }
+  .login-card { padding: 24px 18px; }
+  .field { font-size: 16px; }
+  .cover-footer {
+    position: static;
+    transform: none;
+    margin-top: 18px;
+    text-align: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

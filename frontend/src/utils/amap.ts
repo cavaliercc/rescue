@@ -242,3 +242,55 @@ export function randomPointInCircle(
   const distance = radiusMeters * Math.sqrt(Math.random())
   return offsetPoint(center.lon, center.lat, distance, Math.random() * 360)
 }
+
+/** 驾车里程与直线距离的经验比值，用于给目的地推算一个起始直线距离 */
+const ROAD_FACTOR = 1.3
+/** 驾车里程与目标里程的允许偏差 */
+const MILEAGE_TOLERANCE = 0.15
+/** 高德 Web 服务有 QPS 限制，连续调用之间留个间隔 */
+const AMAP_GAP_MS = 120
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * 从起点按目标里程反推一个目的地，用驾车路径规划校正到 ±15% 以内，返回点、实际驾车里程和逆地理结果。
+ * 多订单发起的 pickDestination 与 H5 模拟给无目的地的单（搭电/换胎等）造随机终点都共用它。
+ */
+export async function pickDestination(
+  origin: { lon: string; lat: string },
+  targetKm: number,
+): Promise<{ point: { lon: string; lat: string }; km: number; geo: RegeoResult }> {
+  let straightMeters = (targetKm * 1000) / ROAD_FACTOR
+  let bearing = Math.random() * 360
+  let best: { point: { lon: string; lat: string }; km: number } | null = null
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const candidate = offsetPoint(origin.lon, origin.lat, straightMeters, bearing)
+    let actualKm: number
+    try {
+      const route = await planDrivingRoute(origin, candidate)
+      actualKm = route.distance / 1000
+    } catch {
+      // 该方向无可行驾车路线（跨江、越界等），换个方位角再试
+      bearing = (bearing + 90 + Math.random() * 90) % 360
+      await sleep(AMAP_GAP_MS)
+      continue
+    }
+    await sleep(AMAP_GAP_MS)
+
+    if (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm)) {
+      best = { point: candidate, km: actualKm }
+    }
+    if (Math.abs(actualKm - targetKm) / targetKm <= MILEAGE_TOLERANCE) break
+
+    const ratio = Math.min(Math.max(targetKm / actualKm, 0.3), 3)
+    straightMeters = Math.max(300, straightMeters * ratio)
+  }
+
+  if (!best) throw new Error('目的地生成失败：该起点四个方向都规划不出驾车路线')
+
+  const geo = await regeoPoint(best.point.lon, best.point.lat)
+  await sleep(AMAP_GAP_MS)
+  if (!geo?.address || !geo.adcode) throw new Error('目的地生成失败：逆地理编码无结果')
+
+  return { point: best.point, km: best.km, geo }
+}

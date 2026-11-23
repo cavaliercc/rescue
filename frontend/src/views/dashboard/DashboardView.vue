@@ -92,6 +92,34 @@
           </div>
         </div>
 
+        <!-- 车辆临期提醒 (全宽) -->
+        <div class="md:col-span-4 bg-white rounded-[24px] p-8 shadow-sm border border-slate-100 mt-2">
+          <div class="flex items-center justify-between mb-6">
+            <h3 class="text-lg font-bold text-slate-900 flex items-center">
+              车辆临期提醒
+              <span class="ml-3 text-xs font-medium text-slate-400">年检 / 保单 1 个月内到期，以及待办审批</span>
+            </h3>
+            <button @click="go('/vehicle-supplier')" class="text-sm font-semibold text-blue-600 hover:text-blue-700">
+              进入车辆管理 →
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <button v-for="r in vehicleReminders" :key="r.title" type="button" @click="go(r.path)"
+                    class="group flex items-center justify-between p-5 rounded-2xl border transition-all duration-300 text-left hover:shadow-lg"
+                    :class="r.value > 0 ? r.activeClass : 'bg-slate-50 border-transparent hover:border-slate-200'">
+              <div class="min-w-0">
+                <div class="font-bold text-sm text-slate-800 mb-1.5 truncate">{{ r.title }}</div>
+                <div class="text-xs text-slate-500 leading-relaxed">{{ r.desc }}</div>
+              </div>
+              <div class="flex items-baseline shrink-0 ml-3">
+                <span class="text-2xl font-extrabold font-mono" :class="r.value > 0 ? r.numClass : 'text-slate-400'">{{ r.value }}</span>
+                <span class="text-xs text-slate-400 ml-1">辆</span>
+              </div>
+            </button>
+          </div>
+        </div>
+
         <!-- 快捷操作区 (全宽) -->
         <div class="md:col-span-4 bg-white rounded-[24px] p-8 shadow-sm border border-slate-100 mt-2">
           <div class="flex items-center justify-between mb-6">
@@ -119,11 +147,51 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { useVehicleStore } from '@/stores/vehicle'
+
 
 const router = useRouter()
 const go = (path: string) => router.push(path)
+
+const vehicleStore = useVehicleStore()
+
+// 三张供应商提醒 + 一张平台待审批，点击进入对应列表（见 SupplierVehicleView 的 soon / tab 查询参数）
+const vehicleReminders = computed(() => [
+  {
+    title: '年检即将过期（1个月）',
+    desc: '请及时更新年检有效期及附件',
+    value: vehicleStore.reminders.inspectionSoon,
+    path: '/vehicle-supplier?soon=inspection',
+    activeClass: 'bg-amber-50 border-amber-200',
+    numClass: 'text-amber-600',
+  },
+  {
+    title: '保单即将过期（1个月）',
+    desc: '请及时更新保单有效期及附件',
+    value: vehicleStore.reminders.policySoon,
+    path: '/vehicle-supplier?soon=policy',
+    activeClass: 'bg-amber-50 border-amber-200',
+    numClass: 'text-amber-600',
+  },
+  {
+    title: '车辆信息未更新',
+    desc: '请补充车辆基础信息、证照及附件',
+    value: vehicleStore.reminders.notUpdated,
+    path: '/vehicle-supplier?tab=not_updated',
+    activeClass: 'bg-rose-50 border-rose-200',
+    numClass: 'text-rose-600',
+  },
+  {
+    title: '待审批车辆',
+    desc: '供应商提交、等待平台审批',
+    value: vehicleStore.reminders.pendingAll,
+    path: '/vehicle-platform?tab=pending',
+    activeClass: 'bg-blue-50 border-blue-200',
+    numClass: 'text-blue-600',
+  },
+])
 
 const stats = [
   { label: '用户总数', value: '0', hint: '注册操作员', icon: 'User', color: '#2563eb', soft: '#eff6ff' },
@@ -136,7 +204,10 @@ const quickLinks = [
   { title: '订单发起', desc: '向 SOS 平台创建救援单', path: '/order', icon: 'DocumentAdd', color: '#10b981', soft: '#ecfdf5' },
   { title: '单任务模拟', desc: '轨迹上报与技师流程', path: '/task-single', icon: 'LocationInformation', color: '#f59e0b', soft: '#fffbeb' },
   { title: '订单查询', desc: '查询工单与生命周期', path: '/order-query', icon: 'Search', color: '#06b6d4', soft: '#ecfeff' },
-  { title: '供应商账号', desc: '登录令牌与账号管理', path: '/supplier-account', icon: 'User', color: '#8b5cf6', soft: '#f5f3ff' },
+  { title: '客户订单查询', desc: '按客户订单号查看订单', path: '/order-customer', icon: 'Tickets', color: '#0891b2', soft: '#ecfeff' },
+  { title: '供应商车辆', desc: '车辆资料与年检保单', path: '/vehicle-supplier', icon: 'Van', color: '#8b5cf6', soft: '#f5f3ff' },
+  { title: '车辆审批', desc: '平台侧车辆审批与禁用', path: '/vehicle-platform', icon: 'Stamp', color: '#e11d48', soft: '#fff1f2' },
+  { title: '供应商账号', desc: '登录令牌与账号管理', path: '/supplier-account', icon: 'User', color: '#0ea5e9', soft: '#f0f9ff' },
 ]
 
 const clock = ref('')
@@ -149,6 +220,8 @@ function tick() {
 onMounted(() => {
   tick()
   timer = window.setInterval(tick, 1000)
+  // 提醒数量来自平台的 expireReminder/count 与 waitApproveCount
+  vehicleStore.loadReminders()
 })
 onUnmounted(() => timer && window.clearInterval(timer))
 </script>

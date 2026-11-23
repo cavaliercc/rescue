@@ -23,8 +23,37 @@ public class TaskStartRequest {
     private String appVersion;
     private String esbToken;
 
+    // H5 模拟：技师走 H5 页面接口（而非 App token）
+    /** APP（默认）/ H5 */
+    private String channel;
+    /** genH5Link 链接里的 id（H5 必填） */
+    private String h5Id;
+    /** 技师手机号（H5 签收 / 发验证码用） */
+    private String jisPhone;
+    /** H5 签收用的短信验证码 + 其 sno（只在启动签收那一次用，不入库） */
+    private String verifyCode;
+    private String sno;
+
     private Boolean autoTechnicianFlow;
     private Boolean uploadPhotos;
+
+    // 订单信息（模拟报备匹配场景 / 渲染报备客户模板用）
+    private Integer rescueType;
+    private String rescueCategoryName;
+
+    // 模拟报备：指定场景，或给一个类型（一级/二级，空 = 全部）让后端按来源/服务类型匹配
+    private Boolean reportEnabled;
+    private Long reportSceneId;
+    private Long reportCategoryId;
+    private Boolean reportRandom;
+    /** start / signed / arrived / started / completed */
+    private String reportTrigger;
+    private String reportRemark;
+    private String reportInputValue;
+    /** 补贴类：补贴子类型（平台 AllowanceSubType 的 key）与预估里程（公里），空则随机 */
+    private Integer reportSubType;
+    private Double reportMile;
+    private Boolean reportSyncPlatform;
 
     @Data
     public static class CoordPoint {

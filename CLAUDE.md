@@ -15,8 +15,8 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                        # Run all tests (note: no test sources exist yet under src/test)
-mvn test -Dtest=UserServiceTest # Run a single test class once tests are added
+mvn test                              # Run all tests (only a few: ExternalCallerTest, ExternalOrderControllerCaseListTest, ExternalRetCodeTest)
+mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
 
@@ -32,7 +32,9 @@ npm run preview  # Preview production build
 ```bash
 docker compose up --build       # Postgres + backend :8080 + frontend :80
 ```
-The `db/` SQL files are auto-applied by Postgres on first run via `docker-entrypoint-initdb.d`.
+The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
+
+The frontend has no test runner or linter configured; `npm run build` (vue-tsc) is the only type check.
 
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`)
@@ -65,9 +67,14 @@ src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welc
 src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
 src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
-              task/TaskView.vue (/task-single), task/TaskLogsModal.vue;
+              task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue, SupplierAccountView.vue
+              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue;
+              vehicle/SupplierVehicleView.vue (/vehicle-supplier), vehicle/PlatformVehicleView.vue (/vehicle-platform);
+              report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
+              report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
+              order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单),
+              order/ClaimOrderView.vue (/order-claim 一体化事故订单发起)
 src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
 src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/types/   → Shared TypeScript types (task.ts)
@@ -97,6 +104,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET | `/api/external/ping` | No | Connectivity check to external SOS base URL |
 | POST | `/api/external/auth/login` \| `/refresh` | No | Server-side operator auto-login; returns/caches ESB token |
 | POST | `/api/external/auth/app-login` | No | Technician App login (`?tech=hu\|chen`) |
+| GET/POST/DELETE | `/api/external/auth/manual-token` (+ `POST /verify?role=`) | No | 手动填写的 esb-token（`role=operator\|supplier`），见「手动令牌」 |
 | POST | `/api/task/start` | JWT | Start a GPS simulation task; returns `taskId` |
 | POST | `/api/task/pause` \| `/resume` \| `/stop` | JWT | Control a task (`?taskId=` query param, accepts workId) |
 | GET | `/api/task/status` | JWT | One task's state (`?taskId=`, accepts workId) |
@@ -105,6 +113,13 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET | `/api/routes/list` | JWT | List saved routes (in-memory) |
 | POST | `/api/routes/save` | JWT | Save route |
 | DELETE | `/api/routes/{routeId}` | JWT | Delete route |
+| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
+| GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
+| GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
+| POST/GET | `/api/external/order/query` `/order/by-key` `/order/sample-image` `/rms/task-list/{caseId}` `/oms/acct/list` `/caseFile/autoUpload` `/caseFile/uploadImage` | No | 其余订单/任务/照片代理（`ExternalOrderController`，经 `ExternalCaller` 自动补坐席 token） |
+| GET/POST | `/api/external/pre-dispatch/accounts` `/info/{caseId}` `/vehicles` `/arrive-options` `/submit` | No | 多任务预派单（见「多任务预派单」） |
+| GET/POST | `/api/external/vehicle/**` | No | 供应商车辆管理代理（见「供应商车辆管理」） |
+| POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 
 ### External API Integration
@@ -113,15 +128,54 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 
 `ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
 
-**Auto image upload** lives in `CaseFileService`. For each required sample-image type (`requiredFlag=1` from `getRescueSampleImage`, currently 7 for `rescueCategory=1`/`rescueResult=36`) it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
+`supplierDispatch` carries **`realRescueCategory`（实际救援项目）and the platform overwrites the case's
+救援项目 with it**, so it must always be the case's own `rescueCategory` read back from the order
+(`MultiOrderView.dispatchCategoryOf` falls back to the queried `detail`, `TaskView.resolveRescueCategory` uses
+`orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select is
+the deliberate override: 保持订单原项目 (`sim.dispatchCategory === ''`, the default) keeps each row's own
+project, picking a category means intentionally rewriting it on the platform. Both used to send a fixed value — the batch page sent
+the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently turned 搭电/换胎 cases into 拖车 on dispatch.
+`agentAssign` only sends caseId + rescueOrgId and never touches the project.
 
-Two callers: `POST /api/external/caseFile/autoUpload` (manual, from 单任务模拟) and `TaskService.triggerComplete` when the task was started with `uploadPhotos=true` — the latter runs on `CaseFileService`'s own 2-thread executor so a 30 s upload never blocks the report scheduler. **Timing matters**: uploading the completion photo set while the case is only 技师已签收 has been observed to make the platform treat the case as complete and skip 到达/开始, so photos must go up *after* jisComplete, never during the run.
+**Auto image upload** lives in `CaseFileService`. The required set is **per 救援项目**: `queryCaseInfo` reads
+`caseFromOrgId` **and `rescueCategory`** off `queryOrderByCaseId` (after dispatch that field already holds the
+project actually dispatched, see `realRescueCategory` above) and passes the category to `getRescueSampleImage`
+— measured on 2026-08-26: 拖车 `1` → 7 required (`2,202,4,101,108,102,3`), 换胎 `2` → 6 (`…,104,105,…`),
+搭电 `3` → 8 (`…,501,10301,10302,502,…`). `companyId=2200` and `rescueResult=36` are still fixed in the URL.
+A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
+For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
+
+The manual `POST /api/external/caseFile/autoUpload` (单任务模拟's 自动上传照片 button) still uses the old `caseFile/uploadImage` all-at-once path.
+
+**救援中分步上传**（`uploadPhotos=true` + 自动技师流程，`CaseFileService.uploadStepPhotosAsync`）follows the technician App
+(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep` — step 2 = 到场照 (现场照/人车合影/行驶证), step 3…N =
+施救/完工照 (背车上下车/门头照/确认书, 搭电照…). jisSign → step 1, jisArrive → step 2, jisStart → steps ≥3, and
+`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done** (App: 拍完才能点开始/救援完成).
+If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
+Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
+(`gpsType=gcj02`), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
+Progress is exposed as `photoMessage` in task status (in memory only). Verified 2026-10-29 on 2610292700008 (拖车, 3+4 photos,
+ended 36 已完成); uploading step-2 photos at 供应商已调度 did not change the case status. Note the test platform returns the
+image pixel-identical — no watermark is actually drawn, so `photo/` assets keep their original watermark.
 
 `ExternalAuthController` (`/api/external/auth/*`) is a **server-side auto-login proxy** so the frontend rarely needs to hand-enter a token:
 - `POST /login` runs the external 3-step operator login (fetchVerifyCode → getPublicKey → `v2/login` with the password SM2-encrypted by `Sm2Util.encryptC1C3C2`) and caches the result per `loginName` for `token-ttl-minutes` (default 60). `POST /refresh` (or `forceRefresh=true`) forces a re-login. Verify code is fixed (`1234` in test).
 - `getCachedToken()` / `getCachedToken(true)` expose the cached operator token to other beans. `ExternalOrderController` calls it for order query/create and retries once with a forced refresh if the external call rejects the token — so `X-Esb-Token` is auto-supplied when the client omits it.
 - `POST /app-login?tech=hu|chen` performs the technician **App** login (single POST to `/api/auth/v2/appLogin`); its passwords in config are already SM2 ciphertext and are forwarded verbatim (no re-encryption, not cached). **Each technician must send their own `appUUID`/`deviceToken`** (`app-uuid-2`/`device-token-2` for the second one): the platform keeps one App session per device, so logging two technicians in from the same device identity silently invalidates the first one's token and every later jis* call answers `[-999] 无效的token凭证`. Adding a third technician means adding a third uuid/device-token pair too.
 - All external calls retry transient failures (timeout/unreachable **and** truncated large-response extraction errors) up to `MAX_RETRIES` with linear backoff; HTTP 4xx/5xx are not retried.
+
+**手动令牌**（自动登录用不了时）：顶栏「令牌」按钮 → `components/layout/TokenSettingsDialog.vue`，贴一个从平台网页
+F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken()` 的所有调用方）和 `supplier`
+（报备账号，`getSupplierToken()`，只用于 `problemReport/record/add`）。**填了就优先用、完全不走自动登录**——
+`getCachedToken(true)` 也回手动令牌（被拒的可能是前端带来的旧头令牌），`/login` `/refresh` 直接回它并带 `manual:true`；
+清除才恢复自动登录。`ExternalCaller` 遇 401 且在用手动令牌时**不重试**，标 `rejectedAt` 并提示去顶栏换，
+顶栏每 60 s 拉一次状态，被拒就变红。`/manual-token/verify` 拿令牌调一次 `oms/getDictItemList` 判断平台认不认。
+令牌存在 `app_setting` 表（`ManualTokenService` 启动时 `CREATE TABLE IF NOT EXISTS`，老库不用手工迁移），重启不丢；
+后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
+`localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
+单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
+⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 起这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout
+（最后一次成功调用是 11-11），网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。
 
 Credentials and App-login device params live under `external.rescue.auth.*` / `external.rescue.app-login.*` in `application.yml` (env-overridable, e.g. `EXTERNAL_RESCUE_LOGIN_NAME`, `EXTERNAL_RESCUE_APP_PASSWORD`).
 
@@ -134,7 +188,63 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 - **Persistence & restart**: `start`/`pause`/`resume`/`stop` and every report tick write status + `currentPointIndex` + serialized `logsJson`/`routePointsJson` to `rescue_task`. On boot, `@PostConstruct init()` reloads all rows with `status='running'` and reschedules them, so tasks survive a restart.
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
 - **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.
-- **Photo upload after completion**: `uploadPhotos=true` (column `rescue_task.upload_photos`) makes `triggerComplete` hand the case to `CaseFileService` once jisComplete succeeds. Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
+- **Photo upload during the rescue**: `uploadPhotos=true` (column `rescue_task.upload_photos`) uploads each step's photos after jisSign/jisArrive/jisStart and gates the next jis* on them (see 救援中分步上传). Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
+- **Channel (APP / H5)**: `rescue_task.channel` picks how the technician side talks to the platform. `APP` (default) is everything above — App token, `ExternalRescueApiService`. `H5` reuses the exact same scheduler / route-walking / 25-50-100% triggers / photo gating / restart recovery, but位置上报 and the four jis* steps go through `H5RescueApiService` instead (see 「H5 模拟」). `isH5(entity)` is the one switch; nothing else in the loop changes.
+
+### H5 模拟（TaskH5View `/task-h5` + TaskService 的 H5 通道）
+
+和单任务模拟跑一样的流程，但**技师端全部走技师 H5 页面（`jisH5`）那套接口**，身份不是技师 App token，而是
+**H5 链接里的 id + 任务级设备号 + 短信验证码**。为什么要单独一条路：H5 是发给「线下技师」用的，签收要短信验证码，
+没有 App token。
+
+**接口契约**（`H5RescueApiService`，2026-11 实测）：
+- openApi/H5 调用（getOrderInfo / 验证码 / 设备号 / jis* / uploadJisPosition / getSampleImageAndCasePicture）
+  **不带 token**，只要 `from-where: didisosJisH5` 头。
+- POST body 要 `JSON → base64 → text/plain`；GET 不编码。成功响应 `retCode==1`；带 `data`（字符串）时是 base64 要解码
+  （getOrderInfo / 取照片清单有 data，jis* / uploadJisPosition 的成功响应是纯 `{retCode,retMsg}` 无 data）。
+- 验证码校验 / 设备号校验（`checkMobileVerifyCode` / `checkCaseIdDeviceNumber`）用**普通 JSON**（不编码）。
+- genH5Link（`rms/openApi/H5/genH5Link/{rescueType}/{caseId}/{caseFromOrgId}/{caseToOrgId}`，明文 JSON）与派线下
+  （`rms/offline/*`）是**坐席**接口：用运营 esb-token、普通 JSON、不带 from-where，token 失效自动强刷重试一次。
+
+**关键：普通 dispatch 不行，必须「派线下」。** 用 `supplierDispatch`（单任务模拟那条）调度后，`getOrderInfo` 一直回
+`[-1] 订单尚未调度`。H5 这条要用 `rms/offline/supplierDispatchExecutive`（首调，无 taskId）/ `orgDispatchUpdate`（改调，带 taskId），
+**都带 `executeFlag:"3"`**（H5 执行方式）。派完 `getOrderInfo` 立刻可用。
+
+**验证码只有签收这一次需要**，且响应不含码（靠真实短信，测试号 18912979138）。`checkMobileVerifyCode` 成功后设备号
+与该单绑定，之后到达/开始/完成/GPS 只要 `checkCaseIdDeviceNumber`（不再要码）。所以 **H5 模拟是「签收半自动」**：
+前端发码 → 人填码 → 启动；设备号由后端**任务级**生成（`h5sim-<uuid>`）并入库，之后每步都用它。
+
+**启动**：前端（`TaskH5View`）准备阶段 查单 → agent-assign（`caseStatus<10` 才派）→ 派线下（executeFlag=3）→
+genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用；`uploadPhotos = 开关 && !!workId`，**取不到 workId 照片开关直接关**）。
+查 workId 走 `GET /api/external/rms/task-list/{caseId}`，这个代理和订单查询一样走 `ExternalCaller`——前端准备阶段不带 token，
+**靠后端自动补缓存坐席 token**；曾经它是手写 try/catch、不带 token 就回「请求头缺少esb-token」，于是 workId 一直空、H5 单从不传照片。
+然后发码拿 `sno`、人填 `verifyCode`，调
+`POST /api/task/start`（`channel:"H5"` + `h5Id`/`jisPhone`/`verifyCode`/`sno`/`workId`/`uploadPhotos` +
+`autoTechnicianFlow:true` + routePoints）。后端 `start()` 里 H5 的 `triggerSign` 在启动时
+`checkVerifyCode → checkDevice → jisSign` 一次做完（验证码/sno 只在 `TaskContext` 里，不入库），之后 GPS + 25/50/100%
+自动到达/开始/完成。jisComplete 要的 `rescueCategory` 从 `getOrderInfo` 的 `rescueCategoryList` 取一次后缓存。
+
+**非拖车单（无目的地）跑路线**：搭电/换胎/送油等项目在平台上没有目的地，预览路线时就近随机一个终点——
+和多订单发起同一套做法，`pickDestination` 已抽到 `utils/amap.ts` 两处共用（按「随机终点里程」默认 5 km 从救援点
+反推、驾车路径校正到 ±15%）。终点只进 GPS 轨迹和 `/api/task/start` 的 `destination`，**不回传平台**（那单在平台上
+依旧无目的地）；预览按钮只要有救援起点就能点，随机终点在路线信息上标「随机终点」tag。订单自带目的地（拖车）时照旧用真实终点。
+
+**照片走 H5 自己的清单**：`uploadPhotos=true` + 有 `workId` 时，分步上传（复用 `CaseFileService.uploadStepPhotosAsync`）
+对 H5 通道用 **`getSampleImageAndCasePicture/{h5Id}`**（按 h5Id 直接返回这单每步要拍什么，含 stepIdx/pictureType），
+而非 App 的 `getRescueSampleImage?companyId=2200&rescueCategory=`；`caseFromOrgId` 从 `getOrderInfo` 取。上传仍走
+`oms/caseFile/uploadImageAndDrawWatermark` + `from-where` 头，H5 任务没 token 就**回退坐席 token**（已验证能传）。
+**空驶照（pictureType=207）正常完成流程不传**——它是技师放空/空驶结算才拍的，H5 页面处处 `!== PictureType.KongShi`
+排除它，分步上传里一并排除。实测拖车单：到场 3 张（现场照2/人车合影202/行驶证4，stepIdx=2）+ 施救 4 张
+（背车上101/门头108/背车下102/确认书3，stepIdx≥3），jisComplete 不强制照片。
+
+**jisComplete 不强制照片**：那堆必拍照只是 H5 页面前端的校验，后端完成接口不卡，所以模拟即使不传照片也能走到 36 已完成。
+
+**老库迁移**：`db/rescue_h5.sql`（ALTER 都是 IF NOT EXISTS，给 `rescue_task` 加 `channel/h5_id/device_number/jis_phone`），
+文件名排在 `rescue_case.sql` 之后。`TaskController` 手工映射 `channel/h5Id/jisPhone/verifyCode/sno`（加字段两边都要改）。
+
+**已实跑验证**（2026-11-03）：订单 2611032700003/004 经 `TaskH5View` 的完整流程走到平台 36 已完成——
+H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完成；004 确认空驶照(207)被跳过（施救照 4 张而非 5 张）。
+测试建的 2611032700001/002/003/004 都是 H5 联调用的测试单，现已全部 36 已完成，可忽略（平台订单不支持删除）。
 
 ### RescueCase Status Codes
 
@@ -145,6 +255,8 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 |---|---|
 | `0` | 未派单 |
 | `10` | 已派单，等待救援 |
+| `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
+| `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
 | `36` | 已完成 |
 | `40` | 已取消 |
 
@@ -156,7 +268,8 @@ have their own codes, but none could be observed — no order sat in one of thos
 rather than trusting a remembered one.
 
 What the code actually branches on: `TaskView.vue` and `MultiOrderView.vue` treat `< 10` as "needs
-agent-assign" and `<= 10` as "needs dispatch"; nothing else keys off a specific numeric status, and every
+agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
+sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
 status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
 
 ### Auth Flow
@@ -190,8 +303,9 @@ persist to `localStorage.multiOrderCond`.
 **Simulating an order this page did not create**: the 待发列表 header has an order-number box — paste one or
 several caseIds (comma/space separated) and each is pulled through `GET /api/external/order/{caseId}` and added
 as an 已有订单 row carrying the platform's own 车牌/车主/救援地址/目的地. Such rows never take part in 发单
-(`sendable()` only picks pending/failed ones); an order with no destination is added but not selectable, with the
-reason spelled out in the 发单 column. Ids that fail to resolve stay in the box so they can be retried.
+(`sendable()` only picks pending/failed ones); an order with no destination is still selectable (the simulation
+randomises a terminus for it, see below) and says so in the 发单 column, while one with no rescue coordinates
+cannot be simulated at all. Ids that fail to resolve stay in the box so they can be retried.
 
 Import also reads back **who the case is already dispatched to** (`dispatchJisId` from
 `queryRescueTaskListByCaseId`) and shows it on the row. That technician is then binding: the wave planner hands
@@ -199,20 +313,27 @@ such a row exactly that technician instead of the round-robin pick, and a batch 
 technician has no token is refused up front (`X 已派给 胡伟，请把「令牌来源」切到这位技师`) rather than failing
 later at jisSign with 技师编号不符. Rows already past 已派单 also skip agent-assign/dispatch entirely.
 
-**Batch simulation**: successfully created rows (they need a caseId *and* a destination) can be ticked in the
-table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
-(令牌来源 / 救援机构ID / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 自动技师流程),
-then per row sequentially: `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus <= 10`
+**Batch simulation**: successfully created rows (they need a caseId and rescue coordinates — `canSimulate`) can
+be ticked in the table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
+(令牌来源 / 救援机构ID / 调度项目 / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 随机终点里程 / 自动技师流程),
+then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus < 22`
 → `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
-→ `POST /api/task/start` (carrying `uploadPhotos` from the 完成后上传照片 switch, on by default). The photos
-themselves are **not** uploaded by the page: the backend does it after jisComplete, so the batch keeps its pace
-and the case is never completed early by an out-of-order upload. The row just shows a 完成后传照片 marker; the
-upload's outcome shows up in the backend log (`[photo] …`). `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
+→ `POST /api/task/start` (carrying `uploadPhotos` from the 救援中上传照片 switch, on by default). The photos
+themselves are **not** uploaded by the page: the backend uploads them step by step after 到达/开始 (see 救援中分步上传).
+The row shows a 过程中传照片 marker plus the task's `photoMessage`. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
 The 模拟 column shows 准备中/模拟中/启动失败 + taskId, and once a batch has started, the page polls
 `/api/task/status/all` every 5 s (stopping as soon as nothing is running) to light up 签收/到达/开始/完成 per
 row alongside the task state and progress. That matters because the technician steps fire asynchronously in the
 backend and a failure only reaches the log — a row sitting at 已跑完 100% with four dark nodes is the tell. Dialog defaults are
 seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
+
+**Orders with no destination**: 救援项目 outside `CATEGORIES_NEED_DEST` (搭电, 换胎, 送油 …) auto-switch the
+目的地 toggle off, so the created order genuinely has no `expdest*` — and GPS simulation needs a route.
+`ensureDestination` therefore invents one at simulation time: it reuses `pickDestination` to pick a point
+随机终点里程 (default 5 km) away from the rescue point, driving-route-corrected like any generated destination.
+It runs **before** agent-assign/dispatch so a failure to find one leaves the case untouched rather than stranded
+at 已调度, the terminus is only ever sent to `/api/task/start` (never back to the platform, where the case stays
+destination-less), and the row marks it with a 随机终点 tag so the 里程 column is not mistaken for a real one.
 
 **Two identities, do not mix them up**: 派单/调度 are operator actions and go out with the 坐席 token from
 `/api/external/auth/login`, but 技师签收/到达/开始/完成 must go out with that technician's **App** token
@@ -231,6 +352,350 @@ running before releasing the next one — one technician and five orders simply 
 back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
 technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
 a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+
+### 一体化事故订单发起（ClaimOrderView `/order-claim`）
+
+理赔侧的事故单直接下到订单服务：`POST {CLAIM_BASE_URL}/api/order/openApi/claim/allotOrder`，
+后端 `ClaimOrderController`（`/api/external/claim/allot-order`）原样转发 JSON，不带 token。
+
+- **接口只在内网**（默认 `http://10.9.131.107:9096`，要先 `route add 10.9.0.0 mask 255.255.0.0 192.168.9.200`），
+  公网 `sos.jsecode.com` 上同路径是 404。地址走 `external.claim.base-url` ← `CLAIM_BASE_URL`，
+  后端必须跑在连得到 10.9 网段的机器上；页面打开时调 `/ping` 做 TCP 探测，连不上会提示。
+- 返回格式还没实测，所以后端只要网络通就 `ok` 返回 `{httpStatus, ok, message, caseId, response}`，
+  `ok` 按 `retCode`（`ExternalRetCode`）/ `success` / `code` 推断，原始响应原样给页面看；拿到 `caseId` 会带入单任务模拟。
+- 报文字段与样例一致：大多是字符串，`rescueType` 是数字；坐标叫 `rescueAddrLon/Lat`（不是 `rescueLon/Lat`）；
+  `rescueCategoryExt` = `[{name,type}]`，页面上主项目自动排第一；`fileList` 照样例传 `[{}]`。
+  `caseFromFlag=22` / `caseType=H` / `insuranceCode=02110000` 是样例默认值，含义未确认。
+- 「一键随机」按所选城市随机救援地址（10 km 内 + 逆地理）、拖车类再随机 5~20 km 目的地，报案号/保单号/VIN/车主/查勘员都随机；
+  「导入报文」可以直接粘一份 JSON 带入表单。历史存 `localStorage.claimOrderHistory`。
+
+### 多任务预派单（MultiPreDispatchView `/order-predispatch`）
+
+就是多订单发起页（`MultiOrderView` 以 `mode="predispatch"` 复用，套一层包装组件是因为 `MainLayout` 的 `<keep-alive>`
+按组件缓存，同一组件挂两个路由会共用实例）：建单 / 导入订单号照旧，表格最后一列换成「预派单」，
+「模拟选中」换成「预派单选中」→ `components/order/PreDispatchDialog.vue`。
+
+平台建单后**自动把订单预派给若干家救援公司**（实测 1069 南京单一次预派 9 家，各有 10 分钟接单窗口），
+名单从 `rms/searchRescuePreAssignInfo` 查；各家调度在截止前**接单**：`rms/modifyRescuePreAssignInfo`
+（`caseId` / `jisId` / `vehId` / `maybeArriveMinutes`），可派的技师 + 车取 `oms/monitorCenter/supplier`
+里 `vehStatus=1` 且绑了技师的车（与平台接单页一致），预计到达时长是字典 `MAYBE_ARRIVE_TIMELEN`（15/30/45/60，70=超过60分钟）。
+后端 `PreDispatchController`（`/api/external/pre-dispatch/accounts|info/{caseId}|vehicles|arrive-options|submit`）。
+
+- **接单只认被预派公司自己的调度账号**（入参里没有公司，公司由 token 决定）：坐席回「您无权操作此订单」；
+  每家只能接一次，再报回「已有调度员接单，不可重复接单」（2026-10-22 实测）。截止时间过了平台仍收。
+- 调度账号 = `supplier-auth` 那个报备账号 + `EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS`（`.env`，`账号:密码;账号:密码`），
+  **不用写机构编号**：登录返回的 `user.acctOrg.id` 就是所属公司。没账号的公司在对话框里只能看（默认隐藏）。
+- 提交成功后再查一次名单，确认这家的 `jisId` 真的写上了才算成功。
+
+### 模拟报备（ReportSceneView `/report-scene` + 批量任务模拟的「模拟报备」段）
+
+按《报备.xlsx》做的供应商报备规则引擎，**跑在本系统自己的表上**：匹配、系统回复、报备客户、客服介入都是这里模拟
+出来的，只有开了 **同步到平台** 才会真的往平台提交一条**问题报备记录**
+（`oms/problemReport/record/add`，见下面「同步到平台」）。
+
+⚠️ 老的值班记录接口 `oms/caseDuty/addCaseDutyInfoBySupply` **已经用不了**——2026-09-21 起它回
+`[-1] recordId不可空`，平台侧的供应商报备改走 `problemReport/record/add` 了。`report_scene.platform_remark_type`
+（原来的 `remarkType`）随之作废，字段还在库里但没人读，页面上那个「平台记录类型」输入框已删。
+
+⚠️ 这里以前写着「平台上并没有『报备类型/场景』这套配置」——**那是错的**：平台有整套配置和真实报备记录接口
+（见下节「平台报备配置」）。本地这套仍然独立存在，模拟报备只认本地的 `report_category`/`report_scene`，
+改平台配置不会影响模拟结果，反之亦然。
+
+- **表**：`report_category`（两级，`parent_id` 空 = 一级）、`report_scene`（挂二级下）、`report_record`（模拟结果），
+  另给 `rescue_task` 加了 `report_*` / `rescue_type` / `rescue_category_name` 列——都在
+  `backend/src/main/resources/db/rescue_report.sql`，老库手工执行一次（ALTER 都是 IF NOT EXISTS）。
+  文件名必须排在 `rescue_case.sql` 之后（initdb 按字母序跑，ALTER 依赖 `rescue_task` 已建）。
+- **默认数据**：`ReportSceneService.SEED` 是 xlsx 的整理版，库里一条分类都没有时开机自动灌入，
+  页面「恢复默认」= 清空重灌。xlsx「机构控制」一列（人保/非人保…）没法直接变成客户 ID，
+  灌入时都按「全部来源」并把说明放进场景 `note`，需要时在页面上用平台客户名录（`/api/oms/company/list/vip`，
+  经 `GET /api/report/customers` 代理）细化成 适用客户 / 排除客户。「客服相关操作」写着向甲方报备的 = 报备客户。
+- **场景字段**：`sourceMode` all/include/exclude + `sourceOrgIdsJson`（caseFromOrgId 数组）；
+  `serviceTypesJson`（rescueType 数组，空 = 全部；0 事故 1 故障 2 代为驾驶——2 是需求单列的，平台建单只有 0/1）；
+  `inputType` none/customer/book_time/subsidy/crane_quote/trap_bargain；`systemReply`；`notifyCustomer` + `customerTemplate`
+  （token：`{workId} {caseId} {vehNo} {category} {remark} {scene} {scenePath} {bookTime} {amount} {jisName} {now}`）；`csIntervene`。
+- **客户分支**：本地一行 `report_scene` = 平台「场景 + 一条客户分支」，**同一分类下同名的行就是同一场景的各条分支**
+  （如「架小轮」= 适用客户 4 家平安〔报备客户=是〕+ 全部客户〔否〕）。报备客户 / 客服介入 / 系统回复都挂在分支上，
+  所以 `simulate` 即使指定了 `sceneId`，也会经 `ReportSceneService.resolveBranch` 按订单 `caseFromOrgId` / `rescueType`
+  重挑分支（适用客户 > 排除客户 > 全部客户，同级按 sortNo，与平台下发顺序一致），实际走的分支写进
+  `report_record.branch_name`；没有一条适用时记「本地无适用分支」并沿用指定那行。曾经直接用指定那行，
+  1069 的单报「架小轮」会套上适用客户（平安）的「报备客户=是」。「手动模拟报备」弹窗提交前先查单补来源 / 服务类型。
+- **匹配**：`ReportSceneService.match(categoryId, orgId, rescueType, random)`——categoryId 可以是一级（展开到其下二级）或空；
+  多个适用按 `sort_no` 取第一个，`random=true` 随机。**在任务启动时就定下场景**（`TaskService.resolveReportScene`），
+  没命中不算启动失败，只把原因写进 `report_message`，状态里 `reportEnabled=false` + 该说明，行上显示「未报备」。
+- **触发**：`reportTrigger` start/signed/arrived/started/completed，对应 `TaskService.fireReportIfDue` 在启动和四个 jis* 成功后各查一次；
+  没开自动技师流程就没有后四个阶段，后端会把触发点改回 start。提交走 `ReportSimulationService`
+  自己的 2 线程执行器（同步平台是网络调用），`report_done` 先置 true 占位避免重复触发，完成后回填 `report_record_id`。
+- **模拟内容**：录入值按类型随机（预约时间 = 现在 +1~24h 整/半点；补贴 50~300；吊车 800~3000；困境议价 200~800），
+  `remark` = 「<录入类型>：<值>；说明：<文字>」，客服介入时 `cs_abnormal` = 「客服沟通异常｜场景路径｜订单｜车牌｜供应商报备」
+  且记录状态 `cs_pending`，在「模拟记录」页可点「客服处理」变 `cs_handled`。
+- **同步到平台**（`ProblemReportRecordService`）：入参按
+  《新增问题报备-各录入类型入参变更记录-20260927》（`~/.openclaw/workspace/rescue/web-refactoring/issues/`）的 v3——
+  公共字段 `caseId` + `categoryId`/`secondCategoryId`/`thirdCategoryId` + `problemType` + `detailId`，再按录入类型补
+  （2026-11-04 平台改成两级后：`categoryId`=分类，**`secondCategoryId` 填场景编号**，不带报 `second_category_id` 不能为空；
+  ⚠️ 2026-11-09 平台删了 `third_category_id` 列，**再传 `thirdCategoryId` 会回 `[-1] 系统异常 BadSqlGrammarException`
+  （INSERT 列数与值个数不一致）**，所以不再传）：
+  `-1` 文本说明 → `remark`（≤200 字）；`0` → `bookTime`（`yyyy-MM-dd HH:mm:ss`）；
+  `>0` 补贴类 → `subType` + `problemCost`(>0) + `mile`(>0) + `remark`，四个都必填。
+  - 分类 / 场景编号和 `detailId` **是平台的编号，不是本地的**，从
+    `problem/detail/listCategoryByCompanyIdForApp?companyId=<订单 caseFromOrgId>&rescueType=` 那棵树上取
+    （按客户 + 服务类型算好的，现在是 分类 → 场景 → detailList 两级），所以**本地场景要先「导入到平台」**，
+    按场景名匹配，本地一级 = 平台分类名也对得上的优先，只有场景名对得上时退而求其次；同名场景先取有客户分支的。
+    本地二级不参与匹配（平台没有这层）。树按 `companyId:rescueType` 缓存 5 分钟；
+    `subType` 取同一响应里的 `AllowanceSubType`。
+    ⚠️ 名字要**逐级传**，别去拆 `scenePath` 字符串——场景名自己就带斜杠（「修改项目/增加项目（需报备机构）」
+    「拒单/要求改派」），按 `/` 拆会把名字劈开，然后一路报「平台上没有这个场景」。
+  - **`problemType` 以平台分支的 `typeInCategory` 为准**，不是本地的 `inputType`——平台字典只有 -1/0/1，
+    本地的吊车报价/困境议价在平台上就是文本说明。本地模拟出来的预约时间/金额照样喂给它，类型对不上就现生成一个。
+  - **提交身份：救援公司（供应商）后台账号**。2026-10-14 平台加了校验：`record/add` 只认**订单当前所属救援公司**的账号，
+    坐席（运营代理商 admin@1000）提交一律回 `[-1] 订单已改派,无法问题报备`（文案误导，订单并没改派）；
+    订单还没派给任何救援公司时，哪个账号都回这句。技师 App 账号回「新增报备记录成功」但**不落库**，不能用。
+    所以 `ProblemReportRecordService.postAsSupplier` 用 `ExternalAuthController.getSupplierToken()`
+    （配置 `external.rescue.supplier-auth.*` ← `.env` 的 `EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME/PASSWORD`，经 docker-compose 注入，
+    **账号不进仓库**；当前是 1057 的「陈新」账号），401 时重登一次；没配就退回坐席 token（平台会拒）。
+    查平台树、提交前后查 `record/pageList` 仍用坐席 token（两个账号看到的记录一致）。
+    **订单必须派给这个账号所属的救援公司**（各页面默认 1057），派给别家照样报「订单已改派」。
+    ⚠️ 2026-10-14 实测：换成供应商账号后**文本说明**正常落库，但**预约时间 / 补贴**在几张新单上都回成功却不落库
+    （包括 10-12 用坐席账号能落库的场景，如 1069「客户同意（非人保）」「订单重复」），平台侧原因未明。
+    失败只写进 `report_record.platform_result`，不影响本地模拟。
+  - **已实跑验证**（2026-09-28，订单 2609242700008 等）：三种入参形态都回 `新增报备记录成功`，
+    `problemReport/record/pageList` 能查到落库的记录，平台还把报备客户模板渲染进了 `sendMsg`；
+    走 `/api/task/start`（自动匹配场景 + 触发点 start）也能一路提交成功；名字带斜杠的场景同样命中。
+  - 平台自己还有业务规则会拒，例如同一单重复报补贴会回
+    `[-1] 该订单已有同类型补贴罚款记录在等待审批!`——这类失败原样写进 `platform_result`，换一单就能过。
+  - ⚠️ **`retCode=1` 不等于真的建了**：同一单已有待审批补贴时（哪怕是别的账号提的），补贴类的 `record/add`
+    照样回「新增报备记录成功」，但记录**不会**出现在 `problemReport/record/pageList` 里，换 `subType` 也一样；
+    2026-10-10 按《报备来源用例.xlsx》批量跑时发现**文本说明 / 预约时间也会这样**：固定某些场景（如「拍照问题报备」下几个、
+    134 的「因特殊原因拍不了某种照片」）在新单上回成功却不落库，同一单换别的场景照常落库，原因在平台侧；
+    「报备线下 / 线下要求介入完成」则直接回 `[-1] 系统异常：NullPointerException`。所以提交前后各查一次 `record/pageList` 比对 `recordId`，没多出来就写
+    「平台回成功但没查到新记录…」，别把假成功报成成功（校验本身失败时跳过，不影响正常提交）。
+    ⚠️ **上面这套「前后比对」已经废掉**：`record/pageList` 其实是平台「报备甲方消息」页的接口，**只列需要报备客户的
+    分支生成的记录**（2026-11-09 实测：订单 2611092700002 报 14 条，平台上 14 条都在，列表只有报备甲方的那 3 条）。
+    所以不报备甲方的场景永远「查不到新记录」，以前那些「回成功但不落库」的结论多半是这个误判。现在列表只用来补一句
+    「报备甲方记录已生成」，查不到照样算已提交；分页参数按平台前端用 `startRow`/`maxSize`。
+    新多出来的那条就是这次的**反馈客户记录**：`submitWithRecord` 把它带回来，模拟报备写进
+    `report_record.customer_record_id / customer_send_status / customer_send_msg`（`sendStatusDesc` / `sendMsg`，
+    老库执行 `rescue_report.sql` 末尾三条 ALTER）。「模拟记录」页的「报备客户」列把**本地规则**（`notifyCustomer`）和**平台实际**（有没有这条记录）并排显示，平台提交成功而两边不一致时标「不一致」；`GET /api/report/records?customer=yes|no` 按任一边触发过滤。`/api/report/platform-submit`
+    （新增报备页）仍不写 `report_record`，在那里跑的报备不会出现在模拟记录里。
+  - 任务状态里多了 `reportPlatformResult`（来自 `report_record.platform_result`），批量页行上据此显示
+    平台已提交 / 平台失败 + 原因 / 仅本地模拟——**「同步到平台」开关默认关**，只开模拟报备的话平台上什么都不会有。
+- **报备类型 / 场景的候选来自平台**：批量对话框里那两个下拉不再列本地全部配置，而是拉
+  `problem/detail/listCategoryByCompanyIdForApp?companyId=<页面的来源机构ID>&rescueType=<页面的救援类型>`
+  ——平台按客户 + 服务类型算好哪些配置对这批单生效（实测客户 1069 给 46 个场景，134 只给 2 个，1016/500 各 1 个），
+  再**按名字映射回本地场景**（平台分类 ↔ 本地一级，「报备类型」下拉只剩一层），下拉里提交给后端的仍是本地编号。平台上有、本地没有同名的只列出来**置灰**
+  （本地那条才是模拟报备真正跑的规则）；标签上带平台的 `typeInCategoryDesc`。
+  来源机构ID 没填就拉不了，下面会提示；换客户 / 服务类型后可以点「刷新」重拉。
+- **录入项跟着选中场景的平台录入类型走**（`reportInputKind`，取该场景第一条分支的 `typeInCategory`），与平台「问题报备」弹窗一致：
+  文本说明 → 报备内容；预约时间 → 预约时间（`reportInputValue`）；补贴类 → 预估里程（`reportMile`）/ 补贴子类型（`reportSubType`，
+  候选取同一响应的 `AllowanceSubType`）/ 补贴金额（`reportInputValue`）/ 描述。都可留空，留空就随机。
+  自动匹配（不指定场景）时每单场景不同，只给一个说明文字框。`reportSubType`/`reportMile` 落在 `rescue_task.report_sub_type/report_mile`，
+  老库要执行 `rescue_report.sql` 里对应的两条 ALTER。
+- **前端**：批量对话框把 `reportEnabled/reportSceneId|reportCategoryId/reportRandom/reportTrigger/reportRemark/reportSyncPlatform`
+  连同订单的 `rescueType`/`rescueCategoryName` 一起塞进 `POST /api/task/start`（`TaskController` 手工映射，加字段两边都要改）；
+  `/api/task/status/all` 多了 `reportEnabled/reportMessage/reportDone/reportReply/reportCustomerNotified/reportCsIntervene`，
+  行上据此显示 待报备/已报备/未报备 + 回复 + 已报备客户/客服介入。`ReportSceneView` 的「手动模拟报备」走 `POST /api/report/simulate`，
+  不依赖任务，方便单独试某个场景。
+
+### 报备用例批量（ReportCaseBatchView `/report-batch`）
+
+上传《报备来源用例.xlsx》这种表，按「按来源汇总」**一个来源建一单** → `agent-assign` 派给救援机构（默认 1057）→
+按「按来源明细」该来源的每条 一级/二级/场景 调 `POST /api/report/simulate`（`syncPlatform` 默认开）。全程在浏览器里跑，
+没有后端改动；解析 / 回写用 **exceljs**（保留原表其它工作表和格式），逻辑都在 `utils/reportCaseRunner.ts`。
+
+- 列**按表头名**找；回写列「订单号 / 建单派单结果」（汇总）、「订单号 / 本地报备 / 平台提交结果」（明细）存在就复用，
+  **已有订单号的来源不再重跑**——下载的结果表可以再上传接着跑。结果只在页面内存里，关页前要点「下载结果」。
+- **建单兜底**（`createOrderWithFallback`）：平台按来源配了开通城市和救援项目，同一个南京地址有约 1/3 的来源建不了单。
+  所以逐个「城市 × 项目」试：「此城市尚未开通救援」换城市（来源名里带的城市/省份优先），「未开通的救援项目」把该项目从候选里去掉
+  （故障搭电 → 故障换胎 → 故障拖车 → 事故拖车），其它错误（免费次数上限、缺起保日期、没有救援权益）直接记原因跳过。
+  2026-10-10 用 133 个来源实跑：80 个能建单，剩下 53 个 36 城 × 4 项目全不通，属平台配置。
+- 模拟报备按名字找**本地**场景（`/api/report/config`），带上建单实际用的 `rescueType`，平台那边由后端再按名字匹配。
+- 批量请求都带 axios 的 `silent: true`（`api/http.ts` 新增的选项），失败只逐行记原因、不弹 ElMessage。
+
+### 新增报备（ReportAddView `/report-add`）
+
+输入一个订单来源（客户名录下拉，也可手输编号）→ 复用 `createOrderWithFallback` 建一单 → `agent-assign` 派给救援机构（默认 1057）
+→ 从平台 `listCategoryByCompanyIdForApp?companyId=<来源>&rescueType=<订单实际服务类型>` 的场景里凑满 N 条——每轮洗牌依次取，场景不够就轮流重复（大多数来源平台只给 1~2 个场景，以前按「不重复」取，条数填多少都只报 1 条）；
+**手选了场景时每个选中的场景至少报一次**，条数 = max(N, 选中数)（曾经只取 N 条，1069 全选 40 个、N=2 只报了 2 条），
+逐条调 **`POST /api/report/platform-submit`** 直接提交到平台。这个接口不经本地场景、不写 `report_record`，
+把一级/二级/场景名原样交给 `ProblemReportRecordService.submit`，所以本地没有同名场景也能报；返回值就是平台结果说明。
+场景预览按故障（1）拉，建成事故单时按 0 重拉。结果只在页面内存里（每次运行一张卡片）。
+
+### 平台报备配置（ReportSceneView `/report-scene` 的「平台配置」页）
+
+平台**自己就有**一整套报备配置，2026-11-04 起是 **分类 → 场景 → 客户分支（明细）** 两级
+（原来是 大类 → 二级分类 → 场景，平台去掉了一级，老数据的二级分类直接成了场景，供应商提交树也一样）。
+分类和场景是同一种节点（`categoryLevel` 0/1，靠 `parentCategoryId` 串），
+规则字段（适用客户 / 适用类型 / 录入类型 / 系统回复 / 报备客户 / 客服介入）**全部挂在客户分支上**——
+本地 `report_scene` 的一条 ≈ 平台的「场景 + 一条客户分支」；**本地一级 → 平台分类，本地场景 → 平台场景，本地二级在平台上没有对应层**
+（导入 / 一键生成时只用来分组，同一一级下重名的场景只建一个）。
+
+后端 `ProblemReportCfgController`（`/api/external/report-cfg/**`）原样转发，写法同 `VehicleManageController`
+（缓存坐席 token、401 刷新重试一次、`retCode=4098` 当空结果放行）：
+
+| 前端 | 外部平台 | 说明 |
+|---|---|---|
+| `GET /category/tree` | `problem/category/getFirstLevelList` | 分类平铺列表，**场景不在里面** |
+| `GET /scene/tree?categoryId=` | `problem/detail/listSceneTreeByCategoryId` | 某分类下的场景 + 各场景 `customerBranchList` |
+| `POST /category/add` | `problem/category/add` | 不传 `parentCategoryId` 建分类，传分类编号建场景 |
+| `POST /category/update` | `PUT problem/category/update` | 改名 |
+| `DELETE /category/{id}` | `problem/category/delete/{id}` | |
+| `POST /detail/save` | `problem/detail/addOrUpdateList` | **数组**；带 `detailId` 更新、不带新增 |
+| `POST /detail/{id}/enable\|disable` | `PATCH problem/detail/enable\|disable/{id}` | 客户分支启停 |
+| `DELETE /detail/{id}` | `problem/detail/delete/{id}` | |
+| `POST /dict` | `getDictItemList` | 录入类型字典 `PROBLEM_REPORT_INPUT_TYPE` |
+| `GET /app/categories?companyId=&rescueType=` | `problem/detail/listCategoryByCompanyIdForApp` | 供应商报备提交页看到的树（分类 → 场景 → detailList），用来核对配置对某客户/服务类型是否生效 |
+
+**语义以平台自己的前端为准**（`~/.openclaw/workspace/rescue/web-refactoring/v3.0` 的
+`src/api/oms/problemReport.ts` + `src/views/system/problemReportCfgManage/`）。要点：
+
+- **PATCH 走单独的 RestTemplate**：主 `restTemplate` 用 JDK 的 `HttpURLConnection`，它不认 PATCH
+  （`Invalid HTTP method: PATCH`），所以 `RestTemplateConfig` 多了一个 `patchRestTemplate`（`JdkClientHttpRequestFactory`，
+  超时/代理一致），主 bean 标了 `@Primary`；项目里没有 `lombok.config`，`@RequiredArgsConstructor` 不会把
+  `@Qualifier` 抄到构造参数上，所以那个 controller 手写构造器。
+- **新增分类不回传新编号**，场景/分类编号只能从树上重拉，所以每次写完都重新拉树。
+- 客户分支按「场景 + `branchName`」建节点，**同场景内重名会互相覆盖**，页面提交前挡了重名。
+- 回读时 `applyCompanyIdList` 是**字符串数组**（`["1069"]`），提交要数字；适用类型只有 `0` 事故 / `1` 故障
+  （没有代为驾驶），不勾 = 提交 `[0,1]`。
+- 录入类型是字典，实测只有 `-1` 文本说明 / `0` 预约时间 / `1` 补贴（v3.0 注释里还提过 `2` 吊车报价 / `4` 困境议价，
+  平台随时会加），所以前端不写死，从 `/dict` 取。
+- 报备客户模板的占位符是**平台后台**替换的（`{workId} {SDAAServerNo} {vehNo} {category} {remark} {destAddress} {bookTime}`），
+  与本地模拟报备的那套 token 不是一回事。
+- 真实报备记录接口是 `POST oms/problemReport/record/add`（还有
+  `problemReport/record/failTemplateMsg/{caseId}` 与 `PATCH problemReport/record/handSendMsg/{recordId}`），
+  其中 `record/add` 已由 `ProblemReportRecordService` 接入（见「模拟报备 → 同步到平台」），后两个仍未接。
+
+**已实跑验证**（2026-09-21，经后端代理走完 建大类→建二级→建场景→建分支→停用/启用→更新→改名→删分支→删场景→删二级→删大类
+并清理干净）：更新带 `detailId` 是原地改（分支数不变），停用后 `recStatus=0`，三级删除都生效；
+另跑了一次「两个场景 + 一次 `detail/save` 提交两条分支」，确认跨场景批量保存各归各位。
+
+**一键生成**（`components/report/ReportGenDialog.vue` + `PlatformCfgPanel.onGenerate`）：选「生成到」哪一层
+（分类 / 场景 / 客户分支）+ 数量，**缺的上级自动补建**——选中分类就直接在它下面生成，没选中先建一个分类；
+生成客户分支时分类下没有场景也先补一个（弹窗里的「生成位置」把这几步先摆出来）。
+平台新增不回传编号，所以每补一层都要重拉一次按名字把编号捞回来（`addCategoryAndFind`）。
+- **名称来源** 两种：`local`（默认）从本地《报备.xlsx》配置里挑**还没推上平台**的名字，连带把该场景的
+  适用客户 / 服务类型 / 录入类型 / 系统回复 / 报备客户模板 / 客服介入 照搬成客户分支——等于「把本地配置推上平台」；
+  `mock` 则是 `前缀+层级+序号`。本地 → 平台的字段映射只在 **`utils/reportMapper.ts`** 一处
+  （一键生成与下面的「导入到平台」共用）：本地的 **exclude（排除客户）平台没有对应语义**，按全部客户建并把原文写进
+  `branchRemark`；本地 `inputType` 按 `none/customer→-1, book_time→0, subsidy→1, crane_quote→2, trap_bargain→4`
+  映射，映射结果不在平台字典里就回落 -1。
+- 同一层重名会被平台当成同一个节点，所以名字都过 `uniquify()`（重了挂 `-2`/`-3`）。
+- 生成场景时「配客户分支」默认开——**场景下没有分支，规则不生效**（字段全在分支上）。
+  N 个场景的分支**一次 `detail/save` 提交**（每项自带 `categoryId`），实测能各自落到自己的场景下。
+
+**导入到平台**（「本地场景（模拟用）」tab 的 `导入到平台` → `components/report/LocalImportDialog.vue`）：
+勾选本地场景（树仍按本地一级 / 二级 / 场景展示，父子联动），一级建成平台分类、场景直接挂在分类下，按名字补齐。
+和一键生成的区别是**按本地已有配置精确推送**，不生成新名字。
+
+- **同名一律复用**：`ensureCategory` 先按名字在平台树里找，找不到才建。这一步不能省——
+  实测平台**不做重名校验**，同一个 `categoryName` 连调两次 add 会真的出现两个节点（编号不同）。
+- 场景建完要重拉一次 `scene/tree` 才拿得到编号（add 不回传），一个二级下的客户分支**一次 `detail/save` 提交**。
+- 客户分支名取本地适用方式（全部客户 / 适用客户 / 排除客户）；平台已有分支时按开关决定
+  **覆盖规则**（带 `detailId` 更新，默认）还是跳过；「客户分支」开关关掉就只建场景骨架。
+  找已有分支时先认同名，**再认 `IMPORT_BRANCH_NAMES` 里的任一个**——适用方式一变（随机规则会把全部客户改成
+  适用客户），按名字找就会在同一场景下再建一条；带 `detailId` 保存时平台会**原地改名**（实测 detailId 不变、
+  分支数不变）。手工建的其它名字的分支不碰。
+- 每一项的结果（新建 / 已存在 / 已覆盖 / 跳过 / 失败 + 原因）落在弹窗下方的表格里，单项失败不打断整批。
+- **已实跑验证**（2026-09-21，「派单类 / 反馈所需时效较长」下 3 个场景连跑两次后清理）：
+  第二次全部「已存在」+ 分支「覆盖」，分类与二级编号不变，没有建出重复节点，系统回复等规则照搬正确。
+
+**随机规则**（「本地场景（模拟用）」tab 的 `随机规则` → `components/report/LocalRandomizeDialog.vue`，
+规划逻辑是纯函数 `utils/reportRandom.ts` 的 `planRandomRules`）：给本地场景批量随机规则，先预览分布、可「重新随机」，
+确认后逐个 `POST /api/report/scenes`。范围 = 全部场景或左侧当前类型；字段可选 适用客户 / 录入类型 / 是否报备客户 / 客服介入
+（默认前三个）。
+
+- **适用客户**：适用方式改为 include，每个场景从系统客户名录（`/api/report/customers`，133 家）抽 `4~5` 家，
+  按「一副牌」发（抽完一轮再洗），全部场景一起随机时名录里每家都会被用到。
+- **必含客户**：每个场景都带上、计入 4~5 家的总数。默认取多订单页上次用的来源机构（`localStorage.multiOrderCond.caseFromOrgId`）。
+  这不是装饰——**模拟报备按订单 `caseFromOrgId` 匹配场景**，下单用的机构（平时是 1069）不在列表里的场景，批量模拟时就匹配不上、
+  行上显示「未报备」；从 133 家里随机抽 4~5 家，碰巧抽中 1069 的概率只有约 3%。
+- **录入类型**、**报备客户 是/否**、客服介入都用 `covering()`：每个取值至少出现一次（场景数够的话），其余随机再整体打乱。
+  录入类型为 `customer`（报备客户）的场景**强制报备客户=是**，「是 / 否」的覆盖放在其余场景上保证。
+- 报备客户=是且模板为空时，后端 `saveScene` 会填 `DEFAULT_CUSTOMER_TEMPLATE`（`{workId}{vehNo}{category}{remark}`），
+  这几个占位符平台也认，导入到平台后照样能用。
+- 已验证：用真实的 46 个场景 + 133 家客户把 `planRandomRules` 各跑 500 轮（全部场景 / 带必含 1069 / 只有 3 个场景）——
+  6 种录入类型、报备客户 是/否 每轮都覆盖，每场景 4~5 家不重复，必含客户每轮都在，全部场景时每轮用满 133 家。
+
+前端：`api/reportCfg.ts`（接口 + 平台字段类型 + 模板片段）、`utils/reportMapper.ts`（本地场景 ↔ 平台客户分支的唯一映射处）、
+`components/report/PlatformCfgPanel.vue`（左分类树 / 右场景+客户分支表 + 增删改弹窗 + 一键生成）、
+`components/report/ReportGenDialog.vue`（一键生成）、`components/report/LocalImportDialog.vue`（导入到平台）、
+`components/report/LocalRandomizeDialog.vue` + `utils/reportRandom.ts`（随机规则）。
+「平台配置」是 `ReportSceneView` 的第一个 tab（默认页），本地那套挪到「本地场景（模拟用）」tab，
+页头的 刷新 / 随机规则 / 导入到平台 / 恢复默认 只在本地 tab 显示。客户名录复用 `GET /api/report/customers`，
+本地数据来自 `GET /api/report/config`。
+
+### 供应商车辆管理（SupplierVehicleView `/vehicle-supplier` + PlatformVehicleView `/vehicle-platform`）
+
+按《供应商车辆管理0821.docx》做的两个页面，**数据来自 SOS 平台**（`/api/oms/vehicle/manage/*`），
+经后端 `VehicleManageController`（`/api/external/vehicle/**`）代理——前端不能直连（跨域 + 坐席 token 缓存在后端），
+转发逻辑与 `ExternalOrderController` 一致：缓存 token、401 刷新重试一次。
+
+**路径前缀是 `/api/oms/`**，不是 `/api/`（接口清单里写成 `/api//vehicle/...` 的那个位置实际是 `oms`，照写会 404）。
+
+| 前端 | 外部平台 | 说明 |
+|---|---|---|
+| `POST /list` `/list-by-manage` | `vehicle/manage/list` `listByManage` | 供应商视图 / 平台视图 |
+| `GET /detail/{vehId}` | `vehicle/manage/detail/{vehId}` | 详情才有 `policyList` + `fileInfos` |
+| `POST /add` `/modify` | 同名（**multipart**，发 JSON 会 404） | 见下方「写接口」 |
+| `POST /approve` | `vehicle/manage/approve` | `approveStatus` 3=通过 1=不通过（必带 `rejectReason`） |
+| `GET /delete|disable|enable/{vehId}` | 同名 | |
+| `POST /expire/count` `/expire/annual-inspect` `/expire/insurance` | `expireReminder/*` | count 认 `companyId`（全平台 7421 → 某供应商 5） |
+| `GET /wait-approve-count` | `vehicle/manage/waitApproveCount` | |
+| `POST /company-list` `/dict` | `company/rescueCompanyList` `getDictItemList` | |
+
+**语义以平台自己的前端为准**（`~/.openclaw/workspace/rescue/web-refactoring/v3.0` 的 `src/views/order/vehManage/`
+与 `src/api/oms/vehManage.ts`，那是这套接口的真实客户端）：
+- `approveStatus`：**0=未更新 1=待审批 2=被退回 3=审批通过**（v3.0 `CommonModule.getStatusParams`），
+  审批动作 **2=不通过 3=通过**。
+  ⚠️ 线上数据看着像反的：`approveStatus=1` 的 vehId 14783 带着 `rejectReason`「不通过的理由」和 `approveTime`，
+  而 `approveStatus=2` 的 vehId 4485 两者皆空。按 v3.0 走能自洽（退回动作写 2、被退回列表查 2），
+  14783 更像是「退回后重新提交、退回原因没清」的旧数据。**若平台页面显示与本系统的子页对不上，先怀疑这里。**
+- `expireType`：`1`=年检 `2`=保险 **`3`=全部**（平台原生支持全部过期，不需要自己合并两次查询）；
+  列表出参另有 `expireTypeDesc`。**过期是平台算好的**，前端不再本地推导日期（原来的 `expiryOf` 已删）。
+- `policyType`：1=交强险 2=商业险 3=货物险；`fileInfos.fileType`：1=车辆照片 2=行驶证正本 3=行驶证副本。
+- `retCode=4098` 是**「未查询到满足条件的数据」= 空结果不是错误**，`VehicleManageController` 把它按成功放行并置 `empty=true`，
+  否则五个子页只要没数据就弹红色报错。
+- 列表筛选全部走服务端：`vehNo`（模糊）、`companyId`、`rescueCategory`、`approveStatus`、`expireType`。
+- **字典为准**：车型走 `RESCUE_VEH_TYPE`（只有 6 种：小型救援车/平板拖车/中型救援车/重大型救援车辆/电动车/代步车，
+  与文档的 8 类车型对不上，以平台为准），服务项目走 `RESCUE_CATEGORY`（49 项）；车牌颜色平台是自由文本。
+- **身份**：配置里的坐席是运营代理商（江苏亿科达迪迪），不带 `companyId` 时列表返回全平台 7432 辆，
+  所以供应商页顶部有「当前供应商」选择器（存 `localStorage.vehicle_company_id`），平台页则按省市区 + 供应商筛选。
+
+**写接口**：`add`/`modify` 只接受 multipart（发 JSON 会 404）。前端仍发 JSON，由 `VehicleManageController.multipart()`
+转成表单——`fields` 平铺为表单项、`photos` 交给 `VehiclePhotoService` 生成占位 PNG（`BufferedImage`，不依赖静态资源）。
+拼法照抄 v3.0 `VehicleFormModal.vue` 的 submit（`utils/vehicleMapper.ts` 的 `toWritePayload` 是唯一改动点）：
+
+- 基础字段平铺：`vehNo` `vehVinNo` `vehType` `vehPlateColor` `vehOwnerType` `ownerName` `companyId`
+  `vehTon` `annualInspectExpireDate` `hasSpecialQualification` `rescueCategory`（逗号串）
+- **车辆编号就是 `vehId`**，新增时由平台生成、不提交；编辑才带
+- 保单走 **`policyListJson`**（`JSON.stringify([{policyType,policyNo,insuranceBeginDate,insuranceExpireDate}])`），
+  不是 `policyList[i].xxx` 索引形式
+- 证照 part 名固定：`vehFile`(车辆照片) `mainFile`(行驶证正本) `copyFile`(行驶证副本)
+  `jqFile`/`syFile`/`hwFile`(交强险/商业险/货物险保单，仅投保时传)
+- **代理商视图要附带 `provinceCode`/`cityCode`/`countyCode`**（取自 `rescueCompanyList`）——本系统的坐席就是代理商
+- 平台**没有单独的「提交审批」接口**，`add`/`modify` 本身即提交，前端不发 `approveStatus`
+
+**已实跑验证**（2026-08-31，一键造数往 companyId=1057 造了 8 辆，vehId 14792/14793/14807-14812）：
+读回 vehId 14807 的详情确认三处拼法都对——3 条保单全部落库（保单号仍是造数生成的
+`J2027…/P2026…/H2025…`）说明 `policyListJson` 正确，保单与证照的 `policyUrl`/`fileUrl` 都有值说明
+`jqFile`/`syFile`/`hwFile`、`vehFile`/`mainFile`/`copyFile` 六个 part 名正确。
+**新增后车辆落在 `approveStatus=0`（未更新）**，不是直接进待审批。
+
+新增/编辑弹窗按平台表单编排成四段——**车辆基本信息 / 保单信息 / 年检信息 / 其他**，右侧六个附件槽位；
+保单切「无」时，该险种的字段与对应的保单附件槽位一起隐藏（与 v3.0 同步）。
+未上传的槽位显示「提交时生成」，因为证照是后端生成的占位图，不做真实选文件。
+表单最上面是「供应商信息」段，里面是可手工录入的 **`companyId`**（默认带入页面上选中的供应商，
+按 id 回显名称核对；提交时的 `provinceCode/cityCode/countyCode` 也按它反查），所以能把车建到别的供应商名下。
+新增时「车辆基本信息」标题栏有 **一键生成数据**（`makeDraft` 填满整张表单，车牌前缀跟随当前供应商所在地市），
+生成后每个字段仍可手改再提交——与批量的「一键造数」不同，它只填表不提交；编辑已有车辆时不显示该按钮。
+
+**一键造数**按「车辆信息新增」表单的字段生成后逐条 `POST /add`：车型/服务项目取平台字典，
+年检与保单日期按临期/过期比例分布，六张证照由后端生成占位图。
+**目标供应商在弹窗里手工录入 `companyId`**（可点「用当前供应商」带入页面上选中的那个，并按 id 回显名称核对），
+所以能把数据造到与当前浏览视图不同的供应商名下。
+
+前端文件：`api/vehicle.ts`（接口 + 平台字段类型）、`utils/vehicleMapper.ts`（平台字段 ↔ 页面模型的唯一映射处）、
+`stores/vehicle.ts`（字典 / 供应商名录 / 提醒计数；车辆列表服务端分页，不进 store）、
+`components/vehicle/VehicleTable.vue`（两侧共用，服务端分页）。注意 `console.css` 把 `--el-table-tr-bg-color`
+设成了透明，固定列会透出下层文字，组件里用 `--vt-cell-bg` 补了不透明底色。
 
 ### Two-Token Pattern (Frontend)
 

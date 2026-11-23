@@ -11,7 +11,11 @@ import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import org.springframework.web.util.UriUtils;
+
 import java.net.SocketTimeoutException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -103,6 +107,7 @@ public class ExternalOrderController {
 
     private final RestTemplate restTemplate;
     private final ExternalAuthController externalAuthController;
+    private final ExternalCaller externalCaller;
     private final TaskService taskService;
     private final CaseFileService caseFileService;
 
@@ -152,6 +157,9 @@ public class ExternalOrderController {
             if (respBody == null) return ApiResponse.fail("外部接口无响应");
             Object retCode = respBody.get("retCode");
             if (!isRetCodeSuccess(retCode)) {
+                log.warn("Create order rejected: retCode={} retMsg={} org={} category={} county={} vehNo={}",
+                        retCode, respBody.get("retMsg"), body.get("caseFromOrgId"), body.get("rescueCategory"),
+                        body.get("rescueCountyCode"), body.get("vehNo"));
                 return ApiResponse.fail(respBody.getOrDefault("retMsg", "创建失败").toString());
             }
             // addOrderForDidi 无 detail 字段，生成的订单号 caseId/workId 在返回顶层，故整体回传
@@ -173,39 +181,8 @@ public class ExternalOrderController {
     @PostMapping("/order/query")
     public ApiResponse<Object> queryOrderManage(@RequestBody Map<String, Object> body) {
         String url = baseUrl + "/api/order/queryOrderManage";
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
-        }
-        try {
-            return handleQueryOrderManageResponse(doQueryOrderManage(url, body, token));
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("Query order manage 401, refreshing token and retrying");
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    return handleQueryOrderManageResponse(doQueryOrderManage(url, body, fresh));
-                } catch (Exception ex) {
-                    log.error("Query order manage retry failed: {}", ex.getMessage());
-                    return ApiResponse.fail("查询失败: " + ex.getMessage());
-                }
-            }
-            log.error("Query order manage HTTP error status={}: {}", e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("Query order manage network error: {}", e.getMessage());
-            Throwable cause = e.getCause();
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage();
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Query order manage failed: {}", e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        }
+        return externalCaller.call("查询失败", token ->
+                handleQueryOrderManageResponse(doQueryOrderManage(url, body, token)));
     }
 
     private ResponseEntity<Object> doQueryOrderManage(String url, Map<String, Object> body, String token) {
@@ -239,43 +216,19 @@ public class ExternalOrderController {
             @RequestParam(required = false) String companyId,
             @RequestParam(required = false) String rescueCategory,
             @RequestParam(required = false) String rescueResult) {
-        String url = baseUrl + "/api/oms/getRescueSampleImage"
-                + "?companyId=" + (companyId == null ? "" : companyId)
-                + "&rescueCategory=" + (rescueCategory == null ? "" : rescueCategory)
-                + "&rescueResult=" + (rescueResult == null ? "" : rescueResult);
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
+        if (companyId == null || companyId.isBlank() || rescueCategory == null || rescueCategory.isBlank()) {
+            return ApiResponse.fail("订单缺少来源机构或救援项目，无法查询照片模板");
         }
-        try {
-            return handleSampleImageResponse(doGetSampleImage(url, token));
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("Get sample image 401, refreshing token and retrying");
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    return handleSampleImageResponse(doGetSampleImage(url, fresh));
-                } catch (Exception ex) {
-                    log.error("Get sample image retry failed: {}", ex.getMessage());
-                    return ApiResponse.fail("查询失败: " + ex.getMessage());
-                }
-            }
-            log.error("Get sample image HTTP error status={}: {}", e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("Get sample image network error: {}", e.getMessage());
-            Throwable cause = e.getCause();
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage();
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Get sample image failed: {}", e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
+        StringBuilder url = new StringBuilder(baseUrl)
+                .append("/api/oms/getRescueSampleImage?companyId=")
+                .append(UriUtils.encodeQueryParam(companyId, StandardCharsets.UTF_8))
+                .append("&rescueCategory=")
+                .append(UriUtils.encodeQueryParam(rescueCategory, StandardCharsets.UTF_8));
+        if (rescueResult != null && !rescueResult.isBlank()) {
+            url.append("&rescueResult=").append(UriUtils.encodeQueryParam(rescueResult, StandardCharsets.UTF_8));
         }
+        return externalCaller.call("查询失败", token ->
+                handleRetCodeDetailResponse(doGetSampleImage(url.toString(), token)));
     }
 
     private ResponseEntity<Object> doGetSampleImage(String url, String token) {
@@ -284,8 +237,9 @@ public class ExternalOrderController {
         return restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), Object.class);
     }
 
+    /** 解包 retCode/detail 信封：List 直接返回；Map 看 retCode，成功取 detail（无则整个 map）。被取照片清单和查救援任务号共用。 */
     @SuppressWarnings("unchecked")
-    private ApiResponse<Object> handleSampleImageResponse(ResponseEntity<Object> resp) {
+    private ApiResponse<Object> handleRetCodeDetailResponse(ResponseEntity<Object> resp) {
         Object respBody = resp.getBody();
         if (respBody == null) return ApiResponse.fail("外部接口无响应");
         if (respBody instanceof java.util.List) {
@@ -306,39 +260,8 @@ public class ExternalOrderController {
     @PostMapping("/oms/acct/list")
     public ApiResponse<Object> queryAcctList(@RequestBody Map<String, Object> body) {
         String url = baseUrl + "/api/oms/acct/list";
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
-        }
-        try {
-            return handleQueryOrderManageResponse(doQueryAcctList(url, body, token));
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("Query acct list 401, refreshing token and retrying");
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    return handleQueryOrderManageResponse(doQueryAcctList(url, body, fresh));
-                } catch (Exception ex) {
-                    log.error("Query acct list retry failed: {}", ex.getMessage());
-                    return ApiResponse.fail("查询失败: " + ex.getMessage());
-                }
-            }
-            log.error("Query acct list HTTP error status={}: {}", e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("Query acct list network error: {}", e.getMessage());
-            Throwable cause = e.getCause();
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage();
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Query acct list failed: {}", e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        }
+        return externalCaller.call("查询失败", token ->
+                handleQueryOrderManageResponse(doQueryAcctList(url, body, token)));
     }
 
     private ResponseEntity<Object> doQueryAcctList(String url, Map<String, Object> body, String token) {
@@ -348,100 +271,85 @@ public class ExternalOrderController {
         return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
     }
 
-    @SuppressWarnings("unchecked")
+    // 查救援任务号（取 workId / 已派技师）。和订单查询一样走 externalCaller：客户端不带 token 时
+    // 自动补缓存的坐席 token——H5 模拟准备阶段就是不带 token 调的，少了这步 workId 取不到、照片开关被关。
     @GetMapping("/rms/task-list/{caseId}")
-    public ApiResponse<Object> queryRescueTaskListByCaseId(
-            @PathVariable String caseId,
-            @RequestHeader(value = "X-Esb-Token", required = false) String token) {
+    public ApiResponse<Object> queryRescueTaskListByCaseId(@PathVariable String caseId) {
         String url = baseUrl + "/api/rms/queryRescueTaskListByCaseId";
+        return externalCaller.call("查询救援任务失败", token ->
+                handleRetCodeDetailResponse(doQueryRescueTaskList(url, caseId, token)));
+    }
+
+    private ResponseEntity<Object> doQueryRescueTaskList(String url, String caseId, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        if (token != null && !token.isBlank()) {
-            headers.set("esb-token", token);
-        }
+        headers.set("esb-token", token);
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("caseId", caseId);
-        try {
-            ResponseEntity<Object> resp = restTemplate.exchange(
-                url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
-            Object respBody = resp.getBody();
-            if (respBody == null) return ApiResponse.fail("外部接口无响应");
-            if (respBody instanceof java.util.List) {
-                return ApiResponse.ok(respBody);
-            }
-            if (respBody instanceof Map) {
-                Map<String, Object> respMap = (Map<String, Object>) respBody;
-                Object retCode = respMap.get("retCode");
-                if (retCode != null && !isRetCodeSuccess(retCode)) {
-                    return ApiResponse.fail(respMap.getOrDefault("retMsg", "查询失败").toString());
-                }
-                Object detail = respMap.get("detail");
-                return ApiResponse.ok(detail != null ? detail : respMap);
-            }
-            return ApiResponse.ok(respBody);
-        } catch (ResourceAccessException e) {
-            Throwable cause = e.getCause();
-            String causeType = cause != null ? cause.getClass().getSimpleName() : "unknown";
-            String causeMsg = cause != null ? cause.getMessage() : e.getMessage();
-            log.error("Query rescue task list network error caseId={} causeType={} causeMsg={}",
-                    caseId, causeType, causeMsg, e);
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时(SocketTimeout)，请检查出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达(" + causeType + "): " + causeMsg;
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Query rescue task list failed caseId={}: {}", caseId, e.getMessage(), e);
-            return ApiResponse.fail("查询失败: " + e.getMessage());
+        return restTemplate.exchange(url, HttpMethod.POST, new HttpEntity<>(body, headers), Object.class);
+    }
+
+    /**
+     * 按客户订单号查匹配案例。上游是
+     * {@code GET /api/order/queryCaseIdListByKey/{key}}，成功时订单摘要在顶层 {@code list}
+     * （不是 {@code detail}）。{@code retCode=4098} 是「未查到」，按空列表返回。
+     */
+    @GetMapping("/order/by-key")
+    public ApiResponse<Object> queryCaseIdListByKey(@RequestParam("key") String key) {
+        if (key == null || key.isBlank()) {
+            return ApiResponse.fail("请输入客户订单号");
         }
+        String trimmed = key.trim();
+        if (trimmed.length() > 128 || trimmed.indexOf('/') >= 0 || trimmed.indexOf('\\') >= 0 || trimmed.contains("..")) {
+            return ApiResponse.fail("客户订单号格式不正确");
+        }
+        URI uri = URI.create(baseUrl + "/api/order/queryCaseIdListByKey/"
+                + UriUtils.encodePathSegment(trimmed, StandardCharsets.UTF_8));
+        return externalCaller.call("查询失败", token -> interpretCaseIdList(doGet(uri, token).getBody()));
+    }
+
+    /** 平台「未查询到满足条件的数据」，空结果不是错误。 */
+    private static boolean isEmptyResult(Object retCode) {
+        if (retCode == null) return false;
+        try {
+            return Integer.parseInt(String.valueOf(retCode).trim()) == 4098;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static ApiResponse<Object> interpretCaseIdList(Object respBody) {
+        if (respBody == null) return ApiResponse.fail("外部接口无响应");
+        if (!(respBody instanceof Map)) return ApiResponse.ok(respBody);
+        Map<String, Object> map = (Map<String, Object>) respBody;
+        Object retCode = map.get("retCode");
+        if (isEmptyResult(retCode)) return ApiResponse.ok(List.of());
+        if (!isRetCodeSuccess(retCode)) {
+            return ApiResponse.fail(String.valueOf(map.getOrDefault("retMsg", "查询失败")));
+        }
+        Object list = map.get("list");
+        return ApiResponse.ok(list != null ? list : List.of());
     }
 
     @SuppressWarnings("unchecked")
     @GetMapping("/order/{caseId}")
     public ApiResponse<Map<String, Object>> queryOrder(@PathVariable String caseId) {
         String url = baseUrl + "/api/order/queryOrderByCaseId/" + caseId;
-        String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置");
-        }
-        try {
-            ResponseEntity<Map> resp = doQueryOrder(url, token);
-            return handleQueryOrderResponse(resp);
-        } catch (HttpStatusCodeException e) {
-            if (e.getStatusCode().value() == 401) {
-                log.warn("Query order 401 caseId={}, refreshing token and retrying", caseId);
-                String fresh = externalAuthController.getCachedToken(true);
-                if (fresh == null || fresh.isBlank()) {
-                    return ApiResponse.fail("刷新外部认证 token 失败");
-                }
-                try {
-                    ResponseEntity<Map> resp = doQueryOrder(url, fresh);
-                    return handleQueryOrderResponse(resp);
-                } catch (Exception ex) {
-                    log.error("Query order retry failed caseId={}: {}", caseId, ex.getMessage());
-                    return ApiResponse.fail("查询失败: " + ex.getMessage());
-                }
-            }
-            log.error("Query order HTTP error caseId={} status={}: {}", caseId, e.getStatusCode(), e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        } catch (ResourceAccessException e) {
-            log.error("Query order network error caseId={}: {}", caseId, e.getMessage());
-            Throwable cause = e.getCause();
-            String msg = cause instanceof SocketTimeoutException
-                    ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
-                    : "外部服务不可达: " + e.getMessage();
-            return ApiResponse.fail(msg);
-        } catch (Exception e) {
-            log.error("Query order failed caseId={}: {}", caseId, e.getMessage());
-            return ApiResponse.fail("查询失败: " + e.getMessage());
-        }
+        return externalCaller.call("查询失败", token -> handleQueryOrderResponse(doQueryOrder(url, token)));
     }
 
     @SuppressWarnings("rawtypes")
     private ResponseEntity<Map> doQueryOrder(String url, String token) {
+        return doGet(URI.create(url), token);
+    }
+
+    @SuppressWarnings("rawtypes")
+    private ResponseEntity<Map> doGet(URI uri, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("esb-token", token);
-        return restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
+        return restTemplate.exchange(uri, HttpMethod.GET, new HttpEntity<>(headers), Map.class);
     }
 
     @SuppressWarnings("unchecked")

@@ -13,14 +13,17 @@ async function req<T>(method: 'get' | 'post', path: string, payload?: unknown, h
 }
 
 export const taskApi = {
+  /** manual=true：后端在用顶栏「令牌」里手动填写的 esb-token，没走自动登录 */
   autoLogin: () =>
-    req<{ token: string; user?: unknown }>('post', '/api/external/auth/login', {}),
+    req<{ token: string; user?: unknown; manual?: boolean }>('post', '/api/external/auth/login', {}),
   refreshToken: () =>
-    req<{ token: string; user?: unknown }>('post', '/api/external/auth/refresh', {}),
+    req<{ token: string; user?: unknown; manual?: boolean }>('post', '/api/external/auth/refresh', {}),
   appLogin: (tech: 'hu' | 'chen' = 'hu') =>
     req<{ token: string; user?: unknown }>('post', `/api/external/auth/app-login?tech=${tech}`, {}),
   queryOrder: (caseId: string) =>
     req<OrderDetail>('get', `/api/external/order/${caseId}`),
+  queryCaseByCustomerKey: (key: string) =>
+    req<Record<string, unknown>[]>('get', '/api/external/order/by-key', { key }),
   queryTaskListByCaseId: (caseId: string, token?: string) =>
     req<unknown>('get', `/api/external/rms/task-list/${caseId}`, undefined,
       token ? { 'X-Esb-Token': token } : undefined),
@@ -57,11 +60,11 @@ export const taskApi = {
     req<unknown>('post', '/api/external/order/query', body),
   queryAcctList: (body: Record<string, unknown>) =>
     req<unknown>('post', '/api/external/oms/acct/list', body),
-  getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult: string | number) =>
+  getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult?: string | number) =>
     req<unknown>('get', '/api/external/order/sample-image', {
-      companyId: companyId ?? '',
-      rescueCategory: rescueCategory ?? '',
-      rescueResult: rescueResult ?? '',
+      companyId,
+      rescueCategory,
+      ...(rescueResult != null && rescueResult !== '' ? { rescueResult } : {}),
     }),
   uploadImage: (formData: FormData, token?: string) =>
     req<unknown>('post', '/api/external/caseFile/uploadImage', formData,
@@ -70,4 +73,16 @@ export const taskApi = {
   autoUpload: (caseId: string, taskId: string, token?: string) =>
     req<string>('post', '/api/external/caseFile/autoUpload', { caseId, taskId },
       token ? { 'X-Esb-Token': token } : undefined, 180000),
+
+  // ── H5 模拟（技师走 H5 页面接口，身份靠链接 id + 设备号 + 短信验证码）──
+  h5GenLink: (body: { rescueType: number; caseId: string; caseFromOrgId: number; caseToOrgId: number }, token?: string) =>
+    req<{ id: string }>('post', '/api/external/h5/gen-link', body,
+      token ? { 'X-Esb-Token': token } : undefined),
+  h5OfflineDispatch: (body: Record<string, unknown>, token?: string) =>
+    req<unknown>('post', '/api/external/h5/offline-dispatch', body,
+      token ? { 'X-Esb-Token': token } : undefined),
+  h5SendCode: (mobilePhone: string) =>
+    req<{ sno: string }>('post', '/api/external/h5/send-code', { mobilePhone }),
+  h5OrderInfo: (h5Id: string) =>
+    req<Record<string, unknown>>('get', `/api/external/h5/order-info/${h5Id}`),
 }
