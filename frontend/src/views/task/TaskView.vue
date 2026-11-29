@@ -9,19 +9,34 @@
       <span class="rc-badge" :class="badgeClass"><span class="rc-dot"></span>{{ stateLabel }}</span>
     </div>
 
-    <!-- Tokens -->
-    <el-card shadow="never" body-style="padding: 14px 18px;">
-      <div class="rc-panel-title" style="margin-bottom:12px">身份与令牌 <span class="rc-sub">派单 / 技师流程 / GPS 上报凭证</span></div>
-      <div class="flex flex-col gap-3">
+    <!-- 渐进式披露 L1：身份与令牌紧凑摘要条，按需展开详情 -->
+    <el-card shadow="never" body-style="padding: 12px 18px;">
+      <div class="tv-token-bar">
+        <div class="tv-token-summary">
+          <span class="rc-panel-title" style="margin:0">身份与令牌</span>
+          <el-tag v-if="esbToken" type="success" size="small" class="shrink-0">
+            {{ esbManual ? 'ESB 手动令牌' : 'ESB 已获取' }}
+          </el-tag>
+          <el-tag v-else-if="tokenLoading" type="info" size="small" class="shrink-0">获取中…</el-tag>
+          <el-tag v-else type="danger" size="small" class="shrink-0">未获取</el-tag>
+          <el-radio-group v-model="tokenSource" size="small" @change="onTokenSourceChange">
+            <el-radio-button value="auto">自动 ESB</el-radio-button>
+            <el-radio-button value="hu">胡伟技师</el-radio-button>
+            <el-radio-button value="chen">陈123456技师</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="tv-token-ops">
+          <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">刷新 ESB</el-button>
+          <el-button size="small" link type="primary" @click="tokenExpanded = !tokenExpanded">
+            {{ tokenExpanded ? '收起令牌明细 ▲' : '展开令牌明细 ▼' }}
+          </el-button>
+        </div>
+      </div>
+
+      <div v-if="tokenExpanded" class="flex flex-col gap-3 mt-3 pt-3 border-t border-gray-200/30">
         <div class="flex items-center gap-3">
           <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">ESB Token：</span>
           <div class="flex items-center gap-2 flex-1">
-            <el-tag v-if="esbToken" type="success" class="shrink-0">
-              <el-icon class="align-middle"><CircleCheck /></el-icon>
-              {{ esbManual ? '手动令牌' : '已自动获取' }}
-            </el-tag>
-            <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
-            <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
             <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ tokenHint }}</span>
             <el-button size="small" :disabled="!esbToken" @click="copyAutoToken">复制</el-button>
             <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
@@ -42,15 +57,6 @@
               <el-button size="small" :loading="techState[tech.key].loading" @click="fetchTech(tech.key)">{{ tech.button }}</el-button>
             </div>
           </div>
-        </div>
-        <div class="flex items-center gap-3">
-          <span class="text-sm text-gray-600 dark:text-gray-300 font-medium whitespace-nowrap w-24">调用身份：</span>
-          <el-radio-group v-model="tokenSource" @change="onTokenSourceChange">
-            <el-radio value="auto">自动 ESB</el-radio>
-            <el-radio value="hu">胡伟技师</el-radio>
-            <el-radio value="chen">陈123456技师</el-radio>
-          </el-radio-group>
-          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">自动任务、技师生命周期、派单/调度都使用此 token</span>
         </div>
       </div>
     </el-card>
@@ -104,7 +110,7 @@
           label-position="top"
           size="default"
         >
-          <!-- 订单号 -->
+          <!-- 订单号（L1 核心项） -->
           <el-form-item label="订单号 (caseId)" prop="caseId">
             <el-input v-model="form.caseId" placeholder="如：2604102700015" clearable>
               <template #append>
@@ -112,17 +118,10 @@
               </template>
             </el-input>
           </el-form-item>
-          <el-form-item label="任务号 (taskId)">
-            <el-input v-model="form.taskId" placeholder="如：12345" clearable>
-              <template #append>
-                <el-button :loading="fetchingTaskId" @click="autoFetchTaskId">自动获取</el-button>
-              </template>
-            </el-input>
-          </el-form-item>
 
           <!-- 订单摘要 -->
-          <div v-if="orderSummary" class="flex flex-col gap-1 -mt-3 mb-3 p-2 bg-blue-50 dark:bg-slate-800 rounded text-xs text-gray-600 dark:text-gray-300">
-            <div><span class="font-medium">车牌：</span>{{ orderSummary.vehNo }}</div>
+          <div v-if="orderSummary" class="flex flex-col gap-1 -mt-2 mb-3 p-2.5 bg-blue-50 dark:bg-slate-800 rounded text-xs text-gray-600 dark:text-gray-300">
+            <div><span class="font-medium">车牌：</span>{{ orderSummary.vehNo }} <span v-if="form.taskId" class="ml-2 opacity-75">任务号 {{ form.taskId }}</span></div>
             <div><span class="font-medium">车主：</span>{{ orderSummary.userName }} {{ orderSummary.userPhone }}</div>
             <div><span class="font-medium">救援地址：</span>{{ orderSummary.rescueAddress }}</div>
             <div><span class="font-medium">类型：</span>{{ orderSummary.rescueCategoryName }} · {{ orderSummary.caseStatusName }}</div>
@@ -214,43 +213,6 @@
             </el-radio-group>
           </el-form-item>
 
-          <!-- GPS 上报参数 -->
-          <el-divider content-position="left"><span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">GPS 上报参数</span></el-divider>
-
-          <el-form-item label="技师ID (jisId)">
-            <el-input v-model="form.jisId" placeholder="如：18092009172999000001" clearable />
-          </el-form-item>
-
-          <el-form-item label="技师姓名 (jisName)">
-            <el-input v-model="form.jisName" placeholder="如：赵万锋" clearable />
-          </el-form-item>
-
-          <el-form-item label="车辆ID (vehId)">
-            <el-input v-model="form.vehId" placeholder="如：3717" clearable />
-          </el-form-item>
-
-          <el-form-item label="车牌号 (vehNo)">
-            <el-input v-model="form.vehNo" placeholder="如：京AB1234" clearable />
-          </el-form-item>
-
-          <el-form-item label="公司名称 (companyName)">
-            <el-input v-model="form.companyName" placeholder="如：南京三盟事故救援中心" clearable />
-          </el-form-item>
-
-          <el-form-item label="公司ID (companyId)">
-            <el-input v-model="form.companyId" placeholder="如：1030" clearable />
-          </el-form-item>
-
-          <el-divider content-position="left"><span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">派单参数</span></el-divider>
-
-          <el-form-item label="救援机构ID">
-            <el-input v-model="form.rescueOrgId" placeholder="如：1057" clearable />
-          </el-form-item>
-
-          <el-form-item label="预计到达时间(分)">
-            <el-input-number v-model="form.estArrDur" :min="1" :max="120" controls-position="right" style="width: 120px" />
-          </el-form-item>
-
           <el-form-item label="自动执行技师流程">
             <el-switch
               v-model="form.autoTechnicianFlow"
@@ -268,12 +230,127 @@
               active-text="开启"
               inactive-text="关闭"
             />
-            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-3">到达后传到场照、开始后传施救照，带 GPS 水印；传完才点下一步</span>
+            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 ml-3">到达后传到场照、开始后传施救照，带 GPS 水印</span>
           </el-form-item>
+
+          <!-- 渐进式披露 L2：低频参数与手动单步干预默认收起 -->
+          <el-collapse v-model="advancedPanels" class="tv-collapse">
+            <el-collapse-item name="params">
+              <template #title>
+                <div class="tv-collapse-head">
+                  <span>高级参数（技师 / 车辆 / 派单）</span>
+                  <span class="tv-collapse-sub">{{ form.jisName || '未填技师' }} · 机构 {{ form.rescueOrgId || '-' }}</span>
+                </div>
+              </template>
+              <el-form-item label="任务号 (taskId)">
+                <el-input v-model="form.taskId" placeholder="如：12345" clearable>
+                  <template #append>
+                    <el-button :loading="fetchingTaskId" @click="autoFetchTaskId">自动获取</el-button>
+                  </template>
+                </el-input>
+              </el-form-item>
+              <el-form-item label="救援机构ID">
+                <el-input v-model="form.rescueOrgId" placeholder="如：1057" clearable />
+              </el-form-item>
+              <el-form-item label="预计到达时间(分)">
+                <el-input-number v-model="form.estArrDur" :min="1" :max="120" controls-position="right" style="width: 120px" />
+              </el-form-item>
+              <el-form-item label="技师ID (jisId)">
+                <el-input v-model="form.jisId" placeholder="如：18092009172999000001" clearable />
+              </el-form-item>
+              <el-form-item label="技师姓名 (jisName)">
+                <el-input v-model="form.jisName" placeholder="如：赵万锋" clearable />
+              </el-form-item>
+              <el-form-item label="车辆ID (vehId)">
+                <el-input v-model="form.vehId" placeholder="如：3717" clearable />
+              </el-form-item>
+              <el-form-item label="车牌号 (vehNo)">
+                <el-input v-model="form.vehNo" placeholder="如：京AB1234" clearable />
+              </el-form-item>
+              <el-form-item label="公司名称 (companyName)">
+                <el-input v-model="form.companyName" placeholder="如：南京三盟事故救援中心" clearable />
+              </el-form-item>
+              <el-form-item label="公司ID (companyId)">
+                <el-input v-model="form.companyId" placeholder="如：1030" clearable />
+              </el-form-item>
+            </el-collapse-item>
+
+            <el-collapse-item name="manual">
+              <template #title>
+                <div class="tv-collapse-head">
+                  <span>手动干预（派单与 4 节点单步）</span>
+                  <span class="tv-collapse-sub">调试用</span>
+                </div>
+              </template>
+              <div class="grid grid-cols-2 gap-2 mb-2">
+                <el-button
+                  class="w-full"
+                  :loading="rescueActioning === 'agentAssign'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="doAgentAssign"
+                >派单给救援公司</el-button>
+                <el-button
+                  class="w-full"
+                  :loading="rescueActioning === 'dispatch'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="doDispatch"
+                >调度技师</el-button>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <el-button
+                  class="w-full"
+                  :loading="rescueActioning === 'sign'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="technicianAction('sign')"
+                >技师签收</el-button>
+                <el-button
+                  class="w-full"
+                  :loading="rescueActioning === 'arrive'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="technicianAction('arrive')"
+                >技师到达</el-button>
+                <el-button
+                  class="w-full"
+                  :loading="rescueActioning === 'start'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="technicianAction('start')"
+                >技师开始</el-button>
+                <el-button
+                  class="w-full"
+                  type="success"
+                  :loading="rescueActioning === 'complete'"
+                  :disabled="!canRescueAction"
+                  size="small"
+                  @click="technicianAction('complete')"
+                >完成</el-button>
+              </div>
+            </el-collapse-item>
+          </el-collapse>
         </el-form>
 
-        <!-- 操作按钮 -->
-        <div class="flex flex-col gap-2 mt-2">
+        <!-- 路线信息 -->
+        <div v-if="routeInfo" class="mt-3 p-3 bg-blue-50 dark:bg-slate-800 rounded-md text-sm">
+          <div class="flex justify-between mb-1">
+            <span class="text-gray-600 dark:text-gray-300">总里程</span>
+            <span class="font-medium rc-mono">{{ (routeInfo.distance / 1000).toFixed(1) }} km</span>
+          </div>
+          <div class="flex justify-between mb-1">
+            <span class="text-gray-600 dark:text-gray-300">预计时长</span>
+            <span class="font-medium rc-mono">{{ formatDuration(routeInfo.duration) }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-600 dark:text-gray-300">采样点数</span>
+            <span class="font-medium rc-mono">{{ routePoints.length }} 个</span>
+          </div>
+        </div>
+
+        <!-- F 型操作锚点：主动作吸底固定，无需翻滚找按钮 -->
+        <div class="tv-sticky-ops">
           <el-button
             class="w-full"
             :loading="previewing"
@@ -283,8 +360,6 @@
             <el-icon class="mr-1"><MapLocation /></el-icon>
             预览路线
           </el-button>
-
-          <el-divider class="my-1" />
 
           <el-button
             v-if="isIdle"
@@ -298,107 +373,39 @@
             开始任务
           </el-button>
 
-          <template v-if="taskState === 'running'">
+          <div v-if="taskState === 'running'" class="grid grid-cols-2 gap-2">
             <el-button type="warning" class="w-full" :loading="controlling" @click="pauseTask">
               <el-icon class="mr-1"><VideoPause /></el-icon>
               暂停
             </el-button>
             <el-button type="danger" class="w-full" :loading="controlling" @click="stopTask">
               <el-icon class="mr-1"><SwitchButton /></el-icon>
-              停止任务
+              停止
             </el-button>
-          </template>
+          </div>
 
-          <template v-if="['running', 'paused'].includes(taskState)">
-            <el-button type="primary" class="w-full mt-2" plain :loading="uploading" @click="handleAutoUpload">
-              <el-icon class="mr-1"><Picture /></el-icon>
-              自动上传照片
-            </el-button>
-          </template>
-
-          <template v-if="taskState === 'paused'">
+          <div v-if="taskState === 'paused'" class="grid grid-cols-2 gap-2">
             <el-button type="success" class="w-full" :loading="controlling" @click="resumeTask">
               <el-icon class="mr-1"><VideoPlay /></el-icon>
               继续
             </el-button>
             <el-button type="danger" class="w-full" :loading="controlling" @click="stopTask">
               <el-icon class="mr-1"><SwitchButton /></el-icon>
-              停止任务
+              停止
             </el-button>
-          </template>
-        </div>
-
-        <!-- 派单操作 -->
-        <el-divider content-position="left" class="mt-3">
-          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">派单操作</span>
-        </el-divider>
-        <div class="grid grid-cols-2 gap-2">
-          <el-button
-            class="w-full"
-            :loading="rescueActioning === 'agentAssign'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="doAgentAssign"
-          >派单给救援公司</el-button>
-          <el-button
-            class="w-full"
-            :loading="rescueActioning === 'dispatch'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="doDispatch"
-          >调度技师</el-button>
-        </div>
-
-        <!-- 救援节点 -->
-        <el-divider content-position="left" class="mt-3">
-          <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400">救援节点</span>
-        </el-divider>
-        <div class="grid grid-cols-2 gap-2">
-          <el-button
-            class="w-full"
-            :loading="rescueActioning === 'sign'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="technicianAction('sign')"
-          >技师签收</el-button>
-          <el-button
-            class="w-full"
-            :loading="rescueActioning === 'arrive'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="technicianAction('arrive')"
-          >技师到达</el-button>
-          <el-button
-            class="w-full"
-            :loading="rescueActioning === 'start'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="technicianAction('start')"
-          >技师开始</el-button>
-          <el-button
-            class="w-full"
-            type="success"
-            :loading="rescueActioning === 'complete'"
-            :disabled="!canRescueAction"
-            size="small"
-            @click="technicianAction('complete')"
-          >完成</el-button>
-        </div>
-
-        <!-- 路线信息 -->
-        <div v-if="routeInfo" class="mt-4 p-3 bg-blue-50 dark:bg-slate-800 rounded-md text-sm">
-          <div class="flex justify-between mb-1">
-            <span class="text-gray-600 dark:text-gray-300">总里程</span>
-            <span class="font-medium">{{ (routeInfo.distance / 1000).toFixed(1) }} km</span>
           </div>
-          <div class="flex justify-between mb-1">
-            <span class="text-gray-600 dark:text-gray-300">预计时长</span>
-            <span class="font-medium">{{ formatDuration(routeInfo.duration) }}</span>
-          </div>
-          <div class="flex justify-between">
-            <span class="text-gray-600 dark:text-gray-300">采样点数</span>
-            <span class="font-medium">{{ routePoints.length }} 个</span>
-          </div>
+
+          <el-button
+            v-if="['running', 'paused'].includes(taskState)"
+            type="primary"
+            class="w-full"
+            plain
+            :loading="uploading"
+            @click="handleAutoUpload"
+          >
+            <el-icon class="mr-1"><Picture /></el-icon>
+            自动上传照片
+          </el-button>
         </div>
       </el-card>
 
@@ -584,6 +591,8 @@ function saveEsbToken() { localStorage.setItem('esb_token', esbToken.value) }
 const tokenLoading = ref(false)
 const tokenHint = ref('页面加载时自动获取')
 const esbManual = ref(false)
+const tokenExpanded = ref(false)
+const advancedPanels = ref<string[]>([])
 
 // 顶栏「令牌」里换了坐席令牌：跟着换，不然下面的请求一直带着旧令牌
 const stopEsbSync = onEsbTokenChanged((token) => {
@@ -1462,6 +1471,34 @@ async function doDispatch(): Promise<boolean> {
 /* 页头 */
 .tv-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .tv-head-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+
+/* 渐进式披露：令牌紧凑条 + 折叠区 + 吸底主操作 */
+.tv-token-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tv-token-summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tv-token-ops { display: flex; align-items: center; gap: 8px; }
+.tv-collapse { border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); overflow: hidden; margin-top: 6px; }
+.tv-collapse :deep(.el-collapse-item__header) {
+  padding: 0 12px; height: 38px; line-height: 38px; font-size: 12px; font-weight: 600;
+  background: var(--rc-surface-2); color: var(--rc-text);
+}
+.tv-collapse :deep(.el-collapse-item__wrap) { background: transparent; }
+.tv-collapse :deep(.el-collapse-item__content) { padding: 12px; }
+.tv-collapse-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 8px; gap: 8px; }
+.tv-collapse-sub { font-size: 11px; font-weight: 400; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-sticky-ops {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px -20px -20px;
+  padding: 12px 20px 16px;
+  background: var(--rc-surface);
+  border-top: 1px solid var(--rc-border);
+  backdrop-filter: blur(12px);
+}
+.tv-sticky-ops :deep(.el-button + .el-button) { margin-left: 0; }
 
 /* 面板标题（复用 el-card header 内联） */
 .tv-card-title { font-weight: 700; color: var(--rc-text); font-size: 14px; }

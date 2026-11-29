@@ -11,6 +11,9 @@
         <el-button v-if="tab === 'config'" size="small" @click="openRandomize">
           <el-icon class="mr-1"><MagicStick /></el-icon>随机规则
         </el-button>
+        <el-button v-if="tab === 'config'" size="small" type="success" plain @click="openAudit">
+          <el-icon class="mr-1"><DataAnalysis /></el-icon>蒙特卡洛体检
+        </el-button>
         <el-button v-if="tab === 'config'" size="small" type="primary" plain :icon="Upload" @click="importVisible = true">
           导入到平台
         </el-button>
@@ -369,16 +372,78 @@
         <el-button type="primary" :loading="manual.running" @click="runManual">提交报备</el-button>
       </template>
     </el-dialog>
+
+    <!-- 蒙特卡洛规则体检弹窗（1000 轮随机抽样覆盖率与冲突检测） -->
+    <el-dialog v-model="auditVisible" title="报备规则蒙特卡洛体检" width="700px" append-to-body>
+      <template v-if="auditResult">
+        <div class="rs-audit-top">
+          <div class="rs-audit-kpi">
+            <span class="rs-audit-lbl">随机抽样命中率</span>
+            <span class="rs-audit-val rc-mono" :class="{ 'is-warn': auditResult.hitRatePct < 60 }">{{ auditResult.hitRatePct }}%</span>
+            <span class="rs-sub">{{ auditResult.trials }} 轮（{{ auditResult.customerPoolSize }} 客户 × {{ auditResult.uniqueGroups }} 场景组）</span>
+          </div>
+          <div class="rs-audit-kpi">
+            <span class="rs-audit-lbl">客户覆盖率</span>
+            <span class="rs-audit-val rc-mono">{{ auditResult.coveredCustomerPct }}%</span>
+            <span class="rs-sub">至少命中 1 个场景的客户</span>
+          </div>
+          <div class="rs-audit-kpi">
+            <span class="rs-audit-lbl">触发报备客户</span>
+            <span class="rs-audit-val rc-mono">{{ auditResult.notifyCustomerPct }}%</span>
+            <span class="rs-sub">客服介入 {{ auditResult.csIntervenePct }}%</span>
+          </div>
+          <div class="rs-audit-kpi">
+            <span class="rs-audit-lbl">疑似被遮蔽分支</span>
+            <span class="rs-audit-val rc-mono" :class="{ 'is-danger': auditResult.shadowedRules.length > 0 }">
+              {{ auditResult.shadowedRules.length }}
+            </span>
+            <span class="rs-sub">同组低优先级死规则</span>
+          </div>
+        </div>
+
+        <div class="rs-audit-sec">
+          <div class="rs-audit-sec-title">录入类型命中分布</div>
+          <div class="rs-audit-tags">
+            <el-tag v-for="d in auditResult.inputTypeDist" :key="d.inputType" size="small" effect="plain">
+              {{ inputTypeLabel(d.inputType) }}：{{ d.count }} 次 ({{ d.pct }}%)
+            </el-tag>
+          </div>
+        </div>
+
+        <div v-if="auditResult.shadowedRules.length" class="rs-audit-sec">
+          <div class="rs-audit-sec-title">被遮蔽的客户分支（高优先级已吞没）</div>
+          <el-table :data="auditResult.shadowedRules" size="small" border max-height="180">
+            <el-table-column prop="scenePath" label="场景路径" min-width="240" show-overflow-tooltip />
+            <el-table-column prop="branchSummary" label="被遮蔽分支" width="150" />
+            <el-table-column prop="shadowedBy" label="遮蔽源" width="150" />
+          </el-table>
+        </div>
+
+        <div v-if="auditResult.coldOrgs.length" class="rs-audit-sec">
+          <div class="rs-audit-sec-title">命中率最低的客户（盲区提示）</div>
+          <div class="rs-audit-tags">
+            <el-tag v-for="o in auditResult.coldOrgs" :key="o.orgId" size="small" :type="o.hitRatePct === 0 ? 'danger' : 'warning'" effect="plain">
+              {{ orgNameById(o.orgId) }} ({{ o.orgId }})：{{ o.hitRatePct }}%
+            </el-tag>
+          </div>
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="runAudit">重跑 1000 轮</el-button>
+        <el-button type="primary" @click="auditVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { MagicStick, Plus, Upload } from '@element-plus/icons-vue'
+import { DataAnalysis, MagicStick, Plus, Upload } from '@element-plus/icons-vue'
 import PlatformCfgPanel from '@/components/report/PlatformCfgPanel.vue'
 import LocalImportDialog from '@/components/report/LocalImportDialog.vue'
 import LocalRandomizeDialog from '@/components/report/LocalRandomizeDialog.vue'
+import { auditReportRulesMonteCarlo, type ReportRuleAuditResult } from '@/utils/monteCarlo'
 import { taskApi } from '@/api/task'
 import {
   reportApi, SERVICE_TYPES, INPUT_TYPES, SOURCE_MODES,
@@ -401,10 +466,32 @@ const TEMPLATE_TOKENS = [
 const tab = ref<'platform' | 'config' | 'records'>('platform')
 const importVisible = ref(false)
 const randomizeVisible = ref(false)
+const auditVisible = ref(false)
+const auditResult = ref<ReportRuleAuditResult | null>(null)
 
 function openRandomize() {
   randomizeVisible.value = true
   loadCustomers() // 适用客户要从系统客户名录里抽
+}
+
+async function openAudit() {
+  if (!customers.value.length) await loadCustomers()
+  runAudit()
+  auditVisible.value = true
+}
+
+function runAudit() {
+  auditResult.value = auditReportRulesMonteCarlo(
+    scenes.value,
+    categories.value,
+    customers.value.map((c) => c.companyId),
+    1000,
+  )
+}
+
+function orgNameById(id: number) {
+  const c = customers.value.find((x) => x.companyId === id)
+  return c?.shortName || c?.companyName || `#${id}`
 }
 const loading = ref(false)
 const saving = ref(false)
@@ -793,6 +880,20 @@ onMounted(async () => {
 .rs-expand { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--rc-text-2); }
 .rs-pre { margin: 4px 0 0; white-space: pre-wrap; font-family: inherit; background: var(--rc-surface-2); border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); padding: 8px 10px; }
 .rs-pager { display: flex; justify-content: flex-end; }
+.rs-audit-top { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.rs-audit-kpi {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 10px 12px; border-radius: 10px;
+  background: var(--rc-surface-2); border: 1px solid var(--rc-border);
+}
+.rs-audit-lbl { font-size: 11px; color: var(--rc-text-3); }
+.rs-audit-val { font-size: 22px; font-weight: 800; color: var(--rc-text); line-height: 1.2; }
+.rs-audit-val.is-warn { color: var(--rc-warning); }
+.rs-audit-val.is-danger { color: var(--rc-danger); }
+.rs-audit-sec { margin-top: 12px; }
+.rs-audit-sec-title { font-size: 12px; font-weight: 700; color: var(--rc-text-2); margin-bottom: 6px; }
+.rs-audit-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+@media (max-width: 640px) { .rs-audit-top { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 
 <style>

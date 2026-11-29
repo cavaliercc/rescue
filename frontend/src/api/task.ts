@@ -32,6 +32,15 @@ export const taskApi = {
   resume: (taskId: string) => req<null>('post', `/api/task/resume?taskId=${taskId}`),
   stop: (taskId: string) => req<null>('post', `/api/task/stop?taskId=${taskId}`),
   getStatus: (taskId: string) => req<TaskStatus>('get', `/api/task/status?taskId=${taskId}`),
+  pingExternal: async (): Promise<{ target?: string; status: string; elapsedMs?: number; detail?: string }> => {
+    const res = await http.request<{ code: number; msg: string; data: { target?: string; status: string; elapsedMs?: number; detail?: string } }>({
+      method: 'get',
+      url: '/api/external/ping',
+      timeout: 6000,
+      silent: true,
+    })
+    return (res as any).data
+  },
   getAllStatus: () => req<TaskStatus[]>('get', '/api/task/status/all'),
   getLogs: (taskId: string, page = 1, limit = 20) =>
     req<LogsResult>('get', `/api/task/logs?taskId=${taskId}`, { page, limit }),
