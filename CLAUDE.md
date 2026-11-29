@@ -57,7 +57,7 @@ util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password
 controller/  → REST endpoints (see API Routes below)
 ```
 
-**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but all routes are currently open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests.
+**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. Note that `api/http.ts` does **not** attach the Bearer token by itself (the Auth Flow section below is aspirational); `api/agent.ts` adds it per request.
 
 ### Frontend Layer Structure
 ```
@@ -121,6 +121,8 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET/POST | `/api/external/vehicle/**` | No | 供应商车辆管理代理（见「供应商车辆管理」） |
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
+| POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
+| GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 
 ### External API Integration
 
@@ -174,8 +176,8 @@ F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken
 后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
 `localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
 单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
-⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 起这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout
-（最后一次成功调用是 11-11），网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。
+⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 前后这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout，
+网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。2026-11-29 实测已恢复（自动登录 + 查单正常）。
 
 Credentials and App-login device params live under `external.rescue.auth.*` / `external.rescue.app-login.*` in `application.yml` (env-overridable, e.g. `EXTERNAL_RESCUE_LOGIN_NAME`, `EXTERNAL_RESCUE_APP_PASSWORD`).
 
@@ -245,6 +247,30 @@ genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用；`uploadPho
 **已实跑验证**（2026-11-03）：订单 2611032700003/004 经 `TaskH5View` 的完整流程走到平台 36 已完成——
 H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完成；004 确认空驶照(207)被跳过（施救照 4 张而非 5 张）。
 测试建的 2611032700001/002/003/004 都是 H5 联调用的测试单，现已全部 36 已完成，可忽略（平台订单不支持删除）。
+
+### 自然语言控制（AgentChatView `/agent` + `com.rescue.agent`）
+
+用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。**第一阶段只有只读工具**；
+写操作（建单 / 派单 / 启动模拟 / 暂停停止 / 报备）是第二阶段，计划做成「意图级组合工具」并在执行前要用户确认——
+不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
+技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。
+
+- **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
+  `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
+  `AGENT_MAX_ROUNDS`（默认 8）。没配时 `/config` 回 `configured:false` + 缺哪几个，页面顶部提示。
+- **请求体要缓冲**：`LlmClient` 用 `BufferingClientHttpRequestFactory` 包一层，请求带 `Content-Length`——Spring 6.1 的
+  `SimpleClientHttpRequestFactory` 默认分块发送，有的兼容服务 / 网关读不了分块请求体（端到端测试时踩到过）。
+- **会话无状态**：前端（`localStorage.agentChat`）每次把 user/assistant 文本历史整段带上来；后端 `AgentService.sanitize`
+  只收这两种角色的纯文本（丢掉 system 等）、最多 20 条、最后一条必须是 user。工具调用的中间消息只活在这一轮里，
+  执行过的工具以 `steps`（名字 / 参数 / 成败 / 结果预览 / 耗时）回给页面折叠展示。单个工具结果喂给模型前截到 8000 字符。
+- **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
+  `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
+  `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`。结果先 `compact` 去空字段。
+  工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
+- **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`（`write=true` 的要等确认机制做完再加），
+  同时更新 `AgentService.SYSTEM_PROMPT` 里「你现在只有查询类工具」那段。
+- **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；
+  `task_status` / `platform_status` / `query_order`（2611032700003 → 36）/ `list_orders` / `list_customers` 都返回真实数据。
 
 ### RescueCase Status Codes
 

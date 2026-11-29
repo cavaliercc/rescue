@@ -23,6 +23,12 @@ const router = createRouter({
           component: () => import('@/views/dashboard/DashboardView.vue'),
         },
         {
+          path: 'agent',
+          name: 'Agent',
+          meta: { title: '自然语言控制' },
+          component: () => import('@/views/agent/AgentChatView.vue'),
+        },
+        {
           path: 'task',
           name: 'Task',
           meta: { title: '任务管理' },

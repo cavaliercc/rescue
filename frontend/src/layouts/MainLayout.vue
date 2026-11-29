@@ -44,6 +44,10 @@
           <el-icon><Odometer /></el-icon>
           <template #title>仪表盘</template>
         </el-menu-item>
+        <el-menu-item index="/agent">
+          <el-icon><ChatLineRound /></el-icon>
+          <template #title>自然语言控制</template>
+        </el-menu-item>
         <el-menu-item index="/task">
           <el-icon><Location /></el-icon>
           <template #title>任务管理</template>
