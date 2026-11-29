@@ -1,0 +1,391 @@
+package com.rescue.agent;
+
+import com.rescue.controller.ExternalAuthController;
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.controller.PreDispatchController;
+import com.rescue.dto.ApiResponse;
+import com.rescue.dto.rescue.DispatchTechnicianRequest;
+import com.rescue.dto.task.TaskStartRequest;
+import com.rescue.service.AmapService;
+import com.rescue.service.RescueCaseService;
+import com.rescue.service.TaskService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * 「给某单跑一遍模拟」的服务端编排，等价于多订单发起页的 {@code simulateRow}（单技师）：
+ * 无目的地先随机终点 → 规划路线 → 技师 App 登录 → 状态 &lt;10 派单 → &lt;22 调度 → 取 workId → 启动 GPS 任务。
+ *
+ * <p>分两步：{@link #plan} 只读预检，把注定失败的组合（已完成/已取消、已派给别的技师、技师或订单已有活跃任务、
+ * 没有救援坐标、没配高德 key）在动平台之前挡掉，并给出要做的事；{@link #run} 在用户确认后重新预检再执行。
+ * 路线在派单之前算好——规划不出来就整单不动，不会把订单留在「已调度」上。
+ */
+@Slf4j
+@Component
+public class OrderSimulation {
+
+    /** 与 ExternalAuthController.app-login 的 tech 参数一致；加技师要同时改那边（含独立设备标识） */
+    static final List<String> TECHS = List.of("hu", "chen");
+
+    private final ExternalOrderController orders;
+    private final ExternalAuthController auth;
+    private final PreDispatchController preDispatch;
+    private final RescueCaseService rescueCases;
+    private final TaskService taskService;
+    private final AmapService amap;
+    private final int defaultRescueOrgId;
+    private final String defaultVehId;
+    private final String companyName;
+    /**
+     * 技师 key → 身份（acctId 是稳定的）。预检只认这里，不为了「看是谁」去重新登录：同一设备再登录可能挤掉
+     * 该技师正在跑的任务的 token。只有第一次（重启后）没缓存时才登录一次，run 时对已确认空闲的技师现登录拿新 token。
+     */
+    private final Map<String, Tech> identities = new ConcurrentHashMap<>();
+
+    public OrderSimulation(ExternalOrderController orders, ExternalAuthController auth,
+                           PreDispatchController preDispatch, RescueCaseService rescueCases,
+                           TaskService taskService, AmapService amap,
+                           @Value("${agent.simulate.rescue-org-id:1057}") int defaultRescueOrgId,
+                           @Value("${agent.simulate.veh-id:}") String defaultVehId,
+                           @Value("${agent.simulate.company-name:}") String companyName) {
+        this.orders = orders;
+        this.auth = auth;
+        this.preDispatch = preDispatch;
+        this.rescueCases = rescueCases;
+        this.taskService = taskService;
+        this.amap = amap;
+        this.defaultRescueOrgId = defaultRescueOrgId;
+        this.defaultVehId = defaultVehId == null ? "" : defaultVehId.trim();
+        this.companyName = companyName == null ? "" : companyName.trim();
+    }
+
+    public record Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
+                         double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur) {
+    }
+
+    /** 技师 App 登录结果；token 只在 run 时现取（同一设备再登录会挤掉旧会话） */
+    record Tech(String key, String jisId, String name, String token) {
+    }
+
+    public record Plan(Params params, Map<String, Object> order, String workId, String dispatchedJisId,
+                       Tech tech, boolean needAssign, int rescueOrgId, boolean needDispatch,
+                       String vehId, String vehNote, AmapService.Point origin, AmapService.Point destination,
+                       String destinationAddress, List<String> warnings) {
+
+        int caseStatus() {
+            return statusOf(order);
+        }
+
+        /** 给用户确认用的一段话：这一步会动平台的哪些东西 */
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("订单 " + params.caseId() + "（" + str(order.get("caseStatusName")) + "，"
+                    + str(order.get("rescueCategoryName")) + "，" + str(order.get("vehNo")) + "）");
+            if (needAssign) lines.add("· 派单给救援机构 " + rescueOrgId);
+            if (needDispatch) {
+                lines.add("· 调度技师 " + tech.name() + "（" + tech.jisId() + "），救援项目保持订单原项目「"
+                        + str(order.get("rescueCategoryName")) + "」，车辆：" + vehNote);
+            } else {
+                lines.add("· 已调度给 " + tech.name() + "，不再派单/调度");
+            }
+            lines.add("· 路线：" + str(order.get("rescueAddress")) + " → "
+                    + (destination == null ? "随机终点（约 " + params.randomDestKm() + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress));
+            lines.add("· GPS 上报：" + (int) params.speedKmh() + " km/h，每 " + params.intervalSeconds() + " 秒一次"
+                    + (params.autoTechnicianFlow() ? "；自动 签收→到达→开始→完成" : "；不自动走技师流程")
+                    + (params.autoTechnicianFlow() && params.uploadPhotos() ? "，过程中传照片" : ""));
+            for (String w : warnings) lines.add("⚠ " + w);
+            return String.join("\n", lines);
+        }
+    }
+
+    public record Result(String taskId, String workId, String techName, int totalPoints, double routeKm,
+                         int estimatedMinutes, boolean randomDestination, boolean autoTechnicianFlow,
+                         boolean uploadPhotos, List<String> done) {
+    }
+
+    // ── 预检 ────────────────────────────────────────────────────
+
+    public Plan plan(Params p) {
+        String caseId = p.caseId();
+        if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
+        if (p.tech() != null && !TECHS.contains(p.tech())) {
+            throw new IllegalArgumentException("没有这个技师：" + p.tech() + "，可选 " + TECHS);
+        }
+        if (!amap.configured()) throw new IllegalStateException("后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），规划不了路线");
+
+        Map<String, Object> order = unwrap(orders.queryOrder(caseId), "查订单");
+        if (order == null) throw new IllegalStateException("平台上查不到订单 " + caseId);
+        int status = statusOf(order);
+        // 自动技师流程从签收开始，>22（25 救援中 / 36 已完成 / 38 空驶 / 40 已取消 …）的单 jisSign 必然失败
+        if (status < 0 || status > 22) {
+            throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
+                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单");
+        }
+        AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
+        if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");
+        AmapService.Point destination = point(order.get("destLon"), order.get("destLat"));
+
+        List<String> busyCase = taskService.activeTaskIds(caseId, null);
+        if (!busyCase.isEmpty()) {
+            throw new IllegalStateException("订单 " + caseId + " 已有运行中的模拟任务 " + busyCase.get(0) + "，先停掉再跑");
+        }
+
+        Map<String, Object> firstTask = firstRescueTask(caseId);
+        String dispatchedJisId = firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisId"), "");
+        String workId = firstTask == null ? "" : workIdOf(firstTask);
+        boolean needAssign = status < 10;
+        boolean needDispatch = status < 22;
+
+        Tech tech = chooseTech(p.tech(), needDispatch ? "" : dispatchedJisId,
+                firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
+        List<String> busyTech = taskService.activeTaskIds(null, tech.jisId());
+        if (!busyTech.isEmpty()) {
+            throw new IllegalStateException("技师 " + tech.name() + " 正在跑 " + busyTech.get(0)
+                    + "（平台规定一位技师同时只能有一个执行中任务），等它跑完或换一位技师");
+        }
+
+        int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
+        // 已派单的单属于 caseToOrgId 那家，调度 / 查车都按它；本系统的技师账号都在默认机构下
+        Integer toOrg = intOrNull(order.get("caseToOrgId"));
+        int ownerOrg = needAssign || toOrg == null ? orgId : toOrg;
+        List<String> warnings = new ArrayList<>();
+        if (!needAssign && needDispatch && toOrg != null && toOrg != defaultRescueOrgId) {
+            warnings.add("这单已派给「" + str(order.get("caseToOrgName")) + "」（" + toOrg + "），本系统的技师属于 "
+                    + defaultRescueOrgId + "，平台可能拒绝调度（未验证）");
+        }
+        String vehId = defaultVehId;
+        String vehNote = vehId.isEmpty() ? "不指定" : vehId + "（配置）";
+        if (needDispatch && vehId.isEmpty()) {
+            String[] v = vehicleOf(ownerOrg, caseId, tech.jisId());
+            if (v != null) {
+                vehId = v[0];
+                vehNote = v[1] + "（" + v[0] + "，技师绑定的车）";
+            }
+        }
+        return new Plan(p, order, workId, dispatchedJisId, tech, needAssign, orgId, needDispatch,
+                vehId, vehNote, origin, destination, destination == null ? "" : str(order.get("destAddress")), warnings);
+    }
+
+    /**
+     * 已调度的单：签收人必须是派单技师，只能用那一位（找不到对应账号就拒绝，省得跑到 jisSign 才报「技师编号不符」）。
+     * 未调度：用指定的，没指定就挑第一位手上没活的。
+     */
+    private Tech chooseTech(String wanted, String dispatchedJisId, String dispatchedName) {
+        if (!dispatchedJisId.isBlank()) {
+            for (String key : TECHS) {
+                Tech t = identity(key);
+                if (dispatchedJisId.equals(t.jisId())) {
+                    if (wanted != null && !wanted.equals(key)) {
+                        throw new IllegalStateException("这单已调度给 " + t.name() + "，签收人必须是他，不能换成 " + wanted);
+                    }
+                    return t;
+                }
+            }
+            throw new IllegalStateException("这单已调度给 " + (dispatchedName.isBlank() ? "" : dispatchedName)
+                    + "（jisId=" + dispatchedJisId + "），不是本系统配置的技师账号，签收不了");
+        }
+        if (wanted != null) return identity(wanted);
+        Tech first = null;
+        for (String key : TECHS) {
+            Tech t = identity(key);
+            if (first == null) first = t;
+            if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) return t;
+        }
+        return first;
+    }
+
+    private Tech identity(String key) {
+        Tech cached = identities.get(key);
+        return cached != null ? cached : login(key);
+    }
+
+    @SuppressWarnings("unchecked")
+    Tech login(String key) {
+        ApiResponse<Map<String, Object>> resp = auth.appLogin(key);
+        Map<String, Object> data = unwrap(resp, "技师 " + key + " App 登录");
+        Map<String, Object> user = data.get("user") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        String jisId = Objects.toString(user.get("acctId"), "");
+        if (jisId.isBlank()) throw new IllegalStateException("技师 " + key + " 登录结果里没有 acctId");
+        String name = Objects.toString(user.get("realName"), key);
+        Tech t = new Tech(key, jisId, name, Objects.toString(data.get("token"), ""));
+        identities.put(key, t);
+        return t;
+    }
+
+    /** 技师当前绑定的在线车辆（供应商账号查监控中心）；查不到就调度不带车 */
+    private String[] vehicleOf(int orgId, String caseId, String jisId) {
+        try {
+            ApiResponse<List<Map<String, Object>>> resp = preDispatch.vehicles(orgId, caseId);
+            if (resp.getCode() != 200 || resp.getData() == null) return null;
+            for (Map<String, Object> v : resp.getData()) {
+                if (jisId.equals(Objects.toString(v.get("jisId"), ""))) {
+                    return new String[]{Objects.toString(v.get("vehId"), ""), Objects.toString(v.get("vehNo"), "")};
+                }
+            }
+        } catch (RuntimeException e) {
+            log.info("[agent] 查技师车辆失败（调度不带车辆）: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    // ── 执行 ────────────────────────────────────────────────────
+
+    public Result run(Params p) {
+        Plan plan = plan(p);
+        List<String> done = new ArrayList<>();
+        String caseId = p.caseId();
+        try {
+            // 1. 终点 + 路线：放在动平台之前
+            AmapService.Point dest = plan.destination();
+            String destAddress = plan.destinationAddress();
+            boolean randomDest = dest == null;
+            if (randomDest) {
+                AmapService.Destination d = amap.pickDestination(plan.origin(), Math.max(0.5, p.randomDestKm()));
+                dest = d.point();
+                destAddress = d.address();
+                done.add("随机终点：" + d.address() + "（驾车约 " + d.km() + " km）");
+            }
+            AmapService.Route route = amap.planDriving(plan.origin(), dest);
+            List<AmapService.Point> points = AmapService.resample(route.points(), p.speedKmh() / 3.6 * p.intervalSeconds());
+            if (points.size() < 2) throw new IllegalStateException("路线太短或步长太大，采样点不足：调低速度或上报间隔");
+            done.add("路线规划：" + Math.round(route.distanceMeters() / 100.0) / 10.0 + " km，" + points.size() + " 个上报点");
+
+            // 2. 技师现登录（token 要最新的）
+            Tech tech = login(plan.tech().key());
+            if (!tech.jisId().equals(plan.tech().jisId())) throw new IllegalStateException("技师账号 acctId 变了，请重试");
+            String operatorToken = auth.getCachedToken();
+
+            // 3. 派单 / 调度
+            if (plan.needAssign()) {
+                rescueCases.agentAssign(caseId, plan.rescueOrgId(), operatorToken);
+                done.add("已派单给救援机构 " + plan.rescueOrgId());
+            }
+            if (plan.needDispatch()) {
+                DispatchTechnicianRequest d = new DispatchTechnicianRequest();
+                d.setRescueJsId(tech.jisId());
+                d.setRescueVehId(plan.vehId().isEmpty() ? null : Integer.valueOf(plan.vehId()));
+                // 平台用它覆盖订单的救援项目，必须是订单自己的
+                d.setRealRescueCategory(str(plan.order().get("rescueCategory")));
+                d.setEstArrDur(p.estArrDur());
+                rescueCases.dispatchTechnician(caseId, d, operatorToken);
+                done.add("已调度技师 " + tech.name());
+            }
+
+            // 4. workId：调度后平台才生成任务，稍等再取
+            String workId = plan.workId();
+            for (int i = 0; workId.isBlank() && i < 3; i++) {
+                sleep(1500);
+                Map<String, Object> t = firstRescueTask(caseId);
+                if (t != null) workId = workIdOf(t);
+            }
+            boolean autoFlow = p.autoTechnicianFlow() && !workId.isBlank();
+            boolean photos = p.uploadPhotos() && autoFlow;
+            if (p.autoTechnicianFlow() && !autoFlow) done.add("没取到救援任务号，自动技师流程和传照片已关闭");
+
+            // 5. 启动 GPS 任务
+            TaskStartRequest req = new TaskStartRequest();
+            req.setCaseId(caseId);
+            req.setWorkId(workId.isBlank() ? null : workId);
+            req.setSpeed(p.speedKmh());
+            req.setInterval(p.intervalSeconds());
+            req.setJisId(tech.jisId());
+            req.setJisName(tech.name());
+            req.setVehId(plan.vehId().isEmpty() ? null : plan.vehId());
+            req.setVehNo(str(plan.order().get("vehNo")));
+            req.setCompanyName(companyName.isEmpty() ? null : companyName);
+            req.setCompanyId(intOrNull(plan.order().get("caseFromOrgId")));
+            req.setEsbToken(tech.token());
+            req.setChannel("APP");
+            req.setAutoTechnicianFlow(autoFlow);
+            req.setUploadPhotos(photos);
+            req.setRescueType(intOrNull(plan.order().get("rescueType")));
+            req.setRescueCategoryName(str(plan.order().get("rescueCategoryName")));
+            req.setReportEnabled(false);
+            List<TaskService.RoutePoint> rp = new ArrayList<>();
+            for (AmapService.Point pt : points) rp.add(new TaskService.RoutePoint(pt.lon(), pt.lat()));
+            TaskService.StartResult started = taskService.start(req, rp);
+            done.add("已启动模拟任务 " + started.getTaskId() + "（终点：" + destAddress + "）");
+
+            int minutes = (int) Math.ceil(points.size() * (double) p.intervalSeconds() / 60);
+            return new Result(started.getTaskId(), workId, tech.name(), points.size(),
+                    Math.round(route.distanceMeters() / 100.0) / 10.0, minutes, randomDest, autoFlow, photos, done);
+        } catch (RuntimeException e) {
+            String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
+            throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);
+        }
+    }
+
+    // ── 小工具 ──────────────────────────────────────────────────
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> firstRescueTask(String caseId) {
+        ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
+        if (resp.getCode() != 200) return null;
+        List<Object> rows = RescueAgentTools.rowsOf(resp.getData());
+        return rows.isEmpty() || !(rows.get(0) instanceof Map<?, ?> m) ? null : (Map<String, Object>) m;
+    }
+
+    /** 与前端 fetchWorkId 同一套字段兜底 */
+    static String workIdOf(Map<String, Object> task) {
+        for (String k : List.of("rescueTaskId", "taskId", "workId", "id")) {
+            Object v = task.get(k);
+            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v);
+        }
+        return "";
+    }
+
+    static int statusOf(Map<String, Object> order) {
+        Integer s = intOrNull(order.get("caseStatus"));
+        return s == null ? -1 : s;
+    }
+
+    static AmapService.Point point(Object lon, Object lat) {
+        String x = str(lon);
+        String y = str(lat);
+        if (x.isEmpty() || y.isEmpty()) return null;
+        try {
+            double lo = Double.parseDouble(x);
+            double la = Double.parseDouble(y);
+            if (lo == 0 || la == 0) return null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return new AmapService.Point(x, y);
+    }
+
+    static Integer intOrNull(Object v) {
+        if (v instanceof Number n) return n.intValue();
+        if (v == null) return null;
+        try {
+            return Integer.valueOf(String.valueOf(v).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    static String str(Object v) {
+        return v == null ? "" : String.valueOf(v).trim();
+    }
+
+    private static <T> T unwrap(ApiResponse<T> resp, String what) {
+        if (resp == null) throw new IllegalStateException(what + "无响应");
+        if (resp.getCode() != 200) throw new IllegalStateException(what + "失败：" + resp.getMsg());
+        return resp.getData();
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+}

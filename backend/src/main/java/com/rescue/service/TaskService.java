@@ -356,7 +356,19 @@ public class TaskService {
         return result;
     }
 
-    
+    /**
+     * 还在跑（running / paused）的任务，按 caseId 或技师 jisId 找。平台一位技师同时只能有一个执行中任务，
+     * 一单也只允许一个活跃任务，自然语言控制在派单前用它挡掉注定失败的组合。
+     */
+    public List<String> activeTaskIds(String caseId, String jisId) {
+        return activeTasks.values().stream()
+                .filter(ctx -> ctx.getState() == TaskState.running || ctx.getState() == TaskState.paused)
+                .filter(ctx -> (caseId != null && caseId.equals(ctx.getEntity().getCaseId()))
+                        || (jisId != null && jisId.equals(ctx.getEntity().getJisId())))
+                .map(ctx -> ctx.getEntity().getTaskId())
+                .collect(Collectors.toList());
+    }
+
     public String getActiveWorkIdByCaseId(String caseId) {
         if (caseId == null || caseId.isBlank()) return null;
 

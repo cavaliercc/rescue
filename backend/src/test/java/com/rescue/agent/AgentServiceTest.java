@@ -22,11 +22,12 @@ class AgentServiceTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private LlmClient llm;
+    private final PendingActions pending = new PendingActions();
     /** 每次调模型时 messages 的快照（AgentService 会继续往同一个 list 里追加） */
     private final List<List<Map<String, Object>>> seen = new ArrayList<>();
 
     private AgentService service(int maxRounds, AgentTool... tools) {
-        return new AgentService(llm, new AgentToolRegistry(List.of(tools), mapper), mapper, maxRounds);
+        return new AgentService(llm, new AgentToolRegistry(List.of(tools), mapper), pending, mapper, maxRounds);
     }
 
     private static AgentTool tool(String name, java.util.function.Function<Map<String, Object>, Object> fn) {
@@ -84,7 +85,7 @@ class AgentServiceTest {
             return Map.of("caseStatusName", "已完成");
         }));
 
-        AgentService.Reply reply = svc.chat(ask("2611032700003 什么状态"));
+        AgentService.Reply reply = svc.chat(ask("2611032700003 什么状态"), "admin");
 
         assertEquals("订单已完成", reply.reply());
         assertEquals("2611032700003", got[0].get("caseId"));
@@ -109,7 +110,7 @@ class AgentServiceTest {
             throw new IllegalStateException("外部服务连接超时");
         }));
 
-        AgentService.Reply reply = svc.chat(ask("查一下"));
+        AgentService.Reply reply = svc.chat(ask("查一下"), "admin");
 
         assertEquals("平台连不上", reply.reply());
         assertFalse(reply.steps().get(0).ok());
@@ -132,10 +133,41 @@ class AgentServiceTest {
         answers(toolCallAnswer("c", "a", "{}"));
         AgentService svc = service(3, tool("a", args -> "x"));
 
-        AgentService.Reply reply = svc.chat(ask("循环"));
+        AgentService.Reply reply = svc.chat(ask("循环"), "admin");
 
         assertEquals(3, reply.steps().size());
         assertTrue(reply.reply().contains("轮数超过上限"));
+    }
+
+    @Test
+    void aWriteToolOnlyProposesAndRunsAfterTheOwnerConfirms() {
+        answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("请确认"));
+        int[] runs = {0};
+        AgentService svc = service(8, new AgentTool("simulate_order", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("模拟订单 1", "会调度胡伟", () -> ++runs[0])));
+
+        AgentService.Reply reply = svc.chat(ask("跑一下 1"), "admin");
+
+        assertEquals(0, runs[0], "对话里不执行");
+        assertEquals(1, reply.actions().size());
+        AgentService.Action action = reply.actions().get(0);
+        assertEquals("模拟订单 1", action.title());
+        String toolContent = String.valueOf(seen.get(1).get(3).get("content"));
+        assertTrue(toolContent.contains("awaiting_user_confirmation"));
+        assertTrue(toolContent.contains("会调度胡伟"));
+
+        assertThrows(AgentException.class, () -> pending.confirm(action.id(), "someone-else"));
+        assertEquals(1, pending.confirm(action.id(), "admin"));
+        assertEquals(1, runs[0]);
+        assertThrows(AgentException.class, () -> pending.confirm(action.id(), "admin"), "确认过的不能再执行");
+    }
+
+    @Test
+    void aCancelledActionCannotBeConfirmed() {
+        PendingActions.Pending p = pending.register("admin", "task_control",
+                new PendingActions.Proposal("停止任务", "x", () -> { throw new AssertionError("不该执行"); }));
+        pending.cancel(p.id(), "admin");
+        assertThrows(AgentException.class, () -> pending.confirm(p.id(), "admin"));
     }
 
     @Test

@@ -3,7 +3,10 @@ package com.rescue.agent;
 import com.rescue.dto.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,6 +30,8 @@ public class AgentController {
     private final AgentService agentService;
     private final AgentToolRegistry tools;
     private final LlmClient llm;
+    private final PendingActions pendingActions;
+    private final com.rescue.service.AmapService amap;
 
     /** 请求体 {@code {messages: [{role: user|assistant, content}]}}，最后一条是这次的提问 */
     @SuppressWarnings("unchecked")
@@ -38,13 +43,42 @@ public class AgentController {
             for (Object o : list) if (o instanceof Map<?, ?> m) messages.add((Map<String, Object>) m);
         }
         try {
-            return ApiResponse.ok(agentService.chat(messages));
+            return ApiResponse.ok(agentService.chat(messages, currentUser()));
         } catch (AgentException e) {
             return ApiResponse.fail(e.getMessage());
         } catch (RuntimeException e) {
             log.error("[agent] chat failed", e);
             return ApiResponse.fail("对话失败：" + e.getMessage());
         }
+    }
+
+    /** 用户点「确认执行」：真正执行之前对话里生成的写操作（模拟一单要 10~40 秒：路线规划 + 派单调度 + 启动） */
+    @PostMapping("/actions/{id}/confirm")
+    public ApiResponse<Object> confirm(@PathVariable String id) {
+        try {
+            return ApiResponse.ok(pendingActions.confirm(id, currentUser()));
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("[agent] action {} failed: {}", id, e.getMessage());
+            return ApiResponse.fail(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    @PostMapping("/actions/{id}/cancel")
+    public ApiResponse<Void> cancel(@PathVariable String id) {
+        try {
+            pendingActions.cancel(id, currentUser());
+            return ApiResponse.ok(null);
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
+    /** SecurityConfig 已保证 /api/agent/** 有登录用户 */
+    private static String currentUser() {
+        Authentication a = SecurityContextHolder.getContext().getAuthentication();
+        return a == null ? "" : a.getName();
     }
 
     /** 页面打开时看配置是否齐、有哪些工具（不回 key 和完整地址） */
@@ -56,6 +90,7 @@ public class AgentController {
         if (missing != null) out.put("missing", missing);
         out.put("model", llm.model());
         out.put("host", llm.host());
+        out.put("amapConfigured", amap.configured());
         List<Map<String, Object>> list = new ArrayList<>();
         for (AgentTool t : tools.all()) {
             Map<String, Object> m = new LinkedHashMap<>();

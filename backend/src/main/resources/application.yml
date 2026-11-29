@@ -67,6 +67,15 @@ agent:
     timeout-seconds: ${LLM_TIMEOUT_SECONDS:120}
     # HTTP_PROXY_* 是给 SOS 平台配的，大模型默认直连
     use-proxy: ${LLM_USE_PROXY:false}
+  # simulate_order 的默认值：未派单时派给哪家救援机构；车辆默认按技师绑定的在线车自动匹配，填了就固定用它
+  simulate:
+    rescue-org-id: ${AGENT_RESCUE_ORG_ID:1057}
+    veh-id: ${AGENT_VEH_ID:}
+    company-name: ${AGENT_COMPANY_NAME:}
+
+# 高德 Web 服务 key（与前端 VITE_AMAP_SERVICE_KEY 同一个），后端规划模拟路线用
+amap:
+  service-key: ${AMAP_SERVICE_KEY:}
 
 http:
   proxy:

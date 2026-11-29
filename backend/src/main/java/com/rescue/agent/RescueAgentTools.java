@@ -18,7 +18,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 第一阶段的工具：全部只读。直接调现有 controller / service 的 Java 方法（不绕 HTTP），
+ * 给大模型的工具。只读的直接执行；写操作（{@code write=true}）的 handler 只做预检并返回
+ * {@link PendingActions.Proposal}，用户在页面上确认后才执行。
+ * 只读工具直接调现有 controller / service 的 Java 方法（不绕 HTTP），
  * 所以坐席 token 的自动补齐、401 重登、手动令牌这些逻辑和页面上一模一样。
  * 返回值都先 {@link #compact} 去掉空字段，省模型的上下文。
  */
@@ -43,6 +45,7 @@ public class RescueAgentTools {
     private final ReportController reports;
     private final ProblemReportCfgController reportCfg;
     private final ReportSimulationService reportSimulation;
+    private final OrderSimulation simulation;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -51,6 +54,7 @@ public class RescueAgentTools {
                             ReportController reports,
                             ProblemReportCfgController reportCfg,
                             ReportSimulationService reportSimulation,
+                            OrderSimulation simulation,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -58,6 +62,7 @@ public class RescueAgentTools {
         this.reports = reports;
         this.reportCfg = reportCfg;
         this.reportSimulation = reportSimulation;
+        this.simulation = simulation;
         this.mapper = mapper;
     }
 
@@ -185,7 +190,80 @@ public class RescueAgentTools {
                         Math.max(1, intArg(args, "page", 1)),
                         Math.min(50, Math.max(1, intArg(args, "limit", 20)))))));
 
+        // ── 写操作：先预检，确认后执行 ─────────────────────────────
+
+        Map<String, Object> simProps = new LinkedHashMap<>();
+        simProps.put("caseId", str("订单号 caseId"));
+        simProps.put("tech", enumOf("技师：hu=胡伟，chen=陈123456；不填自动挑空闲的。订单已调度给某位技师时只能用他", "hu", "chen"));
+        simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
+        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
+        simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
+        simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
+        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
+        simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
+        list.add(new AgentTool("simulate_order",
+                "给一单跑完整的 GPS 模拟（写操作，需用户确认）：按需派单给救援机构、调度技师（救援项目保持订单原项目）、"
+                        + "规划驾车路线（没有目的地就随机一个终点，只用于轨迹）、启动模拟任务并自动走技师流程。"
+                        + "调用后只做预检并返回待确认说明，用户确认后才执行。",
+                schema(simProps, "caseId"), true,
+                args -> {
+                    OrderSimulation.Params params = new OrderSimulation.Params(
+                            requireStr(args, "caseId"),
+                            strArg(args, "tech", null),
+                            args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
+                            clamp(numArg(args, "speedKmh", 60), 10, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                            boolArg(args, "autoTechnicianFlow", true),
+                            boolArg(args, "uploadPhotos", true),
+                            20);
+                    OrderSimulation.Plan plan = simulation.plan(params);
+                    return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
+                            () -> simulation.run(params));
+                }));
+
+        list.add(new AgentTool("task_control",
+                "暂停 / 继续 / 停止一个 GPS 模拟任务（写操作，需用户确认）。停止后不能继续。",
+                schema(Map.of(
+                        "taskId", str("任务号 TASK_xxx 或 workId"),
+                        "action", enumOf("pause 暂停，resume 继续，stop 停止", "pause", "resume", "stop")),
+                        "taskId", "action"), true,
+                args -> {
+                    String id = requireStr(args, "taskId");
+                    String action = requireStr(args, "action");
+                    TaskService.TaskStatus st = taskService.getStatus(id);
+                    String state = String.valueOf(st.getState());
+                    String verb = switch (action) {
+                        case "pause" -> "暂停";
+                        case "resume" -> "继续";
+                        case "stop" -> "停止";
+                        default -> throw new IllegalArgumentException("action 只能是 pause / resume / stop");
+                    };
+                    boolean ok = switch (action) {
+                        case "pause" -> "running".equals(state);
+                        case "resume" -> "paused".equals(state);
+                        default -> "running".equals(state) || "paused".equals(state);
+                    };
+                    if (!ok) throw new IllegalStateException("任务 " + st.getTaskId() + " 当前是 " + state + "，不能" + verb);
+                    String summary = verb + "任务 " + st.getTaskId() + "（订单 " + st.getCaseId() + "，进度 " + st.getProgress()
+                            + "%，签收/到达/开始/完成：" + mark(st.isSigned()) + mark(st.isArrived()) + mark(st.isStarted())
+                            + mark(st.isCompleted()) + "）" + ("stop".equals(action) ? "。停止后不能继续，平台订单停在当前状态" : "");
+                    String taskId = st.getTaskId();
+                    return new PendingActions.Proposal(verb + "任务 " + taskId, summary, () -> {
+                        switch (action) {
+                            case "pause" -> taskService.pause(taskId);
+                            case "resume" -> taskService.resume(taskId);
+                            default -> taskService.stop(taskId);
+                        }
+                        return pick(mapper.convertValue(taskService.getStatus(taskId), Map.class), TASK_FIELDS);
+                    });
+                }));
+
         return list;
+    }
+
+    private static String mark(boolean b) {
+        return b ? "✓" : "·";
     }
 
     // ── 参数 / 结果小工具 ─────────────────────────────────────────
@@ -204,6 +282,46 @@ public class RescueAgentTools {
 
     static Map<String, Object> integer(String desc) {
         return Map.of("type", "integer", "description", desc);
+    }
+
+    static Map<String, Object> number(String desc) {
+        return Map.of("type", "number", "description", desc);
+    }
+
+    static Map<String, Object> bool(String desc) {
+        return Map.of("type", "boolean", "description", desc);
+    }
+
+    static Map<String, Object> enumOf(String desc, String... values) {
+        return Map.of("type", "string", "description", desc, "enum", List.of(values));
+    }
+
+    static double numArg(Map<String, Object> args, String key, double dft) {
+        Object v = args.get(key);
+        if (v instanceof Number n) return n.doubleValue();
+        if (v != null) {
+            try {
+                return Double.parseDouble(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // 按默认值走
+            }
+        }
+        return dft;
+    }
+
+    static boolean boolArg(Map<String, Object> args, String key, boolean dft) {
+        Object v = args.get(key);
+        if (v instanceof Boolean b) return b;
+        if (v != null) {
+            String s = String.valueOf(v).trim();
+            if ("true".equalsIgnoreCase(s)) return true;
+            if ("false".equalsIgnoreCase(s)) return false;
+        }
+        return dft;
+    }
+
+    static double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
     }
 
     /** controller 的 ApiResponse 拆壳：非 200 抛异常，消息就是平台/后端给的中文原因 */

@@ -250,10 +250,10 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 
 ### 自然语言控制（AgentChatView `/agent` + `com.rescue.agent`）
 
-用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。**第一阶段只有只读工具**；
-写操作（建单 / 派单 / 启动模拟 / 暂停停止 / 报备）是第二阶段，计划做成「意图级组合工具」并在执行前要用户确认——
+用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。工具是**意图级**的——
 不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
-技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。
+技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。写操作一律**先预检、用户确认后才执行**。
+还没做：建单、报备、批量多单（多技师分波次）。
 
 - **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
   `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
@@ -264,13 +264,38 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   只收这两种角色的纯文本（丢掉 system 等）、最多 20 条、最后一条必须是 user。工具调用的中间消息只活在这一轮里，
   执行过的工具以 `steps`（名字 / 参数 / 成败 / 结果预览 / 耗时）回给页面折叠展示。单个工具结果喂给模型前截到 8000 字符。
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
-  `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
-  `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`。结果先 `compact` 去空字段。
+  只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
+  `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
+  写 `simulate_order` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
-- **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`（`write=true` 的要等确认机制做完再加），
-  同时更新 `AgentService.SYSTEM_PROMPT` 里「你现在只有查询类工具」那段。
+- **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
+  把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
+  回复里的 `actions` 让页面渲染「确认执行 / 取消」。`POST /api/agent/actions/{id}/confirm|cancel` 取出即移除（重复点不会执行两次），
+  执行失败不保留、要重来就再问一次。确认 / 取消后页面追加一条「【已执行】/【执行失败】/【已取消】…」的 assistant 消息，
+  随历史回传，模型据此知道到底执行了没有。
+- **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
+  只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
+  要有救援坐标、该单和该技师都不能已有活跃任务（`TaskService.activeTaskIds`）；**已调度的单只能用派单技师**
+  （`dispatchJisId` 对不上 hu/chen 任何一位就拒，指定别人也拒）；未调度的单用指定技师，没指定挑第一位空闲的；
+  车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
+  已派单的单属于订单的 `caseToOrgId`（列表里很多单派给了 3317 / 5610 等别家），查车按它；它不是默认机构 1057
+  （hu / chen 都在 1057 下）时确认说明里加一条 ⚠ 提示——平台会不会因此拒调度**未验证**，所以只提示不拦。
+  `run()` 重新预检后按 **随机终点（无目的地时）→ 路线规划 + 重采样 → 技师现登录 → agentAssign(<10) → supplierDispatch(<22，
+  `realRescueCategory`=订单原项目) → 取 workId（调度后最多等 3×1.5 s）→ `taskService.start`** 执行；路线在动平台之前算好，
+  规划失败订单不动。中途失败的报错会带上已完成的步骤。没取到 workId 就关掉自动技师流程和传照片。
+  ⚠️ 技师身份按 key 缓存（acctId 稳定），预检**不重新登录**——同一设备再登录可能挤掉该技师正在跑的任务的 token；
+  只在第一次（重启后）和 `run()`（技师已确认空闲）时登录。
+- **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
+  算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
+  坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。
+- **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
+  同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
 - **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；
   `task_status` / `platform_status` / `query_order`（2611032700003 → 36）/ `list_orders` / `list_customers` 都返回真实数据。
+  `simulate_order` 预检（未确认）：36 / 25 被拒；2611262700011（未派单搭电无目的地）→ 派单 1057 + 调度胡伟 + 自动匹配车 879 + 随机终点；
+  2611242700006（已调度胡伟）→ 不再调度，指定 chen 被拒。`task_control` 确认链路（假单号任务，间隔 120 s，0 次上报）：
+  确认后 paused、重复确认被拒、未登录确认 401。高德：5 km 目标 → 实际 4.96 km、107 点按 500 m 重采样成 11 点。
+  **尚未在真实订单上点过确认跑完整模拟**。
 
 ### RescueCase Status Codes
 
@@ -283,7 +308,9 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 | `10` | 已派单，等待救援 |
 | `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
 | `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
+| `25` | 救援中（2026-11-29 在订单列表里看到） |
 | `36` | 已完成 |
+| `38` | 空驶（2026-11-29 在订单列表里看到） |
 | `40` | 已取消 |
 
 **Unverified**: the supplier/technician intermediate steps (供应商签收 / 已调度技师 / 技师签收 / 到达 / 开始)

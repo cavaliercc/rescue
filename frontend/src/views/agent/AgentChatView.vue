@@ -16,7 +16,7 @@
               <div v-for="t in config.tools" :key="t.name"><b>{{ t.name }}</b>　{{ t.description }}</div>
             </div>
           </template>
-          <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（只读）</span>
+          <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（{{ writeToolCount }} 个需确认）</span>
         </el-tooltip>
         <el-button size="small" :disabled="sending || !turns.length" @click="clearChat">清空对话</el-button>
       </div>
@@ -27,19 +27,36 @@
       type="warning" :closable="false" show-icon
       :title="`在服务器 .env 里填 ${config.missing} 后重启后端即可使用（OpenAI 兼容协议，模型需支持 function calling）`"
     />
+    <el-alert
+      v-if="config && config.amapConfigured === false"
+      type="warning" :closable="false" show-icon
+      title="后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），跑模拟时规划不了路线"
+    />
     <el-alert v-if="configError" type="error" :closable="false" show-icon :title="configError" />
 
     <div ref="listEl" class="ag-list rc-card">
       <div v-if="!turns.length" class="ag-empty">
-        <div class="ag-empty-title">用一句话查订单、任务和报备</div>
-        <div class="ag-empty-sub">当前只有查询能力；建单、派单、启动模拟会在下一阶段加入（执行前会先让你确认）。</div>
+        <div class="ag-empty-title">用一句话查订单、跑模拟、控制任务</div>
+        <div class="ag-empty-sub">派单、调度、启动 / 暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。建单和报备暂不支持。</div>
         <div class="ag-examples">
-          <button v-for="ex in EXAMPLES" :key="ex" type="button" class="ag-example" @click="useExample(ex)">{{ ex }}</button>
+          <button v-for="ex in EXAMPLES" :key="ex.text" type="button" class="ag-example" @click="useExample(ex)">{{ ex.text }}</button>
         </div>
       </div>
 
       <div v-for="(t, i) in turns" :key="i" class="ag-turn" :class="`ag-turn--${t.role}`">
-        <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error }">{{ t.content }}</div>
+        <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error, 'ag-bubble--note': t.note }">{{ t.content }}</div>
+        <div v-for="a in t.actions || []" :key="a.id" class="ag-action" :class="`ag-action--${a.state}`">
+          <div class="ag-action-head">
+            <span class="ag-action-title">{{ a.title }}</span>
+            <span class="rc-badge" :class="ACTION_BADGE[a.state]">{{ ACTION_LABEL[a.state] }}</span>
+          </div>
+          <div class="ag-action-summary">{{ a.summary }}</div>
+          <div v-if="a.state === 'pending' || a.state === 'running'" class="ag-action-btns">
+            <el-button size="small" type="primary" :loading="a.state === 'running'" @click="confirmAction(a)">确认执行</el-button>
+            <el-button size="small" :disabled="a.state === 'running'" @click="cancelAction(a)">取消</el-button>
+            <span v-if="a.state === 'running'" class="ag-action-hint">执行中：规划路线、派单调度、启动任务，可能要几十秒…</span>
+          </div>
+        </div>
         <el-collapse v-if="t.steps?.length" class="ag-steps">
           <el-collapse-item :name="i">
             <template #title>
@@ -76,26 +93,45 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { agentApi, AgentAuthError, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
+import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
+
+type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+
+interface ActionView extends AgentAction {
+  state: ActionState
+}
 
 interface Turn {
   role: 'user' | 'assistant'
   content: string
   steps?: AgentStep[]
+  actions?: ActionView[]
   /** 本地失败提示，不回传给模型 */
   error?: boolean
+  /** 确认 / 取消后追加的结果说明（会回传给模型，让它知道执行了没有） */
+  note?: boolean
+}
+
+const ACTION_LABEL: Record<ActionState, string> = {
+  pending: '待确认', running: '执行中', done: '已执行', failed: '执行失败', cancelled: '已取消',
+}
+const ACTION_BADGE: Record<ActionState, string> = {
+  pending: 'rc-badge--paused', running: 'rc-badge--running', done: 'rc-badge--running',
+  failed: 'rc-badge--danger', cancelled: 'rc-badge--idle',
 }
 
 const STORAGE_KEY = 'agentChat'
+/** send=false 的只填进输入框，等用户补上订单号 */
 const EXAMPLES = [
-  '平台现在连得通吗？',
-  '今天建了哪些订单？',
-  '2611032700003 现在什么状态，派给谁了？',
-  '现在有哪些模拟任务在跑？',
-  '客户 1069 故障单能报哪些报备场景？',
+  { text: '平台现在连得通吗？', send: true },
+  { text: '今天建了哪些订单？', send: true },
+  { text: '现在有哪些模拟任务在跑？', send: true },
+  { text: '用胡伟把订单 跑一遍模拟', send: false },
+  { text: '暂停任务 ', send: false },
+  { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]
 
 const router = useRouter()
@@ -106,11 +142,17 @@ const turns = ref<Turn[]>(loadTurns())
 const draft = ref('')
 const sending = ref(false)
 const listEl = ref<HTMLElement | null>(null)
+const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)
 
 function loadTurns(): Turn[] {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-    return Array.isArray(raw) ? raw : []
+    if (!Array.isArray(raw)) return []
+    // 刷新时正在执行的，结果已经拿不到了，标成失败让人去任务大盘核对
+    for (const t of raw as Turn[]) {
+      for (const a of t.actions || []) if (a.state === 'running') a.state = 'failed'
+    }
+    return raw
   } catch {
     return []
   }
@@ -142,9 +184,49 @@ async function loadConfig() {
   }
 }
 
-function useExample(ex: string) {
-  draft.value = ex
-  send()
+function useExample(ex: { text: string; send: boolean }) {
+  draft.value = ex.text
+  if (ex.send) send()
+}
+
+/** 执行结果压成一两行：模拟一单回 done 步骤列表，任务控制回任务状态 */
+function describeResult(r: unknown): string {
+  if (r && typeof r === 'object') {
+    const o = r as Record<string, any>
+    if (Array.isArray(o.done)) {
+      const tail = o.estimatedMinutes ? `\n预计约 ${o.estimatedMinutes} 分钟跑完，可以问我「${o.taskId} 进度怎样」。` : ''
+      return o.done.join('\n') + tail
+    }
+    if (o.state) return `任务 ${o.taskId ?? ''} 当前状态 ${o.state}，进度 ${o.progress ?? 0}%`
+  }
+  return typeof r === 'string' ? r : JSON.stringify(r)
+}
+
+async function confirmAction(a: ActionView) {
+  if (a.state !== 'pending') return
+  a.state = 'running'
+  try {
+    const res = await agentApi.confirm(a.id)
+    a.state = 'done'
+    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}` })
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    a.state = 'failed'
+    turns.value.push({ role: 'assistant', note: true, content: `【执行失败】${a.title}\n${(e as Error).message}` })
+  }
+  scrollToBottom()
+}
+
+async function cancelAction(a: ActionView) {
+  if (a.state !== 'pending') return
+  a.state = 'cancelled'
+  turns.value.push({ role: 'assistant', note: true, content: `【已取消】${a.title}` })
+  try {
+    await agentApi.cancel(a.id)
+  } catch {
+    // 后端那条可能已过期，前端已经标成取消，不再提示
+  }
+  scrollToBottom()
 }
 
 function onEnter(e: Event | KeyboardEvent) {
@@ -167,7 +249,12 @@ async function send() {
     .map((t) => ({ role: t.role, content: t.content }))
   try {
     const res = await agentApi.chat(history)
-    turns.value.push({ role: 'assistant', content: res.reply || '（模型没有给出文字答复）', steps: res.steps })
+    turns.value.push({
+      role: 'assistant',
+      content: res.reply || '（模型没有给出文字答复）',
+      steps: res.steps,
+      actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' as ActionState })),
+    })
   } catch (e) {
     if (e instanceof AgentAuthError) return onAuthLost()
     turns.value.push({ role: 'assistant', content: (e as Error).message, error: true })
@@ -215,6 +302,22 @@ onMounted(() => {
 }
 .ag-turn--user .ag-bubble { background: var(--rc-primary); border-color: var(--rc-primary); color: #fff; }
 .ag-bubble--error { background: var(--rc-danger-soft); border-color: var(--rc-danger); color: var(--rc-danger); }
+.ag-bubble--note { border-style: dashed; font-size: 13px; color: var(--rc-text-2); }
+
+.ag-action {
+  min-width: 320px; border: 1px solid var(--rc-border); border-left: 3px solid var(--rc-warning);
+  border-radius: var(--rc-radius-sm); padding: 10px 12px; background: var(--rc-surface);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.ag-action--running { border-left-color: var(--rc-primary); }
+.ag-action--done { border-left-color: var(--rc-success); }
+.ag-action--failed { border-left-color: var(--rc-danger); }
+.ag-action--cancelled { border-left-color: var(--rc-border); opacity: 0.7; }
+.ag-action-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ag-action-title { font-weight: 700; font-size: 14px; color: var(--rc-text); }
+.ag-action-summary { white-space: pre-wrap; font-size: 13px; line-height: 1.65; color: var(--rc-text-2); }
+.ag-action-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-action-hint { font-size: 12px; color: var(--rc-text-3); }
 .ag-thinking { display: inline-flex; align-items: center; gap: 10px; color: var(--rc-text-2); }
 
 .ag-steps { width: 100%; min-width: 320px; border: none; }
@@ -238,6 +341,6 @@ onMounted(() => {
 
 @media (max-width: 768px) {
   .ag-turn { max-width: 100%; }
-  .ag-steps { min-width: 0; }
+  .ag-steps, .ag-action { min-width: 0; }
 }
 </style>

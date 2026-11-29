@@ -42,36 +42,45 @@ public class AgentService {
             规则：
             - 只用工具查到的数据回答，查不到就直说，不要编造订单号、状态或数字。
             - 工具返回 error 时，把原因转述给用户；遇到超时 / 连不上，先调 platform_status 看网络。
-            - 你现在只有查询类工具，不能建单、派单、启动或停止任务；用户要求这类操作时，说明目前还不支持，并告诉他在哪个页面手动做
-              （建单：订单发起 / 多订单发起；跑模拟：单任务模拟 / 多订单发起的「模拟选中」；暂停停止：任务监控大盘）。
+            - 写操作（simulate_order 跑模拟、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
+              status=awaiting_user_confirmation 和一段说明，页面会给用户显示「确认执行」按钮。你要把说明里的要点
+              （会派单/调度谁、路线、是否自动走技师流程）简要告诉用户，请他点确认；不要说「已执行」，也不要为同一件事重复调用。
+              预检返回 error（如订单已完成、技师正忙）就转述原因，不要换参数硬试。
+            - 对话里以「【已执行】」「【已取消】」「【执行失败】」开头的是用户确认/取消后系统追加的结果，以它为准。
+            - 用户没说用哪位技师时不要追问，simulate_order 会自动挑空闲的；没说速度、间隔等参数就用默认值。
+            - 还不支持建单和报备；用户要求时说明目前不支持，并告诉他在哪个页面手动做（建单：订单发起 / 多订单发起；报备：新增报备）。
             """;
 
     private final LlmClient llm;
     private final AgentToolRegistry tools;
+    private final PendingActions pendingActions;
     private final ObjectMapper mapper;
     private final int maxRounds;
 
-    public AgentService(LlmClient llm, AgentToolRegistry tools, ObjectMapper mapper,
+    public AgentService(LlmClient llm, AgentToolRegistry tools, PendingActions pendingActions, ObjectMapper mapper,
                         @Value("${agent.max-rounds:8}") int maxRounds) {
         this.llm = llm;
         this.tools = tools;
+        this.pendingActions = pendingActions;
         this.mapper = mapper;
         this.maxRounds = Math.max(1, maxRounds);
     }
 
-    public Reply chat(List<Map<String, Object>> history) {
+    /** {@code owner}：当前登录用户名，待确认的写操作只能由他本人确认 */
+    public Reply chat(List<Map<String, Object>> history, String owner) {
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(msg("system", SYSTEM_PROMPT.formatted(
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）")))));
         messages.addAll(sanitize(history));
 
         List<Step> steps = new ArrayList<>();
+        List<Action> actions = new ArrayList<>();
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
             Map<String, Object> answer = llm.chat(messages, toolDefs);
             List<Map<String, Object>> calls = toolCalls(answer);
             if (calls.isEmpty()) {
-                return new Reply(text(answer.get("content")), steps);
+                return new Reply(text(answer.get("content")), steps, actions);
             }
             messages.add(assistantWithCalls(answer, calls));
             for (Map<String, Object> call : calls) {
@@ -82,7 +91,18 @@ public class AgentService {
                 AgentToolRegistry.Result r = tools.invoke(name, args);
                 long took = System.currentTimeMillis() - start;
                 log.info("[agent] tool={} ok={} took={}ms args={}", name, r.ok(), took, args);
-                String json = toJson(r.payload());
+                Object payload = r.payload();
+                if (r.ok() && r.data() instanceof PendingActions.Proposal proposal) {
+                    PendingActions.Pending p = pendingActions.register(owner, name, proposal);
+                    actions.add(new Action(p.id(), name, proposal.title(), proposal.summary()));
+                    Map<String, Object> waiting = new LinkedHashMap<>();
+                    waiting.put("status", "awaiting_user_confirmation");
+                    waiting.put("title", proposal.title());
+                    waiting.put("summary", proposal.summary());
+                    waiting.put("note", "已生成待确认操作，用户在页面上点「确认执行」后才会执行，现在还没有执行");
+                    payload = waiting;
+                }
+                String json = toJson(payload);
                 steps.add(new Step(name, args, r.ok(), r.error(), truncate(json, MAX_PREVIEW_CHARS), took));
 
                 Map<String, Object> toolMsg = new LinkedHashMap<>();
@@ -92,7 +112,7 @@ public class AgentService {
                 messages.add(toolMsg);
             }
         }
-        return new Reply("工具调用轮数超过上限（" + maxRounds + " 轮），已停止。可以把问题拆小一点再问。", steps);
+        return new Reply("工具调用轮数超过上限（" + maxRounds + " 轮），已停止。可以把问题拆小一点再问。", steps, actions);
     }
 
     /** 只收 user / assistant 的纯文本，截掉过长的单条和过早的历史；最后一条必须是 user */
@@ -158,7 +178,11 @@ public class AgentService {
         return s.substring(0, max) + "…（已截断，原长 " + s.length() + " 字符）";
     }
 
-    public record Reply(String reply, List<Step> steps) {
+    public record Reply(String reply, List<Step> steps, List<Action> actions) {
+    }
+
+    /** 这一轮生成的待确认写操作，前端渲染成「确认执行 / 取消」 */
+    public record Action(String id, String tool, String title, String summary) {
     }
 
     /** 这一轮里执行过的一次工具调用，前端折叠展示 */
