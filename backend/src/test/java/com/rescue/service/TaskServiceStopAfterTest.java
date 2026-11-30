@@ -171,6 +171,22 @@ class TaskServiceStopAfterTest {
     }
 
     @Test
+    void aStageHookRunsOnceWhenThatStepSucceedsAndRightAwayIfItAlreadyHas() throws Exception {
+        String id = start(null, 8);
+        java.util.List<String> fired = new java.util.concurrent.CopyOnWriteArrayList<>();
+        service.onStage(id, "signed", () -> { fired.add("signed"); return "ok-signed"; }); // 签收在 start() 里已经做完
+        service.onStage(id, "arrived", () -> { fired.add("arrived"); return "已提交"; });
+        assertTrue(service.getStatus(id).getStageNote() != null);
+
+        runAllTicks();
+        for (int i = 0; i < 50 && fired.size() < 2; i++) Thread.sleep(20);
+
+        assertEquals(java.util.List.of("signed", "arrived"), fired, "每个钩子只跑一次");
+        for (int i = 0; i < 50 && !String.valueOf(service.getStatus(id).getStageNote()).contains("已提交"); i++) Thread.sleep(20);
+        assertEquals("到达后：已提交", service.getStatus(id).getStageNote());
+    }
+
+    @Test
     void unknownStopValuesMeanRunToTheEnd() {
         assertEquals(null, TaskService.normalizeStopAfter("completed"));
         assertEquals(null, TaskService.normalizeStopAfter("乱写"));

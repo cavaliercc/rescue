@@ -80,6 +80,8 @@ export interface TaskStatus {
   stopAfter?: string | null
   /** 最近一次技师步骤失败的原因（平台原话） */
   flowError?: string | null
+  /** 步骤钩子（如 AI助手「到达时报备」）的状态 / 结果 */
+  stageNote?: string | null
   reportEnabled?: boolean
   reportMessage?: string
   reportDone?: boolean

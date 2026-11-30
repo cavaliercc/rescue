@@ -24,6 +24,7 @@
         <span v-if="status.photoMessage" class="tp-photo">{{ status.photoMessage }}</span>
       </div>
       <div v-if="status.flowError" class="tp-error">技师步骤失败：{{ status.flowError }}</div>
+      <div v-if="status.stageNote" class="tp-note" :class="{ 'tp-error': status.stageNote.includes('失败') }">报备：{{ status.stageNote }}</div>
       <div v-if="status.lastReportSuccess === false && status.lastReportMsg" class="tp-error">
         最近一次上报失败：{{ status.lastReportMsg }}
       </div>
