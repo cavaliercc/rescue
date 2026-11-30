@@ -56,5 +56,10 @@ class TechBusyTest {
         verify(orders, never()).queryRescueTaskListByCaseId("C");
         assertEquals("A", busy.blockingFor("102", 14).get(0).caseId());
         assertTrue(busy.blockingFor("101", 14).isEmpty());
+
+        // 缓存之后 A 被空驶了：预检现查确认，不能拿旧缓存误拒
+        when(orders.queryRescueTaskListByCaseId("A")).thenReturn(ApiResponse.ok(Map.of("list", List.of(
+                Map.of("taskId", "WA", "taskStatus", 38, "dispatchJisId", "102")))));
+        assertTrue(busy.blockingFor("102", 14).isEmpty(), "被占的结论要现查确认");
     }
 }
