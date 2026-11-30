@@ -72,6 +72,9 @@ agent:
     rescue-org-id: ${AGENT_RESCUE_ORG_ID:1057}
     veh-id: ${AGENT_VEH_ID:}
     company-name: ${AGENT_COMPANY_NAME:}
+  # create_orders 没说来源机构（客户）时用哪家，与多订单发起页平时填的一致
+  create:
+    case-from-org-id: ${AGENT_CASE_FROM_ORG_ID:1069}
 
 # 高德 Web 服务 key（与前端 VITE_AMAP_SERVICE_KEY 同一个），后端规划模拟路线用
 amap:

@@ -253,7 +253,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。工具是**意图级**的——
 不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
 技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。写操作一律**先预检、用户确认后才执行**。
-还没做：建单、报备、批量多单（多技师分波次）。
+还没做：报备、批量多单（多技师分波次）。
 
 - **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
   `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  写 `simulate_order` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  写 `create_orders` `simulate_order` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -285,6 +285,15 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   规划失败订单不动。中途失败的报错会带上已完成的步骤。没取到 workId 就关掉自动技师流程和传照片。
   ⚠️ 技师身份按 key 缓存（acctId 稳定），预检**不重新登录**——同一设备再登录可能挤掉该技师正在跑的任务的 token；
   只在第一次（重启后）和 `run()`（技师已确认空闲）时登录。
+- **`create_orders`**（`OrderCreation`）= 多订单发起 `buildRow` + `bodyOf` + `submitAll` 的服务端版。`plan()` 不碰平台：
+  `AmapService.district` 按名字找地市（省级只认直辖市，说「江苏」会让用户说到地市）→ 中心 `spreadKm`（默认 10）内
+  `randomPoint` 撒点 + `regeoDetail` 拿地址 / adcode（最多 4 次）→ 拖吊类（`OrderMock.CATEGORIES_NEED_DEST`，与
+  `constants/rescue.ts` 一致）按 `mileageKm` ±10% 走 `pickDestination` → 随机车牌（前缀按撒点的省 / 市推）/ 车主 / 电话。
+  确认卡逐行列出，**`run()` 提交的就是这几行**，不重新生成。请求体与 `bodyOf` 逐字段一致；坐席 token 用 `getCachedToken()`，
+  回 token 类错误时强刷一次；回「…未开通…」就停（同批后面必然一样失败）。一次 ≤ 10 单；来源机构默认
+  `agent.create.case-from-org-id` ← `AGENT_CASE_FROM_ORG_ID`（1069）；故障描述按项目给默认（`defaultDesc`）。
+  随机车主 / 车牌表和救援项目字典在 `OrderMock`，是 `utils/mock.ts` / `constants/rescue.ts` 的照抄，两边改动要同步。
+  「建完再模拟」靠确认后的「【已执行】…订单号」随历史回传，模型下一轮再对单号调 `simulate_order`。
 - **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
   算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
   坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。
@@ -296,6 +305,9 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   2611242700006（已调度胡伟）→ 不再调度，指定 chen 被拒。`task_control` 确认链路（假单号任务，间隔 120 s，0 次上报）：
   确认后 paused、重复确认被拒、未登录确认 401。高德：5 km 目标 → 实际 4.96 km、107 点按 500 m 重采样成 11 点。
   **尚未在真实订单上点过确认跑完整模拟**。
+  `create_orders`（2026-11-30，grok-4.7 + 真实高德 + 真实平台）：南京 2 单搭电 / 苏州 1 单拖车 10 km（实际 9.7 km）/
+  杭州 20 单（模型拆成两批 10 单）预览正确；确认建了 **2611302700004**（南京搭电，1069），平台上未派单、地址坐标与预览一致，
+  重复确认被拒；接着说「把它跑一遍模拟」能拿到单号出模拟确认卡（未确认，已取消）。
   真实大模型（2026-11-29，本机 `cli-proxy-api` :8317 + `grok-4.7`，每轮 2~8 s）：查连通 / 查单 / 按日期筛未派单都选对工具；
   模拟已完成单被预检拒并如实转述；「改成陈来跑，间隔 20 秒」能沿用上一轮的单号重新出确认卡；「建 3 单」直说不支持；
   停全部任务前先查 `task_status`。容器里访问宿主机服务用 `host.docker.internal`（compose 已加 `extra_hosts: host-gateway`）。

@@ -46,6 +46,7 @@ public class RescueAgentTools {
     private final ProblemReportCfgController reportCfg;
     private final ReportSimulationService reportSimulation;
     private final OrderSimulation simulation;
+    private final OrderCreation creation;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -55,6 +56,7 @@ public class RescueAgentTools {
                             ProblemReportCfgController reportCfg,
                             ReportSimulationService reportSimulation,
                             OrderSimulation simulation,
+                            OrderCreation creation,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -63,6 +65,7 @@ public class RescueAgentTools {
         this.reportCfg = reportCfg;
         this.reportSimulation = reportSimulation;
         this.simulation = simulation;
+        this.creation = creation;
         this.mapper = mapper;
     }
 
@@ -257,6 +260,39 @@ public class RescueAgentTools {
                         }
                         return pick(mapper.convertValue(taskService.getStatus(taskId), Map.class), TASK_FIELDS);
                     });
+                }));
+
+        Map<String, Object> createProps = new LinkedHashMap<>();
+        createProps.put("city", str("地市名，如 南京 / 苏州 / 杭州；直辖市也行。省份不行"));
+        createProps.put("count", integer("建几单，1~" + OrderCreation.MAX_COUNT + "，默认 1"));
+        createProps.put("rescueCategory", integer("救援项目编号（也可传名称）：1 拖车，2 换胎，3 搭电，8 送油，4 困境救援，"
+                + "16 充气，23 新能源车充电 … 默认 1 拖车"));
+        createProps.put("rescueType", integer("0 事故，1 故障，默认 1"));
+        createProps.put("caseFromOrgId", integer("订单来源机构（客户）编号，不说就用默认来源"));
+        createProps.put("withDestination", bool("是否带目的地；不传按项目决定（拖车/吊车/牵引类带，搭电/换胎等不带）"));
+        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 15"));
+        createProps.put("spreadKm", number("救援地址在地市中心多少 km 内随机，默认 10"));
+        createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
+        list.add(new AgentTool("create_orders",
+                "在平台上新建测试订单（写操作，需用户确认）：在指定地市随机生成真实地址，拖吊类按里程生成目的地，"
+                        + "车牌/车主/电话随机。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。",
+                schema(createProps, "city"), true,
+                args -> {
+                    Object rawCategory = args.get("rescueCategory");
+                    Integer category = rawCategory == null ? Integer.valueOf(1) : OrderMock.categoryOf(rawCategory);
+                    if (category == null) throw new IllegalArgumentException("不认识的救援项目「" + rawCategory + "」");
+                    OrderCreation.Params params = new OrderCreation.Params(
+                            requireStr(args, "city"),
+                            intArg(args, "count", 1),
+                            intArg(args, "rescueType", 1),
+                            category,
+                            args.get("caseFromOrgId") == null ? null : intArg(args, "caseFromOrgId", 0),
+                            args.get("withDestination") == null ? null : boolArg(args, "withDestination", true),
+                            clamp(numArg(args, "mileageKm", 15), 1, 100),
+                            clamp(numArg(args, "spreadKm", 10), 1, 30),
+                            strArg(args, "malfunctionDesc", null));
+                    OrderCreation.Plan plan = creation.plan(params);
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
                 }));
 
         return list;

@@ -129,6 +129,7 @@ const EXAMPLES = [
   { text: '平台现在连得通吗？', send: true },
   { text: '今天建了哪些订单？', send: true },
   { text: '现在有哪些模拟任务在跑？', send: true },
+  { text: '在南京建 2 单搭电', send: true },
   { text: '用胡伟把订单 跑一遍模拟', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },

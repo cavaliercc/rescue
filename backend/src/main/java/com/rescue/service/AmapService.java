@@ -68,6 +68,17 @@ public class AmapService {
     public record Destination(Point point, double km, String address, String adcode) {
     }
 
+    /** 行政区：建单时撒点的中心；{@code province} 只有直辖市会和 name 相同 */
+    public record City(String name, String adcode, Point center, String level) {
+    }
+
+    /** 逆地理的结构化结果：建单要 adcode（= rescueCountyCode），车牌前缀要省 + 地市名 */
+    public record Geo(String address, String adcode, String province, String city) {
+    }
+
+    /** 直辖市在高德行政区里是 province 级，当地市用 */
+    private static final java.util.Set<String> MUNICIPALITIES = java.util.Set.of("110000", "120000", "310000", "500000");
+
     public boolean configured() {
         return !key.isEmpty();
     }
@@ -107,8 +118,14 @@ public class AmapService {
     }
 
     /** 逆地理：只取格式化地址 + adcode；查不到回 null */
-    @SuppressWarnings("unchecked")
     public String[] regeo(Point p) {
+        Geo g = regeoDetail(p);
+        return g == null ? null : new String[]{g.address(), g.adcode()};
+    }
+
+    /** 逆地理（带省 / 地市名）；查不到地址回 null。直辖市的 city 字段高德给空数组，此时用省名 */
+    @SuppressWarnings("unchecked")
+    public Geo regeoDetail(Point p) {
         requireKey();
         URI uri = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/geocode/regeo")
                 .queryParam("key", key)
@@ -125,8 +142,51 @@ public class AmapService {
         Map<String, Object> comp = (Map<String, Object>) regeo.get("addressComponent");
         // 高德查不到时字段是空数组 []，不是空串
         String address = addr instanceof String s ? s : "";
-        String adcode = comp != null && comp.get("adcode") instanceof String s ? s : "";
-        return address.isEmpty() ? null : new String[]{address, adcode};
+        String adcode = textOf(comp, "adcode");
+        String province = textOf(comp, "province");
+        String city = textOf(comp, "city");
+        return address.isEmpty() ? null : new Geo(address, adcode, province, city.isEmpty() ? province : city);
+    }
+
+    private static String textOf(Map<String, Object> m, String k) {
+        return m != null && m.get(k) instanceof String s ? s : "";
+    }
+
+    /**
+     * 按名字找地市（「南京」「南京市」「江宁区」都行，取高德第一个匹配）。省级只认直辖市——
+     * 在整个省的中心撒点没有意义，要用户说到地市。找不到回 null。
+     */
+    @SuppressWarnings("unchecked")
+    public City district(String keywords) {
+        requireKey();
+        URI uri = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/config/district")
+                .queryParam("key", key)
+                .queryParam("keywords", keywords)
+                .queryParam("subdistrict", 0)
+                .queryParam("extensions", "base")
+                .build().encode().toUri();
+        Map<String, Object> data = http.getForObject(uri, Map.class);
+        if (data == null || !"1".equals(String.valueOf(data.get("status")))) {
+            throw new IllegalStateException("行政区查询失败：" + (data == null ? "无响应" : data.get("info")));
+        }
+        Object list = data.get("districts");
+        if (!(list instanceof List<?> ds) || ds.isEmpty() || !(ds.get(0) instanceof Map<?, ?> d0)) return null;
+        Map<String, Object> d = (Map<String, Object>) d0;
+        String level = textOf(d, "level");
+        String adcode = textOf(d, "adcode");
+        String[] center = textOf(d, "center").split(",");
+        if (center.length != 2) return null;
+        if ("province".equals(level) && !MUNICIPALITIES.contains(adcode)) {
+            throw new IllegalArgumentException("「" + keywords + "」是省份，请说到地市（如 南京 / 苏州）");
+        }
+        if ("country".equals(level)) return null;
+        return new City(textOf(d, "name"), adcode, new Point(center[0], center[1]), level);
+    }
+
+    /** 以 center 为圆心、radiusMeters 为半径的圆内均匀取一点（与前端 randomPointInCircle 一致） */
+    public Point randomPoint(Point center, double radiusMeters) {
+        double distance = radiusMeters * Math.sqrt(random.nextDouble());
+        return offset(center, distance, random.nextDouble() * 360);
     }
 
     /**
