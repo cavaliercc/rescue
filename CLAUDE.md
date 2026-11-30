@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -333,13 +333,24 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   - **技师空驶** = `intervene-modal.vue` 客服介入 **`POST rms/jisEmptyDriver`**（`caseId` + `taskId`=救援任务号 +
     `jsStatue:"jisEmptyDriver"` + `handleReason`（字符串，字典 `EMPTY_DRIVER_REASON`，默认「1 用户取消」）+ `remark` + `dataTransMethod:0`）：
     订单变 **38 空驶**、这单结束（2611302700010 / 011 在 25 救援中实测）。
+  - **收回订单**（`retract_order`）= 订单详情的「收回」**`POST rms/retractToAgent {caseId, handleReason, remark}`**（原因字典
+    `AGENT_ORDER_RETRACT_REASON`：1 联系不上服务商 … 99 其他，默认 99）：订单从救援公司收回、**回到 0 未派单**，当前救援任务一起变 40、
+    技师马上放出来（车上查不到任务了）。2026-11-30 实测 10 已派单 / 20 别家已签收 / 22 已调度 / **25 技师已到达** 都能收
+    （2611302700023 / 024，接口来自 `ai-control` 清单）——到达后想重来不用空驶。收回的单这次没有被平台再自动派走（等了几分钟仍是 0）。
+    `simulate_order` 遇到**别家已签收 / 已调度**（20 / 22 且 `caseToOrgId` 不是要派的机构）的单不再拒，而是 `retractFirst`：
+    确认卡写「先收回」，执行时 `OrderClosing.retractForReassign` → agentAssign → 调度（024 被 3497 签收后实测）。
   - **整单取消做不了**：代理商 `rms/agentStaffCancel` 回「该订单无投诉，您没有取消该订单的权限」，供应商（1057 账号）
-    `rms/supplierCancel` 回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单。用户说「取消订单」时模型先说明，再按状态建议撤回或空驶。
+    `rms/supplierCancel` 回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单；前端里的通用取消
+    `order/cancelOrder` 平台后端没有（404）。用户说「取消订单」时模型先说明，再推荐收回（想就此结束的才空驶）。
   - **救援任务状态**（`queryRescueTaskListByCaseId` 的 `list[].taskStatus`，任务号在 `taskId` 字段）：22 已调度 / 30 已签收 / 32 已到达 /
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
   - 两者执行前重新预检（任务号变了就拒）、成功后停掉本系统这单还在跑的模拟任务并回查平台状态；平台拒绝就抛、不停本地任务。
-- **`tech_busy`**（`TechBusy`）：技师在平台上被哪几单占着。平台没有按技师查的接口，只能按报案日期扫最近 N 天（默认 14）的在途单
+- **`tech_busy`**（`TechBusy` + `VehicleTasks`）：技师在平台上被哪几单占着。**先走快路**（2026-11-30 起，接口从 `ai-control/catalog`
+  的 v3 接口清单里找到）：`GET oms/queryBindVehJis/{1057}`（车 ↔ 技师，缓存 10 分钟）→ `GET oms/monitorCenter/vehTaskList/{vehId}`
+  （车上当前任务，4098 = 没有），坐席令牌，热的时候工具 1.3 s。快路查不到「调度时没带车」的单；技师没绑车 / 接口失败才退回下面的扫描，
+  用户说「全面扫描」时 `deep=true` 也走扫描。模拟 / 批量预检的 `blockingFor` 同样先走快路（实时数据，不用再现查确认）。
+  以下是扫描路：平台没有按技师查任务的接口，只能按报案日期扫最近 N 天（默认 14）的在途单
   （caseStatus 20/22/25/30）逐单查救援任务的 `dispatchJisId`；任务状态 ≥30 且不是 38/40/44 算「执行中」（挡签收），22 只算已派未签收。
   在途单的任务查询 6 路并发，结果缓存 60 秒；`simulate_order` 预检也用它（14 天，`prefetch` 和路线规划同时跑）：技师被别的单占着就在派单前拒，
   并说是哪一单、怎么处理（撤回 / 空驶 / 换人）。`simulate_orders` 预检同样查：被占着的技师不分单（确认卡上写明），
@@ -362,6 +373,10 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台）：「陈为什么接不了单」→ `tech_busy` 查出被 2611302700009（已签收出车）占着；
   派陈跑新单 2611302700012 在预检就被拒；改「胡伟跑完、到达时报备客户等不及」→ 到达后平台回「已提交（文本说明），自动回复：收到，请调度退回订单」，
   订单 36 已完成——这也是 `submit_report` 那条提交路第一次真正落到平台。
+- **报错但其实成了**（`service/StepLanded`）：2026-11-30 实测 024 的 jisArrive 报 `[10001] 任务状态已变更，请刷新列表`，
+  平台上任务却已是 32 已到达（多半是第一次请求平台处理了、回包丢了，重试撞上新状态），于是开始 / 完成都没点、订单卡在 25。
+  现在 App 通道的 jis* 每次报错后先按坐席令牌回查救援任务：签收 ≥30、到达 ≥32、开始 >32（都不算 38/40）、完成看订单 36，
+  已生效就按成功走下去。这条回查路线上还没真遇到第二次（重跑那单四步都一次成功）。
 - **签收失败立刻停**：`simulate_order` 启动后若自动流程的签收没成（典型是平台回「技师已经有执行中的任务」——技师在平台上还挂着别的单，
   本系统查不到），马上停掉任务并把平台原话报给用户，不再空跑 GPS。`TaskService` 记下每个 jis* 最近一次的失败原因（`flowError`，只在内存），
   任务状态和进度卡都会显示。

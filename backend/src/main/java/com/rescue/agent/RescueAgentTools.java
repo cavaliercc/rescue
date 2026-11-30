@@ -263,7 +263,7 @@ public class RescueAgentTools {
                             TechBusy.Holding h = held.get(0);
                             throw new IllegalStateException(plan.tech().name() + " 在平台上被 " + h.caseId() + "（" + h.caseStatusName()
                                     + "，任务" + h.taskStatusName() + "）占着，签收不了新单。先把那单处理掉：没到达用 cancel_task 撤回，"
-                                    + "已到达用 empty_run 空驶，或换一位技师");
+                                    + "已到达用 empty_run 空驶或 retract_order 收回订单，或换一位技师");
                         }
                     }
                     // 跑的过程中自动报备：预览时就把场景 / 录入值定下来，走到那一步再提交
@@ -358,6 +358,22 @@ public class RescueAgentTools {
                         "remark", str("备注，不给自动写一句")), "caseId"), true,
                 args -> {
                     OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.EMPTY, requireStr(args, "caseId"),
+                            strArg(args, "reason", null), strArg(args, "remark", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
+                }));
+
+        list.add(new AgentTool("retract_order",
+                "收回订单（写操作，需用户确认）：把订单从救援公司收回（平台订单详情的「收回」），订单回到「未派单」，"
+                        + "当前救援任务一起取消、技师放出来；已派单 / 已签收 / 已调度 / 技师已到达（救援中）都能收。"
+                        + "用户说「取消订单 / 重来 / 收回」时用它（整单取消平台不让做）。收回后平台约 50 秒后可能又自动派给别家，"
+                        + "要接着跑直接 simulate_order（会先改派）。会顺手停掉本系统这单还在跑的模拟任务。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "reason", str("收回原因编号或名称：1 联系不上服务商，2 服务商要价高，3 服务商时效差，4 服务商不具备服务能力，"
+                                + "5 客户地址有误，99 其他（默认）"),
+                        "remark", str("备注，不给自动写一句")), "caseId"), true,
+                args -> {
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.RETRACT, requireStr(args, "caseId"),
                             strArg(args, "reason", null), strArg(args, "remark", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
@@ -467,11 +483,13 @@ public class RescueAgentTools {
 
         list.add(new AgentTool("tech_busy",
                 "查技师在平台上被哪几单占着（平台规定一人同时只能一个执行中任务，签收新单失败「技师已经有执行中的任务」时用它查原因）。"
-                        + "按报案日期扫最近 days 天的在途订单，要十几秒。不传 tech 查全部技师。",
+                        + "默认按技师绑定的车实时查（不到 1 秒）；用户要「全面扫描 / 查得全一点」时带 deep=true，按报案日期扫最近 days 天（十来秒）。"
+                        + "不传 tech 查全部技师。",
                 schema(Map.of(
                         "tech", enumOf("hu 胡伟 / chen 陈，不传查全部", "hu", "chen"),
-                        "days", integer("扫最近几天报案的单，默认 14，最多 60"))), false,
-                args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14))));
+                        "deep", bool("全面扫描：扫最近 days 天报案的在途订单，能查到调度时没带车的单，慢"),
+                        "days", integer("deep 时扫最近几天报案的单，默认 14，最多 60"))), false,
+                args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14), boolArg(args, "deep", false))));
 
         list.add(new AgentTool("batch_status",
                 "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",

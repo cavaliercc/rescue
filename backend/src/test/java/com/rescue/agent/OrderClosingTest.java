@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,7 +52,9 @@ class OrderClosingTest {
             String url = inv.getArgument(0);
             Object body = ((HttpEntity<?>) inv.getArgument(2)).getBody();
             Map<String, Object> resp;
-            if (url.endsWith("/getDictItemList")) {
+            if (url.endsWith("/getDictItemList") && body instanceof Map<?, ?> m && OrderClosing.RETRACT_REASON_DICT.equals(m.get("dictType"))) {
+                resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "1", "label", "联系不上服务商"), Map.of("key", "99", "label", "其他")));
+            } else if (url.endsWith("/getDictItemList")) {
                 resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "1", "label", "用户取消"), Map.of("key", "11", "label", "救援不成功")));
             } else {
                 posted.add(new Object[]{url, body});
@@ -109,6 +112,37 @@ class OrderClosingTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> closing.plan(OrderClosing.Kind.EMPTY, CASE, "下雨", null));
         assertTrue(e.getMessage().contains("1 用户取消"), e.getMessage());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void retractingTakesTheOrderBackEvenAfterTheTechnicianArrived() {
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(Map.of("retCode", 1, "list", List.of(
+                Map.of("taskId", "W9", "taskStatus", 32, "dispatchJisName", "胡伟")))));
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseToOrgId", 1057);
+        o.put("caseToOrgName", "123");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+
+        OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.RETRACT, CASE, null, null);
+        assertEquals(99, plan.reason().key(), "默认原因「其他」");
+        assertTrue(plan.summary().contains("从「123（1057）」收回") && plan.summary().contains("W9（技师 胡伟）会一起取消"), plan.summary());
+
+        Map<String, Object> out = closing.run(plan);
+        Object[] call = posted.get(0);
+        assertTrue(((String) call[0]).endsWith("/api/rms/retractToAgent"));
+        Map<String, Object> body = (Map<String, Object>) call[1];
+        assertEquals(99, body.get("handleReason"));
+        assertEquals(CASE, body.get("caseId"));
+        assertFalse(body.containsKey("taskId"));
+        verify(tasks).stop("TASK_9");
+        assertTrue(String.valueOf(out.get("done")).contains("已一起取消"), String.valueOf(out.get("done")));
+
+        order(0, "未派单");
+        assertThrows(IllegalStateException.class, () -> closing.plan(OrderClosing.Kind.RETRACT, CASE, null, null), "没派过不用收");
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(Map.of("retCode", 1, "list", List.of())));
+        order(10, "已派单，等待救援");
+        assertTrue(closing.plan(OrderClosing.Kind.RETRACT, CASE, "联系不上", null).summary().contains("还没派技师"));
     }
 
     @Test

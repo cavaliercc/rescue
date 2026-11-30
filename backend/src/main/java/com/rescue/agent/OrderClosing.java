@@ -27,9 +27,14 @@ import java.util.Map;
  *       任务变 40、技师撤回，订单回到「供应商已签收」(20)，之后可以重新派技师 / 重新模拟。</li>
  *   <li><b>技师空驶</b>（{@code intervene-modal.vue} 客服介入 → 空驶，{@code POST rms/jisEmptyDriver}，坐席令牌）：
  *       订单变 38 空驶，这单就结束了。</li>
+ *   <li><b>收回订单</b>（{@code take-back-modal.vue} 订单详情的「收回」，{@code POST rms/retractToAgent {caseId, handleReason, remark}}，坐席令牌，
+ *       原因字典 {@code AGENT_ORDER_RETRACT_REASON}）：订单从救援公司收回、<b>回到 0 未派单</b>，当前救援任务一起变 40、技师放出来。
+ *       2026-11-30 实测 10 已派单 / 20 别家已签收 / 22 已调度 / <b>25 技师已到达</b> 都能收（2611302700023 / 024）——
+ *       所以到达后想重来不用空驶。收回后平台约 50 秒后可能又自动派给别家。</li>
  * </ul>
  * <b>整单取消做不了</b>（2026-11-30 实测）：代理商取消 {@code rms/agentStaffCancel} 回「该订单无投诉，您没有取消该订单的权限」，
- * 供应商取消 {@code rms/supplierCancel}（救援公司账号）回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单。
+ * 供应商取消 {@code rms/supplierCancel}（救援公司账号）回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单；
+ * 前端里的通用取消 {@code order/cancelOrder} 平台后端根本没有（404）。
  * <p>
  * 预览定好要动哪个任务 / 空驶原因写在确认卡上，执行前重新预检、成功后停掉本系统这单还在跑的模拟任务并回查平台状态。
  */
@@ -39,6 +44,9 @@ public class OrderClosing {
 
     /** 测试单默认按「用户取消」空驶 */
     static final int DEFAULT_EMPTY_REASON = 1;
+    /** 收回默认「其他」 */
+    static final int DEFAULT_RETRACT_REASON = 99;
+    static final String RETRACT_REASON_DICT = "AGENT_ORDER_RETRACT_REASON";
 
     private final ExternalOrderController orders;
     private final ExternalCaller caller;
@@ -56,8 +64,8 @@ public class OrderClosing {
         this.baseUrl = baseUrl;
     }
 
-    /** CANCEL_TASK 取消救援任务（撤回技师）；EMPTY 技师空驶 */
-    public enum Kind { CANCEL_TASK, EMPTY }
+    /** CANCEL_TASK 取消救援任务（撤回技师）；EMPTY 技师空驶；RETRACT 收回订单（回到未派单） */
+    public enum Kind { CANCEL_TASK, EMPTY, RETRACT }
 
     public record Option(int key, String label) {
     }
@@ -66,17 +74,32 @@ public class OrderClosing {
     record RescueTask(String workId, String techName, int taskStatus) {
     }
 
+    /** workId / techName 在收回一张还没派技师的单时为 null；fromOrg 只有收回时用 */
     public record Plan(Kind kind, String caseId, String statusName, String workId, String techName, Option reason,
-                       String remark, List<String> localTasks) {
+                       String remark, List<String> localTasks, String fromOrg) {
+
+        public Plan(Kind kind, String caseId, String statusName, String workId, String techName, Option reason,
+                    String remark, List<String> localTasks) {
+            this(kind, caseId, statusName, workId, techName, reason, remark, localTasks, null);
+        }
 
         public String title() {
-            return (kind == Kind.CANCEL_TASK ? "取消救援任务 " : "技师空驶 ") + caseId;
+            return (switch (kind) {
+                case CANCEL_TASK -> "取消救援任务 ";
+                case EMPTY -> "技师空驶 ";
+                case RETRACT -> "收回订单 ";
+            }) + caseId;
         }
 
         public String summary() {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + caseId + "（平台：" + statusName + "）");
-            if (kind == Kind.CANCEL_TASK) {
+            if (kind == Kind.RETRACT) {
+                lines.add("· 把订单从「" + fromOrg + "」收回，订单回到「未派单」，之后可以重新派单 / 重新模拟");
+                lines.add(workId == null ? "· 还没派技师" : "· 当前救援任务 " + workId + "（技师 " + techName + "）会一起取消，技师放出来");
+                lines.add("· 收回原因：" + reason.label() + "；备注：" + remark);
+                lines.add("· 平台约 50 秒后可能又把它自动派给别家；要接着跑直接说「模拟这单」，会先改派回来");
+            } else if (kind == Kind.CANCEL_TASK) {
                 lines.add("· 取消救援任务 " + workId + "，把技师 " + techName + " 撤回；订单本身不取消，回到「供应商已签收」，"
                         + "之后可以重新派技师 / 重新模拟");
             } else {
@@ -103,15 +126,24 @@ public class OrderClosing {
             throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，没什么可撤的");
         }
         RescueTask task = currentTask(id);
+        if (kind == Kind.RETRACT) {
+            if (status < 10) throw new IllegalStateException("订单 " + id + " 还是「" + statusName + "」，没派给任何救援公司，不用收回");
+            String from = OrderSimulation.str(order.get("caseToOrgName")) + "（" + order.get("caseToOrgId") + "）";
+            Option why = pick(dict(RETRACT_REASON_DICT), reason, DEFAULT_RETRACT_REASON, "收回原因");
+            String note = remark == null || remark.isBlank() ? "【AI助手】测试单收回" : remark.trim();
+            return new Plan(kind, id, statusName, task == null ? null : task.workId(), task == null ? null : task.techName(),
+                    why, note, taskService.activeTaskIds(id, null), from);
+        }
         if (task == null) {
             throw new IllegalStateException("订单 " + id + "（" + statusName + "）没有进行中的救援任务，还没派技师；"
+                    + (status >= 10 ? "要把订单从救援公司收回（回到未派单）用 retract_order；" : "")
                     + "整单取消平台不让我们的账号做（代理商要有投诉、供应商只能取消自己建的单），要取消请联系迪迪客服");
         }
         // 救援任务状态（2026-11-30 实测）：22 已调度 / 30 已签收 / 32 已到达；到达后平台不让取消任务
         // （回「[已到达->已取消：错误的操作流程]」），只能空驶
         if (kind == Kind.CANCEL_TASK && task.taskStatus() >= 32) {
             throw new IllegalStateException("技师 " + task.techName() + " 已经到达（任务状态 " + task.taskStatus()
-                    + "），平台不让再撤回任务；要结束这单用空驶（empty_run）");
+                    + "），平台不让再撤回任务；要结束这单用空驶（empty_run），要重来用收回订单（retract_order，订单回到未派单）");
         }
         Option why = null;
         String note = null;
@@ -141,33 +173,44 @@ public class OrderClosing {
     public Map<String, Object> run(Plan plan) {
         // 确认前状态可能变了（跑完了 / 别人处理过了）：重新预检一遍，但用确认卡上定下的原因
         Plan fresh = plan(plan.kind(), plan.caseId(), plan.reason() == null ? null : String.valueOf(plan.reason().key()), plan.remark());
-        if (!fresh.workId().equals(plan.workId())) {
+        // 收回连同任务一起取消，任务变没变都无所谓
+        if (fresh.kind() != Kind.RETRACT && !fresh.workId().equals(plan.workId())) {
             throw new IllegalStateException("这单的救援任务变了（" + plan.workId() + " → " + fresh.workId() + "），请重新发起");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("caseId", fresh.caseId());
-        body.put("taskId", fresh.workId());
         String path;
-        if (fresh.kind() == Kind.CANCEL_TASK) {
+        if (fresh.kind() == Kind.RETRACT) {
+            path = "/api/rms/retractToAgent";
+            body.put("handleReason", fresh.reason().key());
+            body.put("remark", fresh.remark());
+        } else if (fresh.kind() == Kind.CANCEL_TASK) {
+            body.put("taskId", fresh.workId());
             path = "/api/rms/taskCancel";
         } else {
+            body.put("taskId", fresh.workId());
             path = "/api/rms/jisEmptyDriver";
             body.put("dataTransMethod", 0);
             body.put("jsStatue", "jisEmptyDriver");
             body.put("handleReason", String.valueOf(fresh.reason().key()));
             body.put("remark", fresh.remark());
         }
-        String label = fresh.kind() == Kind.CANCEL_TASK ? "取消救援任务" : "技师空驶";
-        Map<String, Object> resp = post(path, body, label);
-        Object retCode = resp.get("retCode");
-        if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
-            throw new IllegalStateException(label + "被平台拒绝 [" + retCode + "] " + resp.getOrDefault("retMsg", ""));
-        }
-        log.info("[agent] {} {} 任务 {} → {}", label, fresh.caseId(), fresh.workId(), resp.get("retMsg"));
+        String label = switch (fresh.kind()) {
+            case CANCEL_TASK -> "取消救援任务";
+            case EMPTY -> "技师空驶";
+            case RETRACT -> "收回订单";
+        };
+        postChecked(path, body, label);
+        log.info("[agent] {} {} 任务 {}", label, fresh.caseId(), fresh.workId());
 
         List<String> done = new ArrayList<>();
-        done.add("平台已" + label + "（任务 " + fresh.workId() + "，技师 " + fresh.techName() + "）"
-                + (fresh.reason() == null ? "" : "，原因：" + fresh.reason().label()));
+        if (fresh.kind() == Kind.RETRACT) {
+            done.add("平台已把订单从「" + fresh.fromOrg() + "」收回，原因：" + fresh.reason().label()
+                    + (fresh.workId() == null ? "" : "；救援任务 " + fresh.workId() + "（技师 " + fresh.techName() + "）已一起取消"));
+        } else {
+            done.add("平台已" + label + "（任务 " + fresh.workId() + "，技师 " + fresh.techName() + "）"
+                    + (fresh.reason() == null ? "" : "，原因：" + fresh.reason().label()));
+        }
         for (String taskId : taskService.activeTaskIds(fresh.caseId(), null)) {
             try {
                 taskService.stop(taskId);
@@ -187,7 +230,28 @@ public class OrderClosing {
         return out;
     }
 
+    /**
+     * 模拟前顺手收回（别家已签收 / 已调度的单，{@link OrderSimulation} 用）：原因「其他」，不重新预检、不停本地任务
+     * （调用方的预检已经确认这单没有本地活跃任务）。
+     */
+    public void retractForReassign(String caseId, String fromOrg) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("caseId", caseId);
+        body.put("handleReason", DEFAULT_RETRACT_REASON);
+        body.put("remark", "【AI助手】从「" + fromOrg + "」收回，改派后模拟");
+        postChecked("/api/rms/retractToAgent", body, "收回订单");
+        log.info("[agent] 模拟前收回 {}（原属 {}）", caseId, fromOrg);
+    }
+
     // ── 平台调用 ────────────────────────────────────────────────
+
+    private void postChecked(String path, Object body, String label) {
+        Map<String, Object> resp = post(path, body, label);
+        Object retCode = resp.get("retCode");
+        if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
+            throw new IllegalStateException(label + "被平台拒绝 [" + retCode + "] " + resp.getOrDefault("retMsg", ""));
+        }
+    }
 
     List<Option> dict(String dictType) {
         Map<String, Object> resp = post("/api/oms/getDictItemList", Map.of("dictType", dictType), "查字典 " + dictType);

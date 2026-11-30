@@ -49,6 +49,13 @@ public class OrderSimulation {
      * 该技师正在跑的任务的 token。只有第一次（重启后）没缓存时才登录一次，run 时对已确认空闲的技师现登录拿新 token。
      */
     private final Map<String, Tech> identities = new ConcurrentHashMap<>();
+    /** 别家已签收 / 已调度的单先收回（{@link OrderClosing#retractForReassign}）；单测里可以不设 */
+    private OrderClosing closing;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setClosing(OrderClosing closing) {
+        this.closing = closing;
+    }
 
     public OrderSimulation(ExternalOrderController orders, ExternalAuthController auth,
                            PreDispatchController preDispatch, RescueCaseService rescueCases,
@@ -129,6 +136,11 @@ public class OrderSimulation {
             return statusOf(order);
         }
 
+        /** 别家已签收 / 已调度：要先收回（回到未派单）再派 */
+        public boolean retractFirst() {
+            return needAssign && statusOf(order) >= 20;
+        }
+
         /** 要改派时原来那家（名称 + 编号）；全新派单返回 null */
         public String reassignFrom() {
             if (!needAssign || statusOf(order) < 10 || order.get("caseToOrgId") == null) return null;
@@ -140,7 +152,10 @@ public class OrderSimulation {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + params.caseId() + "（" + str(order.get("caseStatusName")) + "，"
                     + str(order.get("rescueCategoryName")) + "，" + str(order.get("vehNo")) + "）");
-            if (needAssign) {
+            if (retractFirst()) {
+                lines.add("· 先收回：这单已被「" + reassignFrom() + "」" + str(order.get("caseStatusName"))
+                        + "，先把订单收回（对方的救援任务一起取消），再派单给救援机构 " + rescueOrgId);
+            } else if (needAssign) {
                 lines.add(reassignFrom() == null ? "· 派单给救援机构 " + rescueOrgId
                         : "· 改派：从「" + reassignFrom() + "」改派给救援机构 " + rescueOrgId + "（平台自动派过去的，还没签收）");
             }
@@ -229,7 +244,8 @@ public class OrderSimulation {
         if (status < 0 || status > 22) {
             throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
                     + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单"
-                    + (status == 36 || status == 38 || status == 40 ? "" : "；如果是本系统模拟停在中途的单，用续跑（resume_order）"));
+                    + (status == 36 || status == 38 || status == 40 ? ""
+                    : "；如果是本系统模拟停在中途的单，用续跑（resume_order）；想从头重来，先收回订单（retract_order）再模拟"));
         }
         AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
         if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");
@@ -248,11 +264,19 @@ public class OrderSimulation {
         int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
         Integer toOrg = intOrNull(order.get("caseToOrgId"));
         // 平台建单后常自动派给别家（2026-11-30 起新单约 50 秒后自动派到 1030 三盟）。还停在「已派单」(10) 就先改派给
-        // 本系统的救援机构（agentAssign 对 10 的单同样有效，2611302700017 实测）；别家已签收（20）改不了，本系统技师也调度不了
+        // 本系统的救援机构（agentAssign 对 10 的单同样有效，2611302700017 实测）。别家已签收（20）/ 已调度（22）的 agentAssign 改不了，
+        // 先收回（rms/retractToAgent，订单回到 0、对方任务变 40，2611302700024 实测）再派
         if (status == 10 && toOrg != null && toOrg != orgId) needAssign = true;
-        if (status == 20 && toOrg != null && toOrg != orgId) {
-            throw new IllegalStateException("订单 " + caseId + " 已被「" + str(order.get("caseToOrgName")) + "」（" + toOrg
-                    + "）签收，改派不了，本系统的技师（属于 " + orgId + "）也调度不了这单");
+        if ((status == 20 || status == 22) && toOrg != null && toOrg != orgId) {
+            if (closing == null) {
+                throw new IllegalStateException("订单 " + caseId + " 已被「" + str(order.get("caseToOrgName")) + "」（" + toOrg
+                        + "）签收，改派不了，本系统的技师（属于 " + orgId + "）也调度不了这单");
+            }
+            needAssign = true;
+            needDispatch = true;
+            firstTask = null; // 那是别家的任务 / 技师，和本系统无关
+            dispatchedJisId = "";
+            workId = "";
         }
 
         Tech tech = chooseTech(p.tech(), needDispatch ? "" : dispatchedJisId,
@@ -419,9 +443,13 @@ public class OrderSimulation {
             String operatorToken = auth.getCachedToken();
 
             // 3. 派单 / 调度
+            if (plan.retractFirst()) {
+                closing.retractForReassign(caseId, plan.reassignFrom());
+                done.add("已把订单从「" + plan.reassignFrom() + "」收回");
+            }
             if (plan.needAssign()) {
                 rescueCases.agentAssign(caseId, plan.rescueOrgId(), operatorToken);
-                done.add(plan.reassignFrom() == null ? "已派单给救援机构 " + plan.rescueOrgId()
+                done.add(plan.reassignFrom() == null || plan.retractFirst() ? "已派单给救援机构 " + plan.rescueOrgId()
                         : "已从「" + plan.reassignFrom() + "」改派给救援机构 " + plan.rescueOrgId());
             }
             if (plan.needDispatch()) {

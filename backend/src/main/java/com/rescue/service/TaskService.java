@@ -111,6 +111,13 @@ public class TaskService {
 
     // 内存中的任务句柄集合
     private final Map<String, TaskContext> activeTasks = new ConcurrentHashMap<>();
+    /** jis* 报错时回查平台是否已生效；单测里可以不设 */
+    private StepLanded stepLanded;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setStepLanded(StepLanded stepLanded) {
+        this.stepLanded = stepLanded;
+    }
 
     @Data
     private static class TaskContext {
@@ -996,6 +1003,13 @@ public class TaskService {
             } catch (RuntimeException e) {
                 last = e.getMessage();
                 log.warn("[auto] {} 失败 caseId={} attempt={}: {}", name, caseId, attempt, e.getMessage());
+                // 报错不一定是没成：上一次请求可能平台已处理、只是回包丢了（重试会回「任务状态已变更」）
+                if (!isH5(ctx.getEntity()) && stepLanded != null
+                        && stepLanded.landed(name, caseId, ctx.getEntity().getWorkId())) {
+                    log.info("[auto] {} 报错但平台上已生效，按成功处理 caseId={}", name, caseId);
+                    ctx.setFlowError(null);
+                    return true;
+                }
             }
         }
         log.error("[auto] {} 重试后仍失败 caseId={}", name, caseId);

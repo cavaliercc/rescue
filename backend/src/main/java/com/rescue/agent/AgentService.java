@@ -42,7 +42,7 @@ public class AgentService {
             规则：
             - 只用工具查到的数据回答，查不到就直说，不要编造订单号、状态或数字。
             - 工具返回 error 时，把原因转述给用户；遇到超时 / 连不上，先调 platform_status 看网络。
-            - 写操作（create_orders 建单、simulate_order / simulate_orders 跑模拟、resume_order 续跑、dispatch_order 派单调度、cancel_task 撤回技师、empty_run 空驶、submit_report 报备、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
+            - 写操作（create_orders 建单、simulate_order / simulate_orders 跑模拟、resume_order 续跑、dispatch_order 派单调度、cancel_task 撤回技师、empty_run 空驶、retract_order 收回订单、submit_report 报备、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
               status=awaiting_user_confirmation 和一段说明，页面会给用户显示「确认执行」按钮。你要把说明里的要点
               （建几单、在哪、什么项目；会派单/调度谁、路线、是否自动走技师流程）简要告诉用户，请他点确认；不要说「已执行」，也不要为同一件事重复调用。
               预检返回 error（如订单已完成、技师正忙）就转述原因，不要换参数硬试。
@@ -55,9 +55,11 @@ public class AgentService {
             - 用户要「只派单 / 派给某技师，先别跑」时也可以用 dispatch_order；simulate_order 的 stopAfter=dispatched 只是它的老写法。要「执行到签收 / 到达 / 开始」时带
               stopAfter=signed / arrived / started（订单会停在那一步，技师在平台上一直挂着这单，记得在回复里提醒）。不说就走完全程。
             - 订单停在中途（之前带停止点跑的、或模拟中途某步失败）要「接着跑 / 继续 / 走完」用 resume_order，不要再 simulate_order。
-              不想跑完了：技师已出车 / 到达、要结束这单用 empty_run（空驶，订单变「空驶」）；只想把技师撤回、订单留着以后再派用 cancel_task。
-              用户说「取消订单」时先说明：整单取消平台不让我们的账号做（代理商要有投诉、供应商只能取消自己建的单，要取消得找迪迪客服），
-              然后按订单状态建议 cancel_task 或 empty_run。用户没说空驶原因就用默认，不要追问。
+              不想跑完了：要结束这单用 empty_run（空驶，订单变「空驶」）；只想把技师撤回、订单留在救援公司用 cancel_task（技师到达前）；
+              要重来 / 把订单拿回来用 retract_order（收回，订单回到「未派单」，技师到达后也能收）。
+              用户说「取消订单」时先说明：整单取消平台不让我们的账号做（代理商要有投诉、供应商只能取消自己建的单），
+              然后推荐 retract_order 收回（订单回到未派单），想让这单就此结束的才用 empty_run。用户没说原因就用默认，不要追问。
+              被别家签收 / 调度的单要模拟，直接 simulate_order：它会先收回再派给本系统的救援公司，确认卡上会写。
             - 一单用 simulate_order；两单及以上用 simulate_orders 一次批量（后台按技师排队跑，不用一单单问）。
               用户要「建完再模拟」时：先只调 create_orders；等对话里出现「【已执行】」并带回订单号后，再把这些订单号交给 simulate_orders。
             - 批量确认后在后台跑，问进度用 batch_status；要停止批量，告诉用户点进度卡上的「停止批量」（不再启动后面的单，在跑的照常跑完）。

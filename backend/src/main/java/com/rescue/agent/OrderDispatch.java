@@ -105,10 +105,10 @@ public class OrderDispatch {
             OrderClosing.RescueTask cur = status == 22 ? closing.currentTask(id) : null;
             if (cur == null || technician == null || technician.isBlank()) {
                 throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，已经调度过了"
-                        + (status == 22 ? "；要换技师就说换给谁" : "，技师已在流程中，换不了；要结束用 empty_run"));
+                        + (status == 22 ? "；要换技师就说换给谁" : "，技师已在流程中，换不了；要重来先收回订单（retract_order），要结束用 empty_run"));
             }
             if (cur.taskStatus() >= 32) {
-                throw new IllegalStateException("技师 " + cur.techName() + " 已经到达，平台不让撤回，换不了技师；要结束这单用 empty_run");
+                throw new IllegalStateException("技师 " + cur.techName() + " 已经到达，平台不让撤回，换不了技师；要重来先收回订单（retract_order），要结束这单用 empty_run");
             }
             recallFrom = cur.techName();
         }
@@ -123,7 +123,8 @@ public class OrderDispatch {
             throw new IllegalStateException("订单 " + id + " 已由 " + current.name() + " 调度，只能在这家公司里换技师，改派不了公司");
         }
         if (assign && status >= 20) {
-            throw new IllegalStateException("订单 " + id + " 已被 " + current.name() + " 签收（" + statusName + "），改派不了");
+            throw new IllegalStateException("订单 " + id + " 已被 " + current.name() + " 签收（" + statusName + "），改派不了；"
+                    + "可以先收回订单（retract_order，回到未派单）再派");
         }
 
         Technician tech = null;
