@@ -1,0 +1,221 @@
+package com.rescue.agent;
+
+import com.rescue.controller.ExternalAuthController;
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.controller.PreDispatchController;
+import com.rescue.controller.VehicleManageController;
+import com.rescue.dto.ApiResponse;
+import com.rescue.dto.rescue.DispatchTechnicianRequest;
+import com.rescue.service.RescueCaseService;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 派单 / 改派给救援公司 + 调度给技师，不跑模拟——平台上「人工派单」（{@code rms/agentAssign}）和
+ * 「供应商人工调度」（{@code rms/supplierDispatch}）这两步，坐席令牌。一张确认卡做完用户说的那几步。
+ * <p>
+ * 技师不限于本系统的 hu / chen：按救援公司查监控中心里<b>在线且绑了技师的车</b>（{@code PreDispatchController.vehicles}，
+ * 与平台接单页一致，要那家公司的调度账号），按姓名匹配，车一起带上。只有 hu / chen 之后能用 simulate_order 跑技师流程。
+ * 调度的 {@code realRescueCategory} 一律是订单自己的救援项目（平台会用它覆盖订单项目）。
+ */
+@Component
+public class OrderDispatch {
+
+    private final ExternalOrderController orders;
+    private final RescueCaseService rescueCases;
+    private final ExternalAuthController auth;
+    private final PreDispatchController preDispatch;
+    private final VehicleManageController companies;
+    private final OrderSimulation sim;
+    private final int defaultOrgId;
+
+    public OrderDispatch(ExternalOrderController orders, RescueCaseService rescueCases, ExternalAuthController auth,
+                         PreDispatchController preDispatch, VehicleManageController companies, OrderSimulation sim,
+                         @Value("${agent.simulate.rescue-org-id:1057}") int defaultOrgId) {
+        this.orders = orders;
+        this.rescueCases = rescueCases;
+        this.auth = auth;
+        this.preDispatch = preDispatch;
+        this.companies = companies;
+        this.sim = sim;
+        this.defaultOrgId = defaultOrgId;
+    }
+
+    public record Company(int id, String name) {
+    }
+
+    public record Technician(String jisId, String name, String vehId, String vehNo) {
+    }
+
+    /** simulatable：技师是本系统有 App 账号的（hu / chen），之后能用 simulate_order 跑技师流程 */
+    public record Plan(String caseId, String statusName, Company from, Company to, boolean assign, Technician tech,
+                       String category, String categoryName, boolean simulatable) {
+
+        public String title() {
+            return (tech == null ? "派单 " : "派单调度 ") + caseId;
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("订单 " + caseId + "（" + statusName + "，" + categoryName + "）");
+            if (assign) {
+                lines.add(from == null ? "· 派单给救援公司 " + to.name() + "（" + to.id() + "）"
+                        : "· 改派：从 " + from.name() + "（" + from.id() + "）改派给 " + to.name() + "（" + to.id() + "）");
+            } else {
+                lines.add("· 已派给 " + to.name() + "（" + to.id() + "），不再派单");
+            }
+            if (tech != null) {
+                lines.add("· 调度技师 " + tech.name() + "（" + tech.jisId() + "），车辆 " + tech.vehNo() + "（" + tech.vehId()
+                        + "），救援项目保持「" + categoryName + "」");
+                lines.add("· 只派单调度、不启动模拟，订单停在「已调度」等技师签收"
+                        + (simulatable ? "；之后可以说「模拟这单」跑技师流程" : "；" + tech.name() + " 不是本系统的技师账号，签收 / 到达等要他在 App 上操作"));
+            } else {
+                lines.add("· 只派单，不调度技师，订单停在「已派单，等待救援」");
+            }
+            return String.join("\n", lines);
+        }
+    }
+
+    // ── 预览 ────────────────────────────────────────────────────
+
+    public Plan plan(String caseId, String company, String technician) {
+        String id = caseId == null ? "" : caseId.trim();
+        if (!id.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
+        Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(id), "查订单");
+        if (order == null) throw new IllegalStateException("平台上查不到订单 " + id);
+        int status = OrderSimulation.statusOf(order);
+        String statusName = OrderSimulation.str(order.get("caseStatusName"));
+        if (status >= 22) {
+            throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，已经调度过了；要换技师先撤回任务（cancel_task，技师到达前），"
+                    + "订单会回到「供应商已签收」再调度");
+        }
+        Integer toOrgId = OrderSimulation.intOrNull(order.get("caseToOrgId"));
+        Company current = toOrgId == null || status < 10 ? null : new Company(toOrgId, OrderSimulation.str(order.get("caseToOrgName")));
+
+        Company target = company == null || company.isBlank()
+                ? (current != null ? current : companyById(defaultOrgId))
+                : resolveCompany(company.trim());
+        boolean assign = current == null || current.id() != target.id();
+        if (assign && status >= 20) {
+            throw new IllegalStateException("订单 " + id + " 已被 " + current.name() + " 签收（" + statusName + "），改派不了");
+        }
+
+        Technician tech = null;
+        if (technician != null && !technician.isBlank()) {
+            tech = pickTechnician(target, id, technician.trim());
+        }
+        if (!assign && tech == null) {
+            throw new IllegalStateException("订单 " + id + " 已经派给 " + target.name() + " 了；要调度给技师请说是哪位");
+        }
+        String techJis = tech == null ? null : tech.jisId();
+        boolean simulatable = techJis != null && OrderSimulation.TECHS.stream().anyMatch(k -> sim.techOf(k).jisId().equals(techJis));
+        return new Plan(id, statusName, assign ? current : null, target, assign, tech,
+                OrderSimulation.str(order.get("rescueCategory")), OrderSimulation.str(order.get("rescueCategoryName")), simulatable);
+    }
+
+    /** 编号或名称（包含即可）；名称对上多家时列出来让用户挑 */
+    Company resolveCompany(String key) {
+        if (key.matches("\\d+")) return companyById(Integer.parseInt(key));
+        List<Company> hits = searchCompanies(key);
+        List<Company> exact = hits.stream().filter(c -> c.name().equals(key)).toList();
+        if (exact.size() == 1) return exact.get(0);
+        if (hits.size() == 1) return hits.get(0);
+        if (hits.isEmpty()) throw new IllegalArgumentException("平台上找不到救援公司「" + key + "」");
+        throw new IllegalArgumentException("「" + key + "」匹配到多家救援公司，选一家：" + hits.stream().limit(10)
+                .map(c -> c.id() + " " + c.name()).toList());
+    }
+
+    private Company companyById(int orgId) {
+        // 名单接口不按编号查，查不到名字也照样能派，只是显示编号
+        return new Company(orgId, orgId == defaultOrgId ? "本系统救援公司" : "救援公司 " + orgId);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Company> searchCompanies(String name) {
+        ApiResponse<Object> r = companies.companyList(new LinkedHashMap<>(Map.of("companyName", name)));
+        if (r.getCode() != 200) throw new IllegalStateException("查救援公司失败：" + r.getMsg());
+        List<Company> out = new ArrayList<>();
+        for (Object o : RescueAgentTools.rowsOf(r.getData())) {
+            if (!(o instanceof Map<?, ?> m)) continue;
+            Integer cid = OrderSimulation.intOrNull(m.get("companyId") != null ? m.get("companyId") : m.get("id"));
+            if (cid != null) out.add(new Company(cid, OrderSimulation.str(m.get("companyName"))));
+        }
+        return out;
+    }
+
+    /** 这家公司在线且绑了技师的车里按姓名找；本系统的 hu / chen 也可以用 key */
+    Technician pickTechnician(Company company, String caseId, String wanted) {
+        ApiResponse<List<Map<String, Object>>> r = preDispatch.vehicles(company.id(), caseId);
+        if (r.getCode() != 200 || r.getData() == null) {
+            throw new IllegalStateException("查不了 " + company.name() + " 的技师 / 车（" + r.getMsg() + "）——要有这家公司的调度账号"
+                    + "（.env 的 EXTERNAL_RESCUE_SUPPLIER_*）");
+        }
+        String w = wanted;
+        if (OrderSimulation.TECHS.contains(w.toLowerCase())) w = sim.techOf(w.toLowerCase()).name();
+        List<Technician> all = new ArrayList<>();
+        for (Map<String, Object> v : r.getData()) {
+            all.add(new Technician(Objects.toString(v.get("jisId"), ""), Objects.toString(v.get("jisName"), ""),
+                    Objects.toString(v.get("vehId"), ""), Objects.toString(v.get("vehNo"), "")));
+        }
+        String key = w;
+        List<Technician> exact = all.stream().filter(t -> t.name().equals(key)).toList();
+        if (exact.size() == 1) return exact.get(0);
+        List<Technician> hits = all.stream().filter(t -> t.name().contains(key)).toList();
+        if (hits.size() == 1) return hits.get(0);
+        String names = all.isEmpty() ? "（现在没有在线且绑了技师的车）" : all.stream().map(Technician::name).distinct().toList().toString();
+        throw new IllegalArgumentException(hits.isEmpty()
+                ? company.name() + " 现在能调度的技师里没有「" + wanted + "」，可选：" + names
+                : "「" + wanted + "」匹配到多位技师，说全名：" + hits.stream().map(Technician::name).toList());
+    }
+
+    // ── 执行 ────────────────────────────────────────────────────
+
+    public Map<String, Object> run(Plan plan) {
+        // 确认前订单可能被平台自动派走 / 别人调度了：重新预检，但锁定确认卡上的公司和技师
+        Plan fresh = plan(plan.caseId(), String.valueOf(plan.to().id()), plan.tech() == null ? null : plan.tech().name());
+        if (plan.tech() != null && !fresh.tech().jisId().equals(plan.tech().jisId())) {
+            throw new IllegalStateException("技师匹配结果变了，请重新发起");
+        }
+        String token = auth.getCachedToken();
+        List<String> done = new ArrayList<>();
+        try {
+            if (fresh.assign()) {
+                rescueCases.agentAssign(fresh.caseId(), fresh.to().id(), token);
+                done.add((fresh.from() == null ? "已派单给 " : "已从 " + fresh.from().name() + " 改派给 ") + fresh.to().name());
+            }
+            if (fresh.tech() != null) {
+                DispatchTechnicianRequest d = new DispatchTechnicianRequest();
+                d.setRescueJsId(fresh.tech().jisId());
+                d.setRescueVehId(fresh.tech().vehId().isEmpty() ? null : Integer.valueOf(fresh.tech().vehId()));
+                d.setRealRescueCategory(fresh.category());
+                rescueCases.dispatchTechnician(fresh.caseId(), d, token);
+                done.add("已调度技师 " + fresh.tech().name() + "（车 " + fresh.tech().vehNo() + "）");
+            }
+        } catch (RuntimeException e) {
+            String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
+            throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);
+        }
+        try {
+            Map<String, Object> after = OrderSimulation.unwrap(orders.queryOrder(fresh.caseId()), "查订单");
+            if (after != null) {
+                done.add("平台现在是「" + OrderSimulation.str(after.get("caseStatusName")) + "」，救援公司 "
+                        + OrderSimulation.str(after.get("caseToOrgName")) + "（" + after.get("caseToOrgId") + "）");
+            }
+        } catch (RuntimeException e) {
+            done.add("回查订单失败：" + e.getMessage());
+        }
+        if (fresh.tech() != null) {
+            done.add(fresh.simulatable() ? "要跑技师流程可以接着说「模拟这单」"
+                    : fresh.tech().name() + " 不是本系统的技师账号，签收 / 到达等要他在 App 上操作，本系统模拟不了");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("done", done);
+        return out;
+    }
+}

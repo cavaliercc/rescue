@@ -133,6 +133,7 @@ const RUNNING_HINT: Record<string, string> = {
   submit_report: '提交报备到平台…',
   resume_order: '重新登录技师、接着跑…',
   cancel_task: '撤回技师…',
+  dispatch_order: '派单 / 调度中…',
   empty_run: '提交空驶到平台…',
   task_control: '执行中…',
 }
@@ -157,6 +158,7 @@ const EXAMPLES = [
   { text: '给订单 报备「客户等不及」', send: false },
   { text: '把订单 接着跑完', send: false },
   { text: '技师现在空吗？', send: true },
+  { text: '把订单 派给 1057，调度给胡伟', send: false },
   { text: '用胡伟把订单 跑完，到达时报备客户等不及', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
