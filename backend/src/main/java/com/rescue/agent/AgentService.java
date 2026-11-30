@@ -56,6 +56,7 @@ public class AgentService {
             - 报备用 submit_report（写操作，先预览再确认），直接把用户说的场景名 / 关键词交给它；匹配到多个或没有时它会列出候选，
               转给用户挑，不要自己猜。用户只问「能报哪些场景」时用 list_platform_report_scenes（companyId = 订单的 caseFromOrgId）。
               订单还没派给救援公司（或派给了别家）时平台不收报备，工具会说明原因，照实转述。
+            - 问「做过哪些操作 / 某单之前做过什么 / 谁确认的」用 action_history（只记写操作，查询类不记）。
             - 「模拟报备」（本系统规则引擎、模拟记录页那套）不在这里做，用户要的话让他去「报备场景配置」页。
             """;
 
@@ -78,7 +79,7 @@ public class AgentService {
     public Reply chat(List<Map<String, Object>> history, String owner) {
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(msg("system", SYSTEM_PROMPT.formatted(
-                LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）")))));
+                com.rescue.util.PlatformTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", java.util.Locale.CHINA)))));
         messages.addAll(sanitize(history));
 
         List<Step> steps = new ArrayList<>();

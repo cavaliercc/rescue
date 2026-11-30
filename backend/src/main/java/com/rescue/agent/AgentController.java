@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
@@ -74,6 +75,17 @@ public class AgentController {
         } catch (AgentException e) {
             return ApiResponse.fail(e.getMessage());
         }
+    }
+
+    /** 写操作记录（页面「操作记录」抽屉）：mine=true 只看自己的 */
+    @GetMapping("/actions")
+    public ApiResponse<Map<String, Object>> actions(@RequestParam(required = false) String tool,
+                                                    @RequestParam(required = false) String status,
+                                                    @RequestParam(required = false) String keyword,
+                                                    @RequestParam(defaultValue = "false") boolean mine,
+                                                    @RequestParam(defaultValue = "1") int page,
+                                                    @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(pendingActions.log().list(mine ? currentUser() : null, tool, status, keyword, page, size));
     }
 
     /** 批量模拟进度（页面的批次进度卡每 5 s 拉一次） */

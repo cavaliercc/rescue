@@ -18,6 +18,7 @@
           </template>
           <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（{{ writeToolCount }} 个需确认）</span>
         </el-tooltip>
+        <el-button size="small" @click="historyOpen = true">操作记录</el-button>
         <el-button size="small" :disabled="sending || !turns.length" @click="clearChat">清空对话</el-button>
       </div>
     </div>
@@ -83,6 +84,8 @@
       </div>
     </div>
 
+    <ActionHistoryDrawer v-model="historyOpen" @auth-lost="onAuthLost" />
+
     <div class="ag-input rc-card">
       <el-input
         v-model="draft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" resize="none"
@@ -101,6 +104,7 @@ import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type Agen
 import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
+import ActionHistoryDrawer from '@/components/agent/ActionHistoryDrawer.vue'
 
 type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -158,6 +162,7 @@ const config = ref<AgentConfig | null>(null)
 const configError = ref('')
 const turns = ref<Turn[]>(loadTurns())
 const draft = ref('')
+const historyOpen = ref(false)
 const sending = ref(false)
 const listEl = ref<HTMLElement | null>(null)
 const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)

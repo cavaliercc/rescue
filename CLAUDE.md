@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status`；写 `create_orders` `simulate_order` `simulate_orders` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -311,6 +311,14 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   -1 报备描述 → remark；0 → `bookTime`（只收 `yyyy-MM-dd HH:mm[:ss]`，过去的时间拒，没给随机 1~24h 后整 / 半点）；
   >0 补贴 → 金额 / 里程 / 子类型（编号或名称），没给随机；-2 无录入。所有值写在确认卡上，`run()` 原样提交，平台回「失败…」就抛。
   2026-11-30 真实模型预览验证：客户等不及 / 架小轮（无录入）/ 报一条预约时间 → 列出转预约下两个场景 → 选定出卡；未派单的单被拒。
+- **操作记录**（`ActionLog` / `JdbcActionLog`，表 `agent_action_log`，启动时 `CREATE TABLE IF NOT EXISTS`，老库不用迁移）：
+  `PendingActions` 在生成待确认时记 pending，确认后记 done（结果：带 `done` 步骤的存文字，其余存 JSON）/ failed（错误），
+  取消记 cancelled，过期记 expired（purge 或过期后再点时写库；查询时 pending 超过 10 分钟也按 expired 显示，截止时间在 Java 里算）。
+  **只记写操作**，查询类工具不记。写库失败只打 warn，绝不影响操作本身。批量模拟只记「启动批量」这一步，每单结果看批次进度。
+  `GET /api/agent/actions?tool=&status=&keyword=&mine=&page=&size=`（页面「操作记录」抽屉 `components/agent/ActionHistoryDrawer.vue`），
+  模型用 `action_history` 查（keyword 填订单号就是「这单做过什么」）。
+- **时区**：容器是 UTC，平台和用户是北京时间。给模型的「当前时间」、报备预约时间（含 `ProblemReportRecordService` 的随机兜底）、
+  操作记录 / 批次的展示时间都走 `util/PlatformTime`（Asia/Shanghai）。以前给模型的是 UTC，北京时间 0~8 点「今天」会差一天。
 - **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
   算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
   坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。

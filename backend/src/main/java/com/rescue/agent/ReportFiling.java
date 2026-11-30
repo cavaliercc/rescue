@@ -187,7 +187,7 @@ public class ReportFiling {
     /** 接受 yyyy-MM-dd HH:mm[:ss]；没给就现在 +1~24h 的整 / 半点；给了但格式不对直接拒（别把用户说的时间悄悄换掉） */
     String bookTimeOf(String v) {
         if (v == null || v.isBlank()) {
-            return LocalDateTime.now().plusHours(1 + random.nextInt(24))
+            return com.rescue.util.PlatformTime.now().plusHours(1 + random.nextInt(24))
                     .withMinute(random.nextBoolean() ? 0 : 30).withSecond(0).withNano(0).format(BOOK);
         }
         String s = v.trim().replace('T', ' ').replace('/', '-');
@@ -196,7 +196,7 @@ public class ReportFiling {
             throw new IllegalArgumentException("预约时间要写成 yyyy-MM-dd HH:mm，收到「" + v + "」");
         }
         LocalDateTime t = LocalDateTime.parse(s, BOOK);
-        if (t.isBefore(LocalDateTime.now().minusMinutes(5))) throw new IllegalArgumentException("预约时间 " + s + " 已经过去了");
+        if (t.isBefore(com.rescue.util.PlatformTime.now().minusMinutes(5))) throw new IllegalArgumentException("预约时间 " + s + " 已经过去了");
         return s;
     }
 

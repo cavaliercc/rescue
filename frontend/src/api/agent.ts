@@ -82,6 +82,28 @@ export interface BatchStatus {
   items: BatchItem[]
 }
 
+/** 写操作记录（GET /api/agent/actions） */
+export interface ActionLogRow {
+  id: string
+  owner: string
+  tool: string
+  title: string
+  summary?: string
+  status: 'pending' | 'done' | 'failed' | 'cancelled' | 'expired'
+  result?: string
+  error?: string
+  createdAt: string
+  decidedAt?: string
+  durationMs?: number | null
+}
+
+export interface ActionLogPage {
+  total: number
+  rows: ActionLogRow[]
+  persistent: boolean
+  error?: string
+}
+
 export class AgentAuthError extends Error {
   constructor() {
     super('未登录或登录已过期，请重新登录')
@@ -95,6 +117,10 @@ export const agentApi = {
   /** 模拟一单：随机终点 + 路线规划 + 派单调度 + 启动，十几到几十秒 */
   confirm: (id: string) => call<unknown>('post', `/api/agent/actions/${id}/confirm`, undefined, 180000),
   cancel: (id: string) => call<null>('post', `/api/agent/actions/${id}/cancel`),
+  actionLog: (q: { tool?: string; status?: string; keyword?: string; mine?: boolean; page: number; size: number }) =>
+    call<ActionLogPage>('get', `/api/agent/actions?${new URLSearchParams(
+      Object.entries(q).filter(([, v]) => v !== undefined && v !== '' && v !== false).map(([k, v]) => [k, String(v)]),
+    )}`),
   batch: (id: string) => call<BatchStatus>('get', `/api/agent/batches/${id}`),
   stopBatch: (id: string) => call<BatchStatus>('post', `/api/agent/batches/${id}/stop`),
 }

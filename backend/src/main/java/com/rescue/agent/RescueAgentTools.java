@@ -49,6 +49,7 @@ public class RescueAgentTools {
     private final OrderCreation creation;
     private final BatchSimulation batches;
     private final ReportFiling reportFiling;
+    private final ActionLog actionLog;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -61,6 +62,7 @@ public class RescueAgentTools {
                             OrderCreation creation,
                             BatchSimulation batches,
                             ReportFiling reportFiling,
+                            ActionLog actionLog,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -72,6 +74,7 @@ public class RescueAgentTools {
         this.creation = creation;
         this.batches = batches;
         this.reportFiling = reportFiling;
+        this.actionLog = actionLog;
         this.mapper = mapper;
     }
 
@@ -298,6 +301,38 @@ public class RescueAgentTools {
                     BatchSimulation.Plan plan = batches.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(),
                             () -> batches.start(plan, AgentController.currentUser()));
+                }));
+
+        list.add(new AgentTool("action_history",
+                "AI助手写操作的记录（建单 / 模拟 / 报备 / 任务控制）：谁、什么时候、确认执行了什么、结果如何，最新的在前。"
+                        + "keyword 可填订单号查某单做过什么；status 可选 done 成功 / failed 失败 / cancelled 取消 / expired 过期 / pending 待确认。",
+                schema(Map.of(
+                        "keyword", str("关键词，一般是订单号"),
+                        "tool", str("只看某个工具，如 simulate_order / create_orders / submit_report"),
+                        "status", enumOf("状态", "done", "failed", "cancelled", "expired", "pending"),
+                        "limit", integer("条数，默认 10，最多 30"))), false,
+                args -> {
+                    Map<String, Object> page = actionLog.list(null, strArg(args, "tool", null), strArg(args, "status", null),
+                            strArg(args, "keyword", null), 1, (int) clamp(intArg(args, "limit", 10), 1, 30));
+                    Object rows = page.get("rows");
+                    List<Map<String, Object>> out = new ArrayList<>();
+                    if (rows instanceof List<?> l) {
+                        for (Object o : l) {
+                            if (!(o instanceof Map<?, ?> r)) continue;
+                            Map<String, Object> m = new LinkedHashMap<>();
+                            for (String k : List.of("createdAt", "owner", "tool", "title", "status", "durationMs", "error")) {
+                                m.put(k, r.get(k));
+                            }
+                            String result = r.get("result") == null ? null : String.valueOf(r.get("result"));
+                            m.put("result", result != null && result.length() > 300 ? result.substring(0, 300) + "…" : result);
+                            out.add(m);
+                        }
+                    }
+                    Map<String, Object> res = new LinkedHashMap<>();
+                    res.put("total", page.get("total"));
+                    res.put("rows", out);
+                    if (Boolean.FALSE.equals(page.get("persistent"))) res.put("note", "操作记录表不可用，只有日志");
+                    return res;
                 }));
 
         list.add(new AgentTool("batch_status",

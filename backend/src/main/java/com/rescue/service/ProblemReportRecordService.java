@@ -210,7 +210,7 @@ public class ProblemReportRecordService {
         String v = inputValue == null ? "" : inputValue.trim();
         if (v.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")) return v + ":00";
         if (v.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")) return v;
-        return LocalDateTime.now().plusHours(1 + random.nextInt(24))
+        return com.rescue.util.PlatformTime.now().plusHours(1 + random.nextInt(24))
                 .withMinute(random.nextBoolean() ? 0 : 30).withSecond(0).withNano(0).format(BOOK_TIME);
     }
 

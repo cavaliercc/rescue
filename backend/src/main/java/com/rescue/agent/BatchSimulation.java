@@ -122,7 +122,7 @@ public class BatchSimulation {
     static final class Batch {
         final String id;
         final String owner;
-        final LocalDateTime createdAt = LocalDateTime.now();
+        final LocalDateTime createdAt = com.rescue.util.PlatformTime.now();
         final Params params;
         final List<Item> items;
         final AtomicInteger workersLeft;
@@ -259,7 +259,7 @@ public class BatchSimulation {
             }
         } finally {
             if (batch.workersLeft.decrementAndGet() <= 0) {
-                batch.finishedAt = LocalDateTime.now();
+                batch.finishedAt = com.rescue.util.PlatformTime.now();
                 log.info("[agent] 批量模拟 {} 结束：{}", batch.id, counts(batch));
             }
         }
