@@ -53,6 +53,7 @@ public class RescueAgentTools {
     private final OrderResume resume;
     private final OrderClosing closing;
     private final TechBusy techBusy;
+    private final OrderDispatch dispatch;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -69,6 +70,7 @@ public class RescueAgentTools {
                             OrderResume resume,
                             OrderClosing closing,
                             TechBusy techBusy,
+                            OrderDispatch dispatch,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -84,6 +86,7 @@ public class RescueAgentTools {
         this.resume = resume;
         this.closing = closing;
         this.techBusy = techBusy;
+        this.dispatch = dispatch;
         this.mapper = mapper;
     }
 
@@ -318,6 +321,20 @@ public class RescueAgentTools {
                 args -> {
                     OrderResume.Plan plan = resume.plan(requireStr(args, "caseId"), strArg(args, "stopAfter", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
+                }));
+
+        list.add(new AgentTool("dispatch_order",
+                "派单 / 改派给救援公司、调度给技师（写操作，需用户确认），不跑模拟：平台的「人工派单」+「供应商人工调度」。"
+                        + "已派给别家（如平台自动派的）可以改派；技师按这家公司在线且绑了车的技师姓名匹配（不限本系统的胡伟 / 陈），车辆一起带上。"
+                        + "只说派单不说技师就只派单。已调度过的单要换技师先 cancel_task。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "company", str("救援公司编号或名称（如 1057、鑫驰）；不传：未派单的派给本系统默认公司，已派单的保持原公司"),
+                        "technician", str("技师姓名（如 胡伟、技师王），不传就只派单")), "caseId"), true,
+                args -> {
+                    OrderDispatch.Plan plan = dispatch.plan(requireStr(args, "caseId"), strArg(args, "company", null),
+                            strArg(args, "technician", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> dispatch.run(plan));
                 }));
 
         list.add(new AgentTool("cancel_task",

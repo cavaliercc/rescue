@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -310,6 +310,12 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台，全程经对话 + 确认接口）：建单 2611302700008（南京搭电）→
   「派给胡伟，执行到已到达」（自动匹配车 879，4.5 km / 10 点）→ 签收、到达、到场照 3/3 后在第 4 点收尾，**平台 25 救援中** →
   「接着跑完」→ 同一任务从第 5 点接着报，开始 + 施救照 5/5 + 完成，平台 36 已完成。
+- **`dispatch_order`**（`OrderDispatch`）：派单 / 改派给救援公司 + 调度给技师，不跑模拟，一张确认卡。平台「人工派单」`rms/agentAssign`
+  + 「供应商人工调度」`rms/supplierDispatch`，坐席令牌，`realRescueCategory` 一律订单原项目。公司可给编号或名称（`rescueCompanyList` 模糊查，
+  多家就列候选）；不给时未派单的派给 1057、已派单的保持原公司。**平台建单后常自动派给别家**（2611302700016 被自动派到 1030 三盟），
+  此时给了别的公司就是改派（status 10 才行，≥20 已被签收拒；≥22 已调度要先 `cancel_task`）。技师按那家公司监控中心里
+  **在线且绑了技师的车**按姓名匹配（`PreDispatchController.vehicles`，要那家的调度账号），车一起带上——1057 除了胡伟 / 陈还有
+  技师王 / 岳京礼 / 张林林；只有 hu / chen 之后能 `simulate_order`（确认卡会说明）。
 - **`cancel_task` / `empty_run`**（`OrderClosing`）：不想跑完的单把技师放出来。语义照平台前端 v3.0，都用坐席令牌：
   - **取消救援任务** = `rescue-info.vue` 任务行「取消任务」**`POST rms/taskCancel {caseId, taskId}`**：任务变 40、技师撤回，
     **订单回到 20 供应商已签收**，之后能重新派技师 / 重新模拟（2611302700011 实测）。**到达后不行**：平台回
