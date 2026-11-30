@@ -467,11 +467,13 @@ public class RescueAgentTools {
 
         list.add(new AgentTool("tech_busy",
                 "查技师在平台上被哪几单占着（平台规定一人同时只能一个执行中任务，签收新单失败「技师已经有执行中的任务」时用它查原因）。"
-                        + "按报案日期扫最近 days 天的在途订单，要十几秒。不传 tech 查全部技师。",
+                        + "默认按技师绑定的车实时查（不到 1 秒）；用户要「全面扫描 / 查得全一点」时带 deep=true，按报案日期扫最近 days 天（十来秒）。"
+                        + "不传 tech 查全部技师。",
                 schema(Map.of(
                         "tech", enumOf("hu 胡伟 / chen 陈，不传查全部", "hu", "chen"),
-                        "days", integer("扫最近几天报案的单，默认 14，最多 60"))), false,
-                args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14))));
+                        "deep", bool("全面扫描：扫最近 days 天报案的在途订单，能查到调度时没带车的单，慢"),
+                        "days", integer("deep 时扫最近几天报案的单，默认 14，最多 60"))), false,
+                args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14), boolArg(args, "deep", false))));
 
         list.add(new AgentTool("batch_status",
                 "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",
