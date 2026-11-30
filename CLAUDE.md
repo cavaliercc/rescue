@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (only a few: ExternalCallerTest, ExternalOrderControllerCaseListTest, ExternalRetCodeTest)
+mvn test                              # Run all tests (~76; most cover com.rescue.agent and TaskService stop/resume)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -348,7 +348,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   调度胡伟 + 自动匹配车 879 → jisSign / jisArrive / jisStart / jisComplete 全部一次成功，到场照 3/3、施救照 5/5，
   平台 36 已完成。⚠️ 随机终点只跑出 3 个上报点（目标 5 km，实际约 1 km——起点在钟山风景区，几个方向都规划不出像样的路，
   `pickDestination` 退而取最接近的那个），四步在 1.5 分钟内走完；平台照收，但轨迹不像真实救援。
-  已修：后端 `pickDestination` 一个方向缩放到头仍不在 ±15% 内就换方向，最多 `DEST_ROUNDS`=3 个方向（前端 `utils/amap.ts` 还是单方向）；
+  已修：`pickDestination` 一个方向缩放到头仍不在 ±15% 内就换方向，最多 `DEST_ROUNDS`=3 个方向（后端 `AmapService` 与前端 `utils/amap.ts` 同一算法，前端版同一起点实测 5 次 5.1~5.6 km）；
   同一起点重测 5 次全部 4.6~5.7 km / 10~12 个点，预览耗时 4~8 s。另外**路线挪到了预检**：确认卡写真实里程 / 上报点数 / 预计分钟，
   里程不到目标一半或少于 6 个点时加 ⚠；`run(params, plan.route())` 原样用确认卡那条（随机终点不重抽，所见即所得）。
   `create_orders`（2026-11-30，grok-4.7 + 真实高德 + 真实平台）：南京 2 单搭电 / 苏州 1 单拖车 10 km（实际 9.7 km）/
@@ -405,7 +405,8 @@ Per row:
 2. **目的地** — target km = `里程` × (1 ± `里程浮动`). Starts from a straight-line offset of
    `target / 1.3` on a random bearing, then calls driving-route planning and rescales until the actual
    driving distance is within ±15% of target (max 4 tries, keeps the closest; a bearing with no drivable
-   route is rotated away). The displayed 里程 is the **driving** distance, not straight-line.
+   route is rotated away; a bearing that stays far off after 4 tries is abandoned for another one, up to 3 bearings).
+   The displayed 里程 is the **driving** distance, not straight-line.
 3. **车主信息** — `随机车主信息` on (default) gives each row its own random plate/name/phone; the plate prefix comes
    from `utils/mock.ts`'s city table (苏A/浙B/…, fallback 省简称+A) and stays editable. Off = fixed form values.
 
