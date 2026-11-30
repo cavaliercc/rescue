@@ -219,7 +219,8 @@ public class OrderSimulation {
         // 自动技师流程从签收开始，>22（25 救援中 / 36 已完成 / 38 空驶 / 40 已取消 …）的单 jisSign 必然失败
         if (status < 0 || status > 22) {
             throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
-                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单");
+                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单"
+                    + (status == 36 || status == 38 || status == 40 ? "" : "；如果是本系统模拟停在中途的单，用续跑（resume_order）"));
         }
         AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
         if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");

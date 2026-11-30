@@ -48,7 +48,7 @@ class TaskServiceStopAfterTest {
         when(api.reportLocation(anyDouble(), anyDouble(), anyString(), any())).thenReturn(Map.of("code", 200));
         service = new TaskService(api, mock(H5RescueApiService.class), mock(CaseFileService.class),
                 mock(ReportSceneService.class), mock(ReportSimulationService.class), mock(RescueTaskMapper.class),
-                scheduler, new ObjectMapper(), mock(JdbcTemplate.class));
+                scheduler, new ObjectMapper().findAndRegisterModules(), mock(JdbcTemplate.class));
     }
 
     private String start(String stopAfter, int points) {
@@ -119,6 +119,55 @@ class TaskServiceStopAfterTest {
         assertTrue(st.isCompleted());
         assertEquals(null, st.getStopAfter());
         assertEquals(TaskService.TaskState.completed, st.getState());
+    }
+
+    @Test
+    void resumingAStoppedTaskContinuesFromTheNextStepWithAFreshToken() {
+        String id = start("arrived", 8);
+        runAllTicks();
+        assertTrue(service.getStatus(id).isArrived());
+
+        TaskService.FlowSnapshot snap = service.latestFlowFromMemoryForTest(id);
+        assertEquals(2, snap.step());
+        assertEquals(2, snap.reported());
+
+        TaskService.TaskStatus st = service.continueFlow(id, null, "tok-fresh");
+        assertEquals(TaskService.TaskState.running, st.getState());
+        runAllTicks();
+
+        st = service.getStatus(id);
+        assertTrue(st.isStarted());
+        assertTrue(st.isCompleted());
+        assertEquals(TaskService.TaskState.completed, st.getState());
+        assertEquals(null, st.getStopAfter());
+        verify(api, times(1)).technicianSign(anyString(), any(), anyString());
+        verify(api, times(1)).technicianArrive(anyString(), any(), anyString());
+        verify(api).technicianStart(anyString(), any(), org.mockito.ArgumentMatchers.eq("tok-fresh"));
+        verify(api).technicianComplete(anyString(), any(), org.mockito.ArgumentMatchers.eq("tok-fresh"));
+        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), anyString(), any());
+    }
+
+    @Test
+    void aRouteAlreadyUsedUpStillAdvancesOneStepPerTick() {
+        String id = start("started", 1); // 1 个点：第一拍就 100%，到达 + 开始后停下，路线已用完
+        runAllTicks();
+        assertTrue(service.getStatus(id).isStarted());
+        assertEquals(1, service.latestFlowFromMemoryForTest(id).reported());
+
+        service.continueFlow(id, null, "tok2");
+        runAllTicks();
+
+        assertTrue(service.getStatus(id).isCompleted());
+    }
+
+    @Test
+    void cannotResumeARunningTaskOrStopBeforeTheCurrentStep() {
+        String id = start("arrived", 8);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> service.continueFlow(id, null, "t"),
+                "还在跑");
+        runAllTicks();
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.continueFlow(id, "signed", "t"),
+                "已经到达了，不能停在签收");
     }
 
     @Test

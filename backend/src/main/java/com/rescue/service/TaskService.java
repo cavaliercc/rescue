@@ -381,6 +381,108 @@ public class TaskService {
                 .collect(Collectors.toList());
     }
 
+    /** 续跑要看的：这单最近一次模拟任务走到了哪 */
+    public record FlowSnapshot(String taskId, String caseId, String workId, String jisId, String jisName, String state,
+                               String channel, boolean autoFlow, boolean uploadPhotos, boolean signed, boolean arrived,
+                               boolean started, boolean completed, String stopAfter, int reported, int total,
+                               int intervalSeconds) {
+        /** 已走到的步骤：0 还没签收 / 1 签收 / 2 到达 / 3 开始 / 4 完成 */
+        public int step() {
+            return completed ? 4 : started ? 3 : arrived ? 2 : signed ? 1 : 0;
+        }
+    }
+
+    /** 这单最近一次（按创建时间）的模拟任务；内存里有就用内存的（标志位比库里新），没有回 null */
+    public FlowSnapshot latestFlow(String caseId) {
+        RescueTask row = taskMapper.selectOne(new LambdaQueryWrapper<RescueTask>()
+                .eq(RescueTask::getCaseId, caseId)
+                .orderByDesc(RescueTask::getCreatedAt)
+                .last("LIMIT 1"));
+        return row == null ? null : snapshotOf(row);
+    }
+
+    /** 测试用：不经库，直接按内存里的任务取快照 */
+    FlowSnapshot latestFlowFromMemoryForTest(String taskId) {
+        TaskContext ctx = activeTasks.get(taskId);
+        return ctx == null ? null : snapshotOf(ctx.getEntity());
+    }
+
+    private FlowSnapshot snapshotOf(RescueTask row) {
+        TaskContext ctx = activeTasks.get(row.getTaskId());
+        RescueTask e = ctx != null ? ctx.getEntity() : row;
+        String state = ctx != null ? ctx.getState().name() : String.valueOf(e.getStatus());
+        int total;
+        if (ctx != null) {
+            total = ctx.getPoints().size();
+        } else {
+            try {
+                total = objectMapper.readValue(e.getRoutePointsJson(), new TypeReference<List<RoutePoint>>() {}).size();
+            } catch (Exception ex) {
+                total = 0;
+            }
+        }
+        int reported = e.getCurrentPointIndex() == null ? 0 : e.getCurrentPointIndex();
+        return new FlowSnapshot(e.getTaskId(), e.getCaseId(), e.getWorkId(), e.getJisId(), e.getJisName(), state,
+                e.getChannel() == null ? "APP" : e.getChannel(),
+                Boolean.TRUE.equals(e.getAutoTechnicianFlow()), Boolean.TRUE.equals(e.getUploadPhotos()),
+                Boolean.TRUE.equals(e.getSigned()), Boolean.TRUE.equals(e.getArrived()),
+                Boolean.TRUE.equals(e.getStarted()), Boolean.TRUE.equals(e.getCompleted()),
+                e.getStopAfter(), Math.min(reported, total), total,
+                e.getIntervalSeconds() == null ? 30 : e.getIntervalSeconds());
+    }
+
+    /**
+     * 续跑：把一单停在中途（停止点 / 中途失败）的模拟<b>接着同一个任务</b>往下走——同一个 taskId、日志接着记，
+     * 剩下的路线照常上报，到达 / 开始 / 完成照常按进度和照片闸门触发；路线已跑完就每一拍推一步。
+     * 还没签收的先补签收。技师 App token 换成调用方刚登录拿到的（旧的可能已被别的登录挤掉）。
+     *
+     * @param stopAfter 这次走到哪停（signed / arrived / started），null = 走到完成；必须在当前步骤之后
+     */
+    public TaskStatus continueFlow(String taskId, String stopAfter, String esbToken) {
+        TaskContext old = activeTasks.get(taskId);
+        RescueTask e = old != null ? old.getEntity()
+                : taskMapper.selectOne(new LambdaQueryWrapper<RescueTask>().eq(RescueTask::getTaskId, taskId).last("LIMIT 1"));
+        if (e == null) throw new IllegalArgumentException("任务不存在: " + taskId);
+        if (old != null && (old.getState() == TaskState.running || old.getState() == TaskState.paused)) {
+            throw new IllegalStateException("任务 " + taskId + " 还在跑（" + old.getState() + "），不用续跑");
+        }
+        if (isH5(e)) throw new IllegalStateException("H5 通道的任务不支持续跑");
+        if (!Boolean.TRUE.equals(e.getAutoTechnicianFlow()) || e.getWorkId() == null) {
+            throw new IllegalStateException("任务 " + taskId + " 没开自动技师流程（或没有救援任务号），续跑不了");
+        }
+        if (Boolean.TRUE.equals(e.getCompleted())) throw new IllegalStateException("任务 " + taskId + " 已经走到完成了");
+        String stop = normalizeStopAfter(stopAfter);
+        int current = Boolean.TRUE.equals(e.getStarted()) ? 3 : Boolean.TRUE.equals(e.getArrived()) ? 2
+                : Boolean.TRUE.equals(e.getSigned()) ? 1 : 0;
+        if (stepIndex(stop) <= current) {
+            throw new IllegalArgumentException("已经走到第 " + current + " 步了，停止点要在它之后");
+        }
+        e.setStopAfter(stop);
+        if (esbToken != null && !esbToken.isBlank()) e.setEsbToken(esbToken);
+        e.setStatus(TaskState.running.name());
+        e.setUpdatedAt(LocalDateTime.now());
+        taskMapper.updateById(e);
+        try {
+            restoreTask(e);
+        } catch (Exception ex) {
+            e.setStatus(TaskState.stopped.name());
+            taskMapper.updateById(e);
+            throw new IllegalStateException("恢复任务失败：" + ex.getMessage(), ex);
+        }
+        TaskContext ctx = activeTasks.get(taskId);
+        log.info("[续跑] 任务 {} 订单 {} 从第 {} 步接着走，停止点 {}", taskId, e.getCaseId(), current, stop == null ? "完成" : stop);
+        if (!Boolean.TRUE.equals(e.getSigned())) {
+            triggerSign(ctx);
+            if (!Boolean.TRUE.equals(e.getSigned())) {
+                if (ctx.getFuture() != null) ctx.getFuture().cancel(false);
+                ctx.setState(TaskState.stopped);
+                updateTaskStatusInDb(ctx);
+                throw new IllegalStateException("续跑时技师签收失败，任务已停下（看任务日志）");
+            }
+        }
+        return buildStatusFromCtx(ctx);
+    }
+
     public String getActiveWorkIdByCaseId(String caseId) {
         if (caseId == null || caseId.isBlank()) return null;
 

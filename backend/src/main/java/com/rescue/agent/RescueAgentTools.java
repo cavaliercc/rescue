@@ -50,6 +50,7 @@ public class RescueAgentTools {
     private final BatchSimulation batches;
     private final ReportFiling reportFiling;
     private final ActionLog actionLog;
+    private final OrderResume resume;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -63,6 +64,7 @@ public class RescueAgentTools {
                             BatchSimulation batches,
                             ReportFiling reportFiling,
                             ActionLog actionLog,
+                            OrderResume resume,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -75,6 +77,7 @@ public class RescueAgentTools {
         this.batches = batches;
         this.reportFiling = reportFiling;
         this.actionLog = actionLog;
+        this.resume = resume;
         this.mapper = mapper;
     }
 
@@ -237,6 +240,18 @@ public class RescueAgentTools {
                     // 执行时用确认卡上那条路线（随机终点不重抽）
                     return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
                             () -> simulation.run(params, plan.route()));
+                }));
+
+        list.add(new AgentTool("resume_order",
+                "续跑（写操作，需用户确认）：本系统模拟停在中途的单（停在签收 / 到达 / 开始，或中途某一步失败）接着往下走，"
+                        + "用同一个模拟任务、派单技师自己的账号，剩下的路线接着报、步骤照常触发、照片照常传。默认走到完成。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "stopAfter", enumOf("这次走到哪停：signed 签收 / arrived 到达 / started 开始 / completed 完成（默认）",
+                                "signed", "arrived", "started", "completed")), "caseId"), true,
+                args -> {
+                    OrderResume.Plan plan = resume.plan(requireStr(args, "caseId"), strArg(args, "stopAfter", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
                 }));
 
         list.add(new AgentTool("task_control",

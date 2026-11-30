@@ -131,6 +131,7 @@ const RUNNING_HINT: Record<string, string> = {
   create_orders: '执行中：逐单提交到平台…',
   simulate_orders: '启动批量…',
   submit_report: '提交报备到平台…',
+  resume_order: '重新登录技师、接着跑…',
   task_control: '执行中…',
 }
 
@@ -152,6 +153,7 @@ const EXAMPLES = [
   { text: '用胡伟把订单 跑一遍模拟', send: false },
   { text: '把这几单批量模拟：', send: false },
   { text: '给订单 报备「客户等不及」', send: false },
+  { text: '把订单 接着跑完', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]
