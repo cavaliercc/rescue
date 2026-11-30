@@ -221,8 +221,9 @@ public class RescueAgentTools {
                             boolArg(args, "uploadPhotos", true),
                             20);
                     OrderSimulation.Plan plan = simulation.plan(params);
+                    // 执行时用确认卡上那条路线（随机终点不重抽）
                     return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
-                            () -> simulation.run(params));
+                            () -> simulation.run(params, plan.route()));
                 }));
 
         list.add(new AgentTool("task_control",

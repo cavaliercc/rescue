@@ -237,6 +237,45 @@ class OrderSimulationTest {
     }
 
     @Test
+    void thePreviewShowsTheRealRouteAndTheRunReusesItInsteadOfPickingAgain() {
+        order(0, "3", false);
+        rescueTask(null, null);
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.800000", "32.000000"), 9.4, "随机路口", "320100"));
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.summary().contains("驾车 9.4 km"), plan.summary());
+        assertTrue(plan.summary().contains("随机路口"));
+        assertFalse(plan.summary().contains("⚠"), "9.4 km、19 个点不该有提示");
+
+        OrderSimulation.Result r = sim.run(params("hu"), plan.route());
+
+        verify(amap, org.mockito.Mockito.times(1)).pickDestination(any(), anyDouble());
+        verify(amap, org.mockito.Mockito.times(1)).planDriving(any(), any());
+        assertEquals(plan.route().points().size(), r.totalPoints());
+    }
+
+    @Test
+    void aRouteFarShorterThanTheTargetIsFlaggedOnTheCard() {
+        order(0, "3", false);
+        rescueTask(null, null);
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.710000", "32.000000"), 1.0, "钟山风景区某处", "320102"));
+        when(amap.planDriving(any(), any())).thenReturn(new AmapService.Route(List.of(
+                new AmapService.Point("118.700000", "32.000000"),
+                new AmapService.Point("118.710000", "32.000000")), 1000, 120));
+
+        String summary = sim.plan(params("hu")).summary();
+
+        assertTrue(summary.contains("只找到 1.0 km"), summary);
+        assertTrue(summary.contains("个上报点，签收→完成会在约"), summary);
+    }
+
+    @Test
     void resampleKeepsTheFirstPointAndStepsEvenly() {
         // 经线上 0.01° ≈ 1112 m，按 500 m 步长应得 起点 + 2 个点
         List<AmapService.Point> pts = AmapService.resample(List.of(

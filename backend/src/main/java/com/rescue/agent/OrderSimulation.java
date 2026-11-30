@@ -78,7 +78,12 @@ public class OrderSimulation {
     public record Plan(Params params, Map<String, Object> order, String workId, String dispatchedJisId,
                        Tech tech, boolean needAssign, int rescueOrgId, boolean needDispatch,
                        String vehId, String vehNote, AmapService.Point origin, AmapService.Point destination,
-                       String destinationAddress, List<String> warnings) {
+                       String destinationAddress, List<String> warnings, RoutePreview route) {
+
+        Plan withRoute(RoutePreview r) {
+            return new Plan(params, order, workId, dispatchedJisId, tech, needAssign, rescueOrgId, needDispatch,
+                    vehId, vehNote, origin, destination, destinationAddress, warnings, r);
+        }
 
         int caseStatus() {
             return statusOf(order);
@@ -96,15 +101,36 @@ public class OrderSimulation {
             } else {
                 lines.add("· 已调度给 " + tech.name() + "，不再派单/调度");
             }
-            lines.add("· 路线：" + str(order.get("rescueAddress")) + " → "
-                    + (destination == null ? "随机终点（约 " + params.randomDestKm() + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress));
+            if (route != null) {
+                lines.add("· 路线：" + str(order.get("rescueAddress")) + " → " + route.destAddress()
+                        + (route.random() ? "（随机终点，只用于 GPS 轨迹，不回传平台）" : ""));
+                lines.add("· 驾车 " + route.km() + " km，" + route.points().size() + " 个上报点，约 "
+                        + route.minutes(params.intervalSeconds()) + " 分钟跑完");
+            } else {
+                lines.add("· 路线：" + str(order.get("rescueAddress")) + " → "
+                        + (destination == null ? "随机终点（约 " + params.randomDestKm() + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress));
+            }
             lines.add("· GPS 上报：" + (int) params.speedKmh() + " km/h，每 " + params.intervalSeconds() + " 秒一次"
                     + (params.autoTechnicianFlow() ? "；自动 签收→到达→开始→完成" : "；不自动走技师流程")
                     + (params.autoTechnicianFlow() && params.uploadPhotos() ? "，过程中传照片" : ""));
             for (String w : warnings) lines.add("⚠ " + w);
+            if (route != null) for (String w : route.warnings()) lines.add("⚠ " + w);
             return String.join("\n", lines);
         }
     }
+
+    /**
+     * 预检时就定下的终点 + 路线 + 上报点：确认卡上显示真实里程 / 点数，执行时原样使用（随机终点不重抽，所见即所得）。
+     */
+    public record RoutePreview(AmapService.Point dest, String destAddress, boolean random, double km,
+                               List<AmapService.Point> points, List<String> warnings) {
+        int minutes(int intervalSeconds) {
+            return (int) Math.ceil(points.size() * (double) intervalSeconds / 60);
+        }
+    }
+
+    /** 上报点少于这个数，签收→到达→开始→完成会挤在几分钟里走完 */
+    static final int MIN_GOOD_POINTS = 6;
 
     public record Result(String taskId, String workId, String techName, int totalPoints, double routeKm,
                          int estimatedMinutes, boolean randomDestination, boolean autoTechnicianFlow,
@@ -113,7 +139,8 @@ public class OrderSimulation {
 
     // ── 预检 ────────────────────────────────────────────────────
 
-    public Plan plan(Params p) {
+    /** 只读预检（不规划路线）：订单状态、活跃任务、技师、车辆 */
+    Plan check(Params p) {
         String caseId = p.caseId();
         if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
         if (p.tech() != null && !TECHS.contains(p.tech())) {
@@ -171,7 +198,41 @@ public class OrderSimulation {
             }
         }
         return new Plan(p, order, workId, dispatchedJisId, tech, needAssign, orgId, needDispatch,
-                vehId, vehNote, origin, destination, destination == null ? "" : str(order.get("destAddress")), warnings);
+                vehId, vehNote, origin, destination, destination == null ? "" : str(order.get("destAddress")), warnings, null);
+    }
+
+    /** 预检 + 路线预览（只读，会调高德）：给确认卡用 */
+    public Plan plan(Params p) {
+        Plan plan = check(p);
+        return plan.withRoute(previewRoute(plan));
+    }
+
+    /** 定终点（没有就随机）→ 规划 → 重采样；里程远低于目标或点太少时给出提示 */
+    RoutePreview previewRoute(Plan plan) {
+        Params p = plan.params();
+        AmapService.Point dest = plan.destination();
+        String destAddress = plan.destinationAddress();
+        boolean random = dest == null;
+        double target = Math.max(0.5, p.randomDestKm());
+        if (random) {
+            AmapService.Destination d = amap.pickDestination(plan.origin(), target);
+            dest = d.point();
+            destAddress = d.address();
+        }
+        AmapService.Route route = amap.planDriving(plan.origin(), dest);
+        List<AmapService.Point> points = AmapService.resample(route.points(), p.speedKmh() / 3.6 * p.intervalSeconds());
+        if (points.size() < 2) throw new IllegalStateException("路线太短或步长太大，采样点不足：调低速度或上报间隔");
+        double km = Math.round(route.distanceMeters() / 100.0) / 10.0;
+        List<String> warnings = new ArrayList<>();
+        if (random && km < target * 0.5) {
+            warnings.add("随机终点只找到 " + km + " km 的路线（目标 " + target + " km），救援点附近路网稀疏（景区 / 湖边 / 园区）");
+        }
+        if (points.size() < MIN_GOOD_POINTS) {
+            int minutes = (int) Math.ceil(points.size() * (double) p.intervalSeconds() / 60);
+            warnings.add("只有 " + points.size() + " 个上报点，签收→完成会在约 " + minutes
+                    + " 分钟内走完；想更像真实救援可以调低速度或缩短上报间隔" + (random ? "、调大随机终点里程" : ""));
+        }
+        return new RoutePreview(dest, destAddress, random, km, points, warnings);
     }
 
     /**
@@ -239,24 +300,25 @@ public class OrderSimulation {
     // ── 执行 ────────────────────────────────────────────────────
 
     public Result run(Params p) {
-        Plan plan = plan(p);
+        return run(p, null);
+    }
+
+    /**
+     * @param preview 确认卡上那条路线（{@link #plan} 算的）；null 就现算。订单状态 / 技师空闲照样重新预检。
+     */
+    public Result run(Params p, RoutePreview preview) {
+        Plan plan = check(p);
         List<String> done = new ArrayList<>();
         String caseId = p.caseId();
         try {
             // 1. 终点 + 路线：放在动平台之前
-            AmapService.Point dest = plan.destination();
-            String destAddress = plan.destinationAddress();
-            boolean randomDest = dest == null;
-            if (randomDest) {
-                AmapService.Destination d = amap.pickDestination(plan.origin(), Math.max(0.5, p.randomDestKm()));
-                dest = d.point();
-                destAddress = d.address();
-                done.add("随机终点：" + d.address() + "（驾车约 " + d.km() + " km）");
-            }
-            AmapService.Route route = amap.planDriving(plan.origin(), dest);
-            List<AmapService.Point> points = AmapService.resample(route.points(), p.speedKmh() / 3.6 * p.intervalSeconds());
-            if (points.size() < 2) throw new IllegalStateException("路线太短或步长太大，采样点不足：调低速度或上报间隔");
-            done.add("路线规划：" + Math.round(route.distanceMeters() / 100.0) / 10.0 + " km，" + points.size() + " 个上报点");
+            RoutePreview route = preview != null ? preview : previewRoute(plan);
+            String destAddress = route.destAddress();
+            boolean randomDest = route.random();
+            List<AmapService.Point> points = route.points();
+            if (randomDest) done.add("随机终点：" + destAddress);
+            done.add("路线规划：" + route.km() + " km，" + points.size() + " 个上报点");
+            for (String w : route.warnings()) done.add("⚠ " + w);
 
             // 2. 技师现登录（token 要最新的）
             Tech tech = login(plan.tech().key());
@@ -316,7 +378,7 @@ public class OrderSimulation {
 
             int minutes = (int) Math.ceil(points.size() * (double) p.intervalSeconds() / 60);
             return new Result(started.getTaskId(), workId, tech.name(), points.size(),
-                    Math.round(route.distanceMeters() / 100.0) / 10.0, minutes, randomDest, autoFlow, photos, done);
+                    route.km(), minutes, randomDest, autoFlow, photos, done);
         } catch (RuntimeException e) {
             String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
             throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);

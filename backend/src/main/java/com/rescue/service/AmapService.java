@@ -27,6 +27,8 @@ public class AmapService {
 
     static final double ROAD_FACTOR = 1.3;
     static final double MILEAGE_TOLERANCE = 0.15;
+    /** 随机终点最多换几个方向（每个方向最多 4 次规划） */
+    static final int DEST_ROUNDS = 3;
     /** 高德 Web 服务有 QPS 限制，连续调用之间留个间隔 */
     private static final long GAP_MS = 120;
 
@@ -190,32 +192,38 @@ public class AmapService {
     }
 
     /**
-     * 从起点按目标驾车里程反推一个终点：直线 target/1.3 起步，规划后按比值缩放，直到驾车里程在 ±15% 内（最多 4 次，取最接近的）；
-     * 某方向规划不出路线就转 90~180°。终点只用来生成 GPS 轨迹，不回传平台。
+     * 从起点按目标驾车里程反推一个终点：直线 target/1.3 起步，规划后按比值缩放，直到驾车里程在 ±15% 内（每个方向最多 4 次）；
+     * 某方向规划不出路线就转 90~180°。一个方向缩放到头仍差得远（起点在景区 / 湖边 / 路网稀疏，实测钟山风景区 5 km 只找到 1 km），
+     * 换个方向重来，最多 {@link #DEST_ROUNDS} 个方向，取全程最接近目标的。终点只用来生成 GPS 轨迹，不回传平台。
      */
     public Destination pickDestination(Point origin, double targetKm) {
-        double straight = targetKm * 1000 / ROAD_FACTOR;
-        double bearing = random.nextDouble() * 360;
         Point bestPoint = null;
         double bestKm = 0;
-        for (int attempt = 0; attempt < 4; attempt++) {
-            Point candidate = offset(origin, straight, bearing);
-            double km;
-            try {
-                km = planDriving(origin, candidate).distanceMeters() / 1000.0;
-            } catch (RuntimeException e) {
-                bearing = (bearing + 90 + random.nextDouble() * 90) % 360;
+        double bearing = random.nextDouble() * 360;
+        for (int round = 0; round < DEST_ROUNDS; round++) {
+            double straight = targetKm * 1000 / ROAD_FACTOR;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                Point candidate = offset(origin, straight, bearing);
+                double km;
+                try {
+                    km = planDriving(origin, candidate).distanceMeters() / 1000.0;
+                } catch (RuntimeException e) {
+                    bearing = (bearing + 90 + random.nextDouble() * 90) % 360;
+                    pause();
+                    continue;
+                }
                 pause();
-                continue;
+                if (bestPoint == null || Math.abs(km - targetKm) < Math.abs(bestKm - targetKm)) {
+                    bestPoint = candidate;
+                    bestKm = km;
+                }
+                if (km > 0 && Math.abs(km - targetKm) / targetKm <= MILEAGE_TOLERANCE) break;
+                double ratio = km > 0 ? Math.min(Math.max(targetKm / km, 0.3), 3) : 2;
+                // 直线放到目标的 3 倍还不够，这个方向没救了
+                straight = Math.min(targetKm * 3000, Math.max(300, straight * ratio));
             }
-            pause();
-            if (bestPoint == null || Math.abs(km - targetKm) < Math.abs(bestKm - targetKm)) {
-                bestPoint = candidate;
-                bestKm = km;
-            }
-            if (km > 0 && Math.abs(km - targetKm) / targetKm <= MILEAGE_TOLERANCE) break;
-            double ratio = km > 0 ? Math.min(Math.max(targetKm / km, 0.3), 3) : 2;
-            straight = Math.max(300, straight * ratio);
+            if (bestPoint != null && Math.abs(bestKm - targetKm) / targetKm <= MILEAGE_TOLERANCE) break;
+            bearing = (bearing + 100 + random.nextDouble() * 160) % 360;
         }
         if (bestPoint == null) throw new IllegalStateException("随机终点生成失败：该起点几个方向都规划不出驾车路线");
         String[] geo = null;
