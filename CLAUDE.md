@@ -253,7 +253,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。工具是**意图级**的——
 不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
 技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。写操作一律**先预检、用户确认后才执行**。
-还没做：报备、批量多单（多技师分波次）。
+还没做：报备。
 
 - **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
   `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  写 `create_orders` `simulate_order` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status`；写 `create_orders` `simulate_order` `simulate_orders` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -295,6 +295,14 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   `agent.create.case-from-org-id` ← `AGENT_CASE_FROM_ORG_ID`（1069）；故障描述按项目给默认（`defaultDesc`）。
   随机车主 / 车牌表和救援项目字典在 `OrderMock`，是 `utils/mock.ts` / `constants/rescue.ts` 的照抄，两边改动要同步。
   「建完再模拟」靠确认后的「【已执行】…订单号」随历史回传，模型下一轮再对单号调 `simulate_order`。
+- **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
+  每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
+  两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
+  已调度的单（`!needDispatch`）绑派单技师，其余按队列长度轮流分。确认后**立刻返回 `batchId`**，后台跑；同一时间只允许一批。
+  一单（含等技师）最长 60 分钟，超时放弃接着排。`GET /api/agent/batches/{id}`（`batch_status` 同源）回每单状态 + 任务进度 / 四个节点；
+  `POST /api/agent/batches/{id}/stop` 只是不再启动后面的单，在跑的照常跑完（页面「停止批量」按钮，按钮本身即确认）。
+  批次只在内存：**后端重启后没启动的单不会再启动**（已启动的任务照常由 TaskService 恢复）。页面 `components/agent/BatchProgressCard.vue`
+  每 5 s 拉一次。随机终点的路线在启动时才规划（预览要逐单查高德太慢），所以批量的确认卡没有里程，里程写在每单的状态里。
 - **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
   算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
   坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。

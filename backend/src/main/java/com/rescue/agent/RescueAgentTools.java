@@ -47,6 +47,7 @@ public class RescueAgentTools {
     private final ReportSimulationService reportSimulation;
     private final OrderSimulation simulation;
     private final OrderCreation creation;
+    private final BatchSimulation batches;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -57,6 +58,7 @@ public class RescueAgentTools {
                             ReportSimulationService reportSimulation,
                             OrderSimulation simulation,
                             OrderCreation creation,
+                            BatchSimulation batches,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -66,6 +68,7 @@ public class RescueAgentTools {
         this.reportSimulation = reportSimulation;
         this.simulation = simulation;
         this.creation = creation;
+        this.batches = batches;
         this.mapper = mapper;
     }
 
@@ -263,6 +266,42 @@ public class RescueAgentTools {
                     });
                 }));
 
+        Map<String, Object> batchProps = new LinkedHashMap<>();
+        batchProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "要模拟的订单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
+        batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string", "enum", OrderSimulation.TECHS),
+                "description", "用哪几位技师，默认全部（hu 胡伟，chen 陈）"));
+        batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
+        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
+        batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
+        batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
+        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5"));
+        batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
+        list.add(new AgentTool("simulate_orders",
+                "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，两位技师并行；"
+                        + "已调度的单只给派单技师，其余轮流分。确认后在后台跑，立刻返回批次号，用 batch_status 看进度。"
+                        + "只有一单时用 simulate_order。",
+                schema(batchProps, "caseIds"), true,
+                args -> {
+                    List<String> ids = stringList(args.get("caseIds"));
+                    List<String> techs = stringList(args.get("techs"));
+                    BatchSimulation.Params params = new BatchSimulation.Params(ids, techs,
+                            args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
+                            clamp(numArg(args, "speedKmh", 60), 10, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                            boolArg(args, "autoTechnicianFlow", true),
+                            boolArg(args, "uploadPhotos", true));
+                    BatchSimulation.Plan plan = batches.plan(params);
+                    return new PendingActions.Proposal(plan.title(), plan.summary(),
+                            () -> batches.start(plan, AgentController.currentUser()));
+                }));
+
+        list.add(new AgentTool("batch_status",
+                "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",
+                schema(Map.of("batchId", str("批次号 BATCH_xxx，可省略"))), false,
+                args -> batches.status(strArg(args, "batchId", null))));
+
         Map<String, Object> createProps = new LinkedHashMap<>();
         createProps.put("city", str("地市名，如 南京 / 苏州 / 杭州；直辖市也行。省份不行"));
         createProps.put("count", integer("建几单，1~" + OrderCreation.MAX_COUNT + "，默认 1"));
@@ -297,6 +336,17 @@ public class RescueAgentTools {
                 }));
 
         return list;
+    }
+
+    /** 模型有时把数组传成 "a,b" 字符串，两种都收 */
+    static List<String> stringList(Object v) {
+        List<String> out = new ArrayList<>();
+        if (v instanceof Collection<?> c) {
+            for (Object o : c) if (o != null && !String.valueOf(o).isBlank()) out.add(String.valueOf(o).trim());
+        } else if (v != null) {
+            for (String part : String.valueOf(v).split("[,，\\s]+")) if (!part.isBlank()) out.add(part.trim());
+        }
+        return out;
     }
 
     private static String mark(boolean b) {

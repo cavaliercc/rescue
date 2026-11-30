@@ -32,6 +32,7 @@ public class AgentController {
     private final LlmClient llm;
     private final PendingActions pendingActions;
     private final com.rescue.service.AmapService amap;
+    private final BatchSimulation batches;
 
     /** 请求体 {@code {messages: [{role: user|assistant, content}]}}，最后一条是这次的提问 */
     @SuppressWarnings("unchecked")
@@ -75,8 +76,29 @@ public class AgentController {
         }
     }
 
+    /** 批量模拟进度（页面的批次进度卡每 5 s 拉一次） */
+    @GetMapping("/batches/{id}")
+    public ApiResponse<Map<String, Object>> batch(@PathVariable String id) {
+        try {
+            return ApiResponse.ok(batches.status(id));
+        } catch (RuntimeException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
+    /** 停止批量：不再启动后面的单，在跑的任务照常跑完。按钮本身就是确认，不走待确认操作 */
+    @PostMapping("/batches/{id}/stop")
+    public ApiResponse<Map<String, Object>> stopBatch(@PathVariable String id) {
+        try {
+            log.info("[agent] {} 停止批量 {}", currentUser(), id);
+            return ApiResponse.ok(batches.stop(id));
+        } catch (RuntimeException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
     /** SecurityConfig 已保证 /api/agent/** 有登录用户 */
-    private static String currentUser() {
+    static String currentUser() {
         Authentication a = SecurityContextHolder.getContext().getAuthentication();
         return a == null ? "" : a.getName();
     }

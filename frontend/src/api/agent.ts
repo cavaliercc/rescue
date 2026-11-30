@@ -56,6 +56,32 @@ async function call<T>(method: 'get' | 'post', url: string, data?: unknown, time
   }
 }
 
+/** 批量模拟进度（GET /api/agent/batches/{id}） */
+export interface BatchItem {
+  caseId: string
+  tech: string
+  bound: boolean
+  state: 'waiting' | 'starting' | 'running' | 'done' | 'failed' | 'skipped'
+  message?: string
+  taskId?: string
+  taskState?: string
+  progress?: number
+  signed?: boolean
+  arrived?: boolean
+  started?: boolean
+  completed?: boolean
+  photoMessage?: string
+}
+
+export interface BatchStatus {
+  batchId: string
+  state: 'running' | 'stopping' | 'stopped' | 'finished'
+  createdAt: string
+  finishedAt?: string
+  counts: Record<string, number>
+  items: BatchItem[]
+}
+
 export class AgentAuthError extends Error {
   constructor() {
     super('未登录或登录已过期，请重新登录')
@@ -69,4 +95,6 @@ export const agentApi = {
   /** 模拟一单：随机终点 + 路线规划 + 派单调度 + 启动，十几到几十秒 */
   confirm: (id: string) => call<unknown>('post', `/api/agent/actions/${id}/confirm`, undefined, 180000),
   cancel: (id: string) => call<null>('post', `/api/agent/actions/${id}/cancel`),
+  batch: (id: string) => call<BatchStatus>('get', `/api/agent/batches/${id}`),
+  stopBatch: (id: string) => call<BatchStatus>('post', `/api/agent/batches/${id}/stop`),
 }

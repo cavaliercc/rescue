@@ -1,0 +1,206 @@
+package com.rescue.agent;
+
+import com.rescue.service.TaskService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class BatchSimulationTest {
+
+    private OrderSimulation sim;
+    private TaskService tasks;
+    private BatchSimulation batch;
+    /** taskId → 当前状态，测试里手动推进 */
+    private final Map<String, TaskService.TaskState> taskStates = new ConcurrentHashMap<>();
+    /** run 被调用时记录 caseId，以及当时同一技师上一单是否已结束 */
+    private final List<String> started = new CopyOnWriteArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        sim = mock(OrderSimulation.class);
+        tasks = mock(TaskService.class);
+        batch = new BatchSimulation(sim, tasks, 5, 10_000);
+        when(sim.techOf("hu")).thenReturn(new OrderSimulation.Tech("hu", "101", "胡伟", "t1"));
+        when(sim.techOf("chen")).thenReturn(new OrderSimulation.Tech("chen", "102", "陈", "t2"));
+        when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of());
+        when(tasks.getStatus(anyString())).thenAnswer(inv -> {
+            TaskService.TaskStatus st = new TaskService.TaskStatus();
+            String id = inv.getArgument(0);
+            st.setTaskId(id);
+            st.setState(taskStates.getOrDefault(id, TaskService.TaskState.running));
+            st.setAutoTechnicianFlow(true);
+            st.setCompleted(st.getState() == TaskService.TaskState.completed);
+            return st;
+        });
+    }
+
+    private static OrderSimulation.Plan check(String caseId, String boundTech) {
+        OrderSimulation.Params p = new OrderSimulation.Params(caseId, null, null, 60, 30, 5, true, true, 20);
+        OrderSimulation.Tech tech = "chen".equals(boundTech)
+                ? new OrderSimulation.Tech("chen", "102", "陈", "t2") : new OrderSimulation.Tech("hu", "101", "胡伟", "t1");
+        return new OrderSimulation.Plan(p, Map.of("caseStatusName", boundTech != null ? "供应商已调度" : "未派单",
+                "rescueCategoryName", "搭电"), "", boundTech != null ? tech.jisId() : "", tech,
+                boundTech == null, 1057, boundTech == null, "", "不指定", null, null, "", List.of(), null);
+    }
+
+    private void orders(Object... caseAndBound) {
+        when(sim.check(any(OrderSimulation.Params.class), eq(false))).thenAnswer(inv -> {
+            OrderSimulation.Params p = inv.getArgument(0);
+            return check(p.caseId(), boundOf(p.caseId(), caseAndBound));
+        });
+        when(sim.run(any(OrderSimulation.Params.class))).thenAnswer(inv -> {
+            OrderSimulation.Params p = inv.getArgument(0);
+            started.add(p.caseId() + "@" + p.tech());
+            String taskId = "TASK_" + p.caseId();
+            taskStates.put(taskId, TaskService.TaskState.running);
+            return new OrderSimulation.Result(taskId, "W", p.tech(), 10, 5.0, 5, true, true, true, List.of());
+        });
+    }
+
+    private static String boundOf(String caseId, Object[] caseAndBound) {
+        for (int i = 0; i < caseAndBound.length; i += 2) if (caseAndBound[i].equals(caseId)) return (String) caseAndBound[i + 1];
+        return null;
+    }
+
+    private static BatchSimulation.Params params(String... ids) {
+        return new BatchSimulation.Params(List.of(ids), List.of(), null, 60, 30, 5, true, true);
+    }
+
+    private void awaitFinished(String id) throws InterruptedException {
+        for (int i = 0; i < 400; i++) {
+            String state = String.valueOf(batch.status(id).get("state"));
+            if (state.equals("finished") || state.equals("stopped")) return;
+            Thread.sleep(10);
+        }
+        throw new AssertionError("批次没结束：" + batch.status(id));
+    }
+
+    private void awaitStarted(int n) throws InterruptedException {
+        for (int i = 0; i < 400 && started.size() < n; i++) Thread.sleep(10);
+        assertEquals(n, started.size(), "已启动：" + started);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> row(Map<String, Object> status, String caseId) {
+        return ((List<Map<String, Object>>) status.get("items")).stream()
+                .filter(r -> caseId.equals(r.get("caseId"))).findFirst().orElseThrow();
+    }
+
+    @Test
+    void boundOrdersGoToTheirTechnicianAndTheRestAreSpreadEvenly() {
+        orders("A", "chen", "B", null, "C", null, "D", null);
+
+        BatchSimulation.Plan plan = batch.plan(params("A", "B", "C", "D"));
+
+        Map<String, String> techOf = new java.util.HashMap<>();
+        for (BatchSimulation.PlannedItem it : plan.items()) techOf.put(it.caseId(), it.techKey());
+        assertEquals("chen", techOf.get("A"), "已调度给陈的单只能给陈");
+        assertEquals(2, techOf.values().stream().filter("hu"::equals).count());
+        assertEquals(2, techOf.values().stream().filter("chen"::equals).count());
+        assertEquals(List.of("A", "B", "C", "D"), plan.items().stream().map(BatchSimulation.PlannedItem::caseId).toList());
+        assertTrue(plan.summary().contains("已调度给他"));
+    }
+
+    @Test
+    void oneBadOrderRefusesTheWholeBatchUpFront() {
+        orders("A", null, "B", null);
+        when(sim.check(eq(new OrderSimulation.Params("B", null, null, 60, 30, 5, true, true, 20)), eq(false)))
+                .thenThrow(new IllegalStateException("订单 B 当前是「已完成」"));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> batch.plan(params("A", "B")));
+        assertTrue(e.getMessage().contains("B：订单 B 当前是「已完成」"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> batch.plan(params("A")), "一单不算批量");
+    }
+
+    @Test
+    void aTechnicianStartsTheNextOrderOnlyAfterTheFirstHasFinished() throws Exception {
+        orders("A", null, "B", null, "C", null);
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B", "C"), List.of("hu"), null, 60, 30, 5, true, true));
+
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        awaitStarted(1);
+        Thread.sleep(60);
+        assertEquals(List.of("A@hu"), started, "A 还在跑，B 不能启动");
+        assertThrows(IllegalStateException.class, () -> batch.plan(params("X", "Y")), "同一时间只跑一批");
+
+        taskStates.put("TASK_A", TaskService.TaskState.completed);
+        awaitStarted(2);
+        taskStates.put("TASK_B", TaskService.TaskState.completed);
+        awaitStarted(3);
+        taskStates.put("TASK_C", TaskService.TaskState.completed);
+        awaitFinished(id);
+
+        assertEquals(List.of("A@hu", "B@hu", "C@hu"), started);
+        assertEquals("done", row(batch.status(id), "C").get("state"));
+    }
+
+    @Test
+    void aFailedOrderDoesNotBlockTheRestOfTheQueue() throws Exception {
+        orders("A", null, "B", null);
+        when(sim.run(eq(new OrderSimulation.Params("A", "hu", null, 60, 30, 5, true, true, 20))))
+                .thenThrow(new IllegalStateException("调度失败"));
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
+
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        awaitStarted(1);
+        taskStates.put("TASK_B", TaskService.TaskState.completed);
+        awaitFinished(id);
+
+        Map<String, Object> st = batch.status(id);
+        assertEquals("failed", row(st, "A").get("state"));
+        assertTrue(String.valueOf(row(st, "A").get("message")).contains("调度失败"));
+        assertEquals("done", row(st, "B").get("state"));
+    }
+
+    @Test
+    void stoppingSkipsOrdersNotYetStartedButLetsTheRunningOneFinish() throws Exception {
+        orders("A", null, "B", null);
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        awaitStarted(1);
+
+        assertEquals("stopping", batch.stop(id).get("state"));
+        taskStates.put("TASK_A", TaskService.TaskState.completed);
+        awaitFinished(id);
+
+        Map<String, Object> st = batch.status(id);
+        assertEquals("stopped", st.get("state"));
+        assertEquals("done", row(st, "A").get("state"), "在跑的那单照常跑完");
+        assertEquals("skipped", row(st, "B").get("state"));
+        assertEquals(List.of("A@hu"), started);
+    }
+
+    @Test
+    void waitsForATechnicianWhoIsStillBusyWithAnotherTask() throws Exception {
+        orders("A", null, "B", null);
+        when(tasks.activeTaskIds(isNull(), eq("101"))).thenReturn(List.of("TASK_other"));
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
+        assertTrue(plan.summary().contains("手上还有任务在跑"));
+
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        Thread.sleep(60);
+        assertTrue(started.isEmpty(), "胡伟没空，A 要等");
+        assertTrue(String.valueOf(row(batch.status(id), "A").get("message")).contains("等 胡伟"));
+
+        when(tasks.activeTaskIds(isNull(), eq("101"))).thenReturn(List.of());
+        awaitStarted(1);
+        taskStates.put("TASK_A", TaskService.TaskState.completed);
+        awaitStarted(2);
+        taskStates.put("TASK_B", TaskService.TaskState.completed);
+        awaitFinished(id);
+    }
+}

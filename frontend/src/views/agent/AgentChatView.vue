@@ -46,6 +46,7 @@
       <div v-for="(t, i) in turns" :key="i" class="ag-turn" :class="`ag-turn--${t.role}`">
         <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error, 'ag-bubble--note': t.note }">{{ t.content }}</div>
         <TaskProgressCard v-if="t.taskId" :task-id="t.taskId" />
+        <BatchProgressCard v-if="t.batchId" :batch-id="t.batchId" @auth-lost="onAuthLost" />
         <div v-for="a in t.actions || []" :key="a.id" class="ag-action" :class="`ag-action--${a.state}`">
           <div class="ag-action-head">
             <span class="ag-action-title">{{ a.title }}</span>
@@ -55,7 +56,7 @@
           <div v-if="a.state === 'pending' || a.state === 'running'" class="ag-action-btns">
             <el-button size="small" type="primary" :loading="a.state === 'running'" @click="confirmAction(a)">确认执行</el-button>
             <el-button size="small" :disabled="a.state === 'running'" @click="cancelAction(a)">取消</el-button>
-            <span v-if="a.state === 'running'" class="ag-action-hint">{{ a.tool === 'create_orders' ? '执行中：逐单提交到平台…' : '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
+            <span v-if="a.state === 'running'" class="ag-action-hint">{{ a.tool === 'create_orders' ? '执行中：逐单提交到平台…' : a.tool === 'simulate_orders' ? '启动批量…' : '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
           </div>
         </div>
         <el-collapse v-if="t.steps?.length" class="ag-steps">
@@ -99,6 +100,7 @@ import { useRouter } from 'vue-router'
 import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
+import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
 
 type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -117,6 +119,8 @@ interface Turn {
   note?: boolean
   /** 这次执行启动了模拟任务：下面挂实时进度卡 */
   taskId?: string
+  /** 这次执行启动了批量模拟：下面挂批次进度卡 */
+  batchId?: string
 }
 
 const ACTION_LABEL: Record<ActionState, string> = {
@@ -135,6 +139,7 @@ const EXAMPLES = [
   { text: '现在有哪些模拟任务在跑？', send: true },
   { text: '在南京建 2 单搭电', send: true },
   { text: '用胡伟把订单 跑一遍模拟', send: false },
+  { text: '把这几单批量模拟：', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]
@@ -213,8 +218,10 @@ async function confirmAction(a: ActionView) {
   try {
     const res = await agentApi.confirm(a.id)
     a.state = 'done'
-    const taskId = res && typeof res === 'object' && typeof (res as any).taskId === 'string' ? (res as any).taskId : undefined
-    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}`, taskId })
+    const o = res && typeof res === 'object' ? (res as Record<string, unknown>) : {}
+    const taskId = typeof o.taskId === 'string' ? o.taskId : undefined
+    const batchId = typeof o.batchId === 'string' ? o.batchId : undefined
+    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}`, taskId, batchId })
   } catch (e) {
     if (e instanceof AgentAuthError) return onAuthLost()
     a.state = 'failed'

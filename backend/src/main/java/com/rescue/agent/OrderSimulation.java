@@ -141,6 +141,13 @@ public class OrderSimulation {
 
     /** 只读预检（不规划路线）：订单状态、活跃任务、技师、车辆 */
     Plan check(Params p) {
+        return check(p, true);
+    }
+
+    /**
+     * @param requireIdleTech false：技师手上有活也不拒（批量模拟会排队等他跑完），只用于预览
+     */
+    Plan check(Params p, boolean requireIdleTech) {
         String caseId = p.caseId();
         if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
         if (p.tech() != null && !TECHS.contains(p.tech())) {
@@ -173,7 +180,7 @@ public class OrderSimulation {
 
         Tech tech = chooseTech(p.tech(), needDispatch ? "" : dispatchedJisId,
                 firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
-        List<String> busyTech = taskService.activeTaskIds(null, tech.jisId());
+        List<String> busyTech = requireIdleTech ? taskService.activeTaskIds(null, tech.jisId()) : List.of();
         if (!busyTech.isEmpty()) {
             throw new IllegalStateException("技师 " + tech.name() + " 正在跑 " + busyTech.get(0)
                     + "（平台规定一位技师同时只能有一个执行中任务），等它跑完或换一位技师");
@@ -261,6 +268,11 @@ public class OrderSimulation {
             if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) return t;
         }
         return first;
+    }
+
+    /** 技师身份（缓存，不重新登录）：批量模拟要 jisId 判断技师空没空、要姓名展示 */
+    Tech techOf(String key) {
+        return identity(key);
     }
 
     private Tech identity(String key) {
