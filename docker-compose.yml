@@ -41,6 +41,9 @@ services:
       AGENT_RESCUE_ORG_ID: ${AGENT_RESCUE_ORG_ID:-1057}
       AGENT_VEH_ID: ${AGENT_VEH_ID:-}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/rescue
+    # 让容器里能用 host.docker.internal 访问宿主机上的服务（如 :8317 的 OpenAI 兼容服务）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./photo:/app/photo
     ports:
