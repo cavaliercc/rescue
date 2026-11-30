@@ -188,6 +188,32 @@ class OrderSimulationTest {
     }
 
     @Test
+    void anOrderSignedOrDispatchedByAnotherCompanyIsRetractedThenAssigned() {
+        OrderClosing closing = mock(OrderClosing.class);
+        sim.setClosing(closing);
+        order(22, "1", true);
+        rescueTask("999", "OTHER"); // 别家技师的任务
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseToOrgId", 3497);
+        o.put("caseToOrgName", "深圳星际");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.retractFirst() && plan.needAssign() && plan.needDispatch());
+        assertEquals("胡伟", plan.tech().name(), "别家技师不绑定");
+        assertTrue(plan.summary().contains("先收回：这单已被「深圳星际（3497）」"), plan.summary());
+
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+        OrderSimulation.Result r = sim.run(params("hu"), plan.route());
+        org.mockito.InOrder seq = org.mockito.Mockito.inOrder(closing, cases);
+        seq.verify(closing).retractForReassign(CASE, "深圳星际（3497）");
+        seq.verify(cases).agentAssign(CASE, 1057, "operator-token");
+        seq.verify(cases).dispatchTechnician(eq(CASE), any(), eq("operator-token"));
+        assertTrue(String.join("", r.done()).contains("已把订单从「深圳星际（3497）」收回"), r.done().toString());
+    }
+
+    @Test
     void previewDoesNotLogInAgainOnceTheTechnicianIsKnown() {
         order(0, "3", true);
         rescueTask(null, null);

@@ -153,7 +153,7 @@ public class TechBusy {
             row.put("free", !busy);
             row.put("summary", busy
                     ? t.name() + " 在平台上被 " + String.join("、", held.stream().filter(Holding::blocking).map(Holding::caseId).toList())
-                    + " 占着，签收不了新单；没到达的可以撤回任务（cancel_task），已到达的只能空驶（empty_run）或接着跑完"
+                    + " 占着，签收不了新单；没到达的可以撤回任务（cancel_task），已到达的可以收回订单（retract_order，订单回到未派单）、空驶（empty_run）或接着跑完"
                     : t.name() + " 在平台上没有执行中的单" + (held.isEmpty() ? "" : "（另有 " + held.size() + " 单已派未签收）"));
             row.put("orders", held);
             row.put("localActiveTasks", taskService.activeTaskIds(null, t.jisId()));
