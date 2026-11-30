@@ -252,8 +252,66 @@
         @selection-change="selectedRows = $event"
       >
         <el-table-column type="selection" width="46" :selectable="isPre ? canPreDispatch : canSimulate" />
-        <el-table-column type="index" width="50" />
-        <el-table-column prop="vehNo" label="车牌号" width="100" />
+        <el-table-column type="index" width="46" />
+        <!-- F 型理论：左轴优先放核心决策列（订单号/状态 → 模拟/预派单进度） -->
+        <el-table-column label="订单 / 发单" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            <div class="mo-cell-row">
+              <span class="rc-mono font-bold">{{ row.vehNo }}</span>
+              <el-tag v-if="row.imported" size="small" type="info">已有订单</el-tag>
+              <el-tag v-else size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+            </div>
+            <div v-if="row.caseId" class="mo-sub rc-mono">{{ row.caseId }}</div>
+            <div v-if="row.message" class="mo-sub">{{ row.message }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="isPre" label="预派单" min-width="220">
+          <template #default="{ row }">
+            <template v-if="row.caseId && preResults[row.caseId]?.length">
+              <div v-for="e in preResults[row.caseId]" :key="e.orgId" class="mo-sub">
+                <el-tag size="small" effect="plain" :type="e.status === 'ok' ? 'success' : 'danger'">
+                  {{ e.orgId }}
+                </el-tag>
+                <template v-if="e.status === 'ok'">{{ e.jisName }} · {{ e.vehNo }} · {{ e.minutes }}分钟</template>
+                <span v-else :title="e.message">{{ e.message }}</span>
+              </div>
+            </template>
+            <span v-else class="mo-sub">—</span>
+          </template>
+        </el-table-column>
+        <!-- 渐进式披露：单元格只留主状态 + 4 节点 + 报备简标，详细回复/报错点「详情」抽屉看 -->
+        <el-table-column v-else label="模拟进度" min-width="210">
+          <template #default="{ row }">
+            <template v-if="row.simStatus === 'none'">
+              <span class="mo-sub">—</span>
+            </template>
+            <template v-else>
+              <div class="mo-cell-row">
+                <el-tag size="small" :type="simTagType(row.simStatus)">{{ simText(row.simStatus) }}</el-tag>
+                <span v-if="row.taskState" class="mo-sub rc-mono">
+                  {{ taskStateText(row.taskState) }} {{ row.taskProgress }}%
+                </span>
+                <el-tag
+                  v-if="row.reportEnabled || row.reportMessage"
+                  size="small" effect="plain"
+                  :type="row.reportEnabled ? (row.reportDone ? 'success' : 'warning') : 'danger'"
+                >{{ row.reportEnabled ? (row.reportDone ? '已报备' : '待报备') : '未报备' }}</el-tag>
+                <el-tag
+                  v-if="row.reportDone && row.reportPlatformResult && !row.reportPlatformResult.startsWith('已提交')"
+                  size="small" type="danger" effect="plain"
+                >平台失败</el-tag>
+              </div>
+              <div v-if="row.taskState" class="mo-flow">
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.signed }">签收</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.arrived }">到达</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.started }">开始</span>
+                <span class="mo-step" :class="{ 'mo-step--on': row.flow.completed }">完成</span>
+                <span v-if="row.simTech" class="mo-sub ml-1">{{ row.simTech }}</span>
+              </div>
+              <div v-if="row.simMessage && !row.simTaskId" class="mo-sub mo-err-line" :title="row.simMessage">{{ row.simMessage }}</div>
+            </template>
+          </template>
+        </el-table-column>
         <el-table-column label="车主" width="115" show-overflow-tooltip>
           <template #default="{ row }">
             <div>{{ row.userName }}</div>
@@ -284,79 +342,13 @@
             <span v-else class="mo-sub">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="发单" min-width="190" show-overflow-tooltip>
-          <template #default="{ row }">
-            <el-tag v-if="row.imported" size="small" type="info">已有订单</el-tag>
-            <el-tag v-else size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
-            <div v-if="row.caseId" class="mo-sub rc-mono">{{ row.caseId }}</div>
-            <div v-if="row.message" class="mo-sub">{{ row.message }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="isPre" label="预派单" min-width="220">
-          <template #default="{ row }">
-            <template v-if="row.caseId && preResults[row.caseId]?.length">
-              <div v-for="e in preResults[row.caseId]" :key="e.orgId" class="mo-sub">
-                <el-tag size="small" effect="plain" :type="e.status === 'ok' ? 'success' : 'danger'">
-                  {{ e.orgId }}
-                </el-tag>
-                <template v-if="e.status === 'ok'">{{ e.jisName }} · {{ e.vehNo }} · {{ e.minutes }}分钟</template>
-                <span v-else :title="e.message">{{ e.message }}</span>
-              </div>
-            </template>
-            <span v-else class="mo-sub">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-else label="模拟" min-width="140">
-          <template #default="{ row }">
-            <template v-if="row.simStatus === 'none'">
-              <span class="mo-sub">—</span>
-            </template>
-            <template v-else>
-              <el-tag size="small" :type="simTagType(row.simStatus)">{{ simText(row.simStatus) }}</el-tag>
-              <el-tag
-                v-if="row.uploadStatus !== 'none'"
-                size="small" effect="plain" type="info" class="ml-1"
-              >{{ uploadText(row.uploadStatus) }}</el-tag>
-              <div v-if="row.taskState" class="mo-flow">
-                <span class="mo-step" :class="{ 'mo-step--on': row.flow.signed }">签收</span>
-                <span class="mo-step" :class="{ 'mo-step--on': row.flow.arrived }">到达</span>
-                <span class="mo-step" :class="{ 'mo-step--on': row.flow.started }">开始</span>
-                <span class="mo-step" :class="{ 'mo-step--on': row.flow.completed }">完成</span>
-              </div>
-              <div v-if="row.taskState" class="mo-sub rc-mono">
-                {{ taskStateText(row.taskState) }} {{ row.taskProgress }}%
-              </div>
-              <div v-if="row.simTech" class="mo-sub">技师：{{ row.simTech }}</div>
-              <div v-if="row.reportEnabled || row.reportMessage" class="mo-report">
-                <el-tag
-                  size="small" effect="plain"
-                  :type="row.reportEnabled ? (row.reportDone ? 'success' : 'warning') : 'danger'"
-                >{{ row.reportEnabled ? (row.reportDone ? '已报备' : '待报备') : '未报备' }}</el-tag>
-                <span class="mo-sub" :title="row.reportMessage">{{ row.reportMessage }}</span>
-              </div>
-              <div v-if="row.reportDone && row.reportPlatformResult" class="mo-sub">
-                <el-tag
-                  size="small" effect="plain"
-                  :type="row.reportPlatformResult.startsWith('已提交') ? 'success' : 'danger'"
-                  :title="row.reportPlatformResult"
-                >{{ row.reportPlatformResult.startsWith('已提交') ? '平台已提交' : '平台失败' }}</el-tag>
-                <span v-if="!row.reportPlatformResult.startsWith('已提交')">{{ row.reportPlatformResult }}</span>
-              </div>
-              <div v-else-if="row.reportDone && sim.reportSyncPlatform" class="mo-sub">平台提交中…</div>
-              <div v-else-if="row.reportDone" class="mo-sub">仅本地模拟（没开「同步到平台」）</div>
-              <div v-if="row.reportDone && row.reportReply" class="mo-sub">
-                回复：{{ row.reportReply }}
-                <el-tag v-if="row.reportCustomerNotified" size="small" type="success" effect="plain" class="ml-1">已报备客户</el-tag>
-                <el-tag v-if="row.reportCsIntervene" size="small" type="danger" effect="plain" class="ml-1">客服介入</el-tag>
-              </div>
-              <div v-if="row.simTaskId" class="mo-sub rc-mono">{{ row.simTaskId }}</div>
-              <div v-else-if="row.simMessage" class="mo-sub">{{ row.simMessage }}</div>
-              <div v-if="row.uploadMessage" class="mo-sub" :title="row.uploadMessage">{{ row.uploadMessage }}</div>
-            </template>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" width="160" fixed="right">
           <template #default="{ row, $index }">
+            <el-button
+              v-if="!isPre && row.simStatus !== 'none'"
+              link size="small" type="info"
+              @click="detailRow = row"
+            >详情</el-button>
             <el-button
               v-if="!row.imported"
               link size="small" type="primary"
@@ -376,280 +368,329 @@
       </el-table>
     </div>
 
-    <!-- 模拟参数 -->
-    <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="620px" append-to-body>
-      <div class="mo-sim-tip">
-        将对选中的 <b>{{ selectedRows.length }}</b> 单依次执行：查订单 → 按状态自动派单/调度技师 →
-        取任务号 → 规划路线（无目的地的单就近随机一个终点）→ 启动 GPS 模拟<span v-if="sim.uploadPhotos && sim.autoTechnicianFlow">；到达 / 开始后由后端分段上传照片</span><span v-if="sim.reportEnabled">；到「{{ REPORT_TRIGGERS.find((t) => t.value === sim.reportTrigger)?.label }}」时提交一次模拟报备</span>。
+    <!-- 渐进式披露 L3：单行模拟 & 报备明细抽屉 -->
+    <el-drawer v-model="detailDrawerOpen" title="模拟与报备明细" size="420px" append-to-body>
+      <template v-if="detailRow">
+        <dl class="mo-drawer-kv">
+          <div class="rc-kv"><dt>订单号</dt><dd class="rc-mono">{{ detailRow.caseId || '—' }}</dd></div>
+          <div class="rc-kv"><dt>任务号</dt><dd class="rc-mono">{{ detailRow.simTaskId || '—' }}</dd></div>
+          <div class="rc-kv"><dt>车牌 / 车主</dt><dd>{{ detailRow.vehNo }} · {{ detailRow.userName }} {{ detailRow.userPhone }}</dd></div>
+          <div class="rc-kv"><dt>执行技师</dt><dd>{{ detailRow.simTech || detailRow.dispatchedJisName || '—' }}</dd></div>
+          <div class="rc-kv"><dt>进度状态</dt><dd>{{ detailRow.taskState ? `${taskStateText(detailRow.taskState)} (${detailRow.taskProgress}%)` : simText(detailRow.simStatus) }}</dd></div>
+          <div class="rc-kv" v-if="detailRow.simMessage"><dt>启动说明</dt><dd>{{ detailRow.simMessage }}</dd></div>
+          <div class="rc-kv" v-if="detailRow.uploadStatus !== 'none' || detailRow.uploadMessage">
+            <dt>分步传照</dt><dd>{{ detailRow.uploadMessage || uploadText(detailRow.uploadStatus) }}</dd>
+          </div>
+          <div class="rc-kv" v-if="detailRow.reportEnabled || detailRow.reportMessage">
+            <dt>模拟报备</dt>
+            <dd>
+              {{ detailRow.reportEnabled ? (detailRow.reportDone ? '已报备' : '待报备') : '未报备' }}
+              <div v-if="detailRow.reportMessage" class="mo-sub mt-1">{{ detailRow.reportMessage }}</div>
+            </dd>
+          </div>
+          <div class="rc-kv" v-if="detailRow.reportDone && detailRow.reportReply">
+            <dt>系统回复</dt>
+            <dd>
+              <div>{{ detailRow.reportReply }}</div>
+              <div class="mt-1 flex gap-1">
+                <el-tag v-if="detailRow.reportCustomerNotified" size="small" type="success" effect="plain">已报备客户</el-tag>
+                <el-tag v-if="detailRow.reportCsIntervene" size="small" type="danger" effect="plain">客服介入</el-tag>
+              </div>
+            </dd>
+          </div>
+          <div class="rc-kv" v-if="detailRow.reportDone">
+            <dt>平台同步</dt>
+            <dd>{{ detailRow.reportPlatformResult || (sim.reportSyncPlatform ? '平台提交中…' : '仅本地模拟（未开同步）') }}</dd>
+          </div>
+          <div class="rc-kv"><dt>救援地址</dt><dd>{{ detailRow.rescueAddress }}</dd></div>
+          <div class="rc-kv"><dt>目的地</dt><dd>{{ detailRow.expdestAddress || '模拟时随机生成' }}</dd></div>
+        </dl>
+      </template>
+    </el-drawer>
+
+    <!-- 模拟参数（渐进式披露 3 分步 Tab + 蒙特卡洛波次耗时预演） -->
+    <el-dialog v-model="simDialogVisible" title="批量任务模拟" width="660px" append-to-body>
+      <!-- 蒙特卡洛波次预演摘要条（金字塔结论先行） -->
+      <div class="mo-mc-box">
+        <div class="mo-mc-head">
+          <div class="mo-mc-title">
+            <span class="rc-eyebrow">MONTE CARLO · {{ waveEstimate.trials }} 轮耗时预演</span>
+            <span class="mo-mc-sub">选中 <b>{{ selectedRows.length }}</b> 单 · 分 <b>{{ waveEstimate.waves }}</b> 波次（并发 {{ waveEstimate.techCount }} 人）</span>
+          </div>
+          <el-button link size="small" type="primary" @click="mcSeed++">重跑抽样</el-button>
+        </div>
+        <div class="mo-mc-metrics">
+          <div class="mo-mc-item">
+            <span class="mo-mc-lbl">P50 中位总耗时</span>
+            <span class="mo-mc-val rc-mono">{{ formatEstSec(waveEstimate.p50Sec) }}</span>
+          </div>
+          <div class="mo-mc-item">
+            <span class="mo-mc-lbl">P95 尾部耗时</span>
+            <span class="mo-mc-val rc-mono">{{ formatEstSec(waveEstimate.p95Sec) }}</span>
+          </div>
+          <div class="mo-mc-item">
+            <span class="mo-mc-lbl">超 1 小时风险</span>
+            <span class="mo-mc-val rc-mono" :class="{ 'is-danger': waveEstimate.exceedHourProb > 0.05 }">
+              {{ Math.round(waveEstimate.exceedHourProb * 100) }}%
+            </span>
+          </div>
+          <div class="mo-mc-item" v-if="waveEstimate.extraTechGainPct > 0">
+            <span class="mo-mc-lbl">加 1 名技师可提速</span>
+            <span class="mo-mc-val rc-mono is-ok">-{{ waveEstimate.extraTechGainPct }}%</span>
+          </div>
+        </div>
       </div>
+
       <el-alert
         v-if="sim.autoTechnicianFlow && !activeTechs.length"
         type="warning" :closable="false" show-icon class="mo-sim-alert"
         title="自动技师流程需要技师 App token"
         description="用坐席 token 签收会被外部平台拒绝（登录的技师编号与派发的技师编号不符），请把令牌来源选成技师或轮转。"
       />
-      <el-form :model="sim" label-width="130px" size="default">
-        <el-row :gutter="16">
-          <el-col :span="24">
-            <el-form-item label="令牌来源">
-              <el-radio-group v-model="sim.tokenSource" @change="onTokenSourceChange">
-                <el-radio value="auto">坐席</el-radio>
-                <el-radio value="hu">胡伟技师</el-radio>
-                <el-radio value="chen">陈123456技师</el-radio>
-                <el-radio value="rotate">轮转（多技师）</el-radio>
-              </el-radio-group>
-              <el-tag v-if="techLoading" type="info" size="small" class="ml-2">获取中…</el-tag>
-              <template v-else-if="sim.tokenSource !== 'auto'">
-                <el-tag
-                  v-for="t in activeTechs" :key="t.key"
-                  type="success" size="small" class="ml-2"
-                >{{ t.jisName || t.label }} / {{ t.jisId }}</el-tag>
-                <el-tag v-if="!activeTechs.length" type="danger" size="small" class="ml-2">未获取</el-tag>
-              </template>
-              <div class="mo-hint" style="margin-left: 0">
-                派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token。
-                <template v-if="sim.autoTechnicianFlow && activeTechs.length">
-                  一位技师同时只能有一个执行中的任务，所以每批最多
-                  <b>{{ activeTechs.length }}</b> 单；选中
-                  <b>{{ selectedRows.length }}</b> 单将分
-                  <b>{{ Math.ceil(selectedRows.length / activeTechs.length) }}</b>
-                  批依次执行，前一批跑完（技师空出来）才启动下一批。
-                </template>
-              </div>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="救援机构ID" required>
-              <el-input v-model="sim.rescueOrgId" placeholder="未派单时用它派给救援公司" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="调度项目">
-              <el-select v-model="sim.dispatchCategory" class="w-full">
-                <el-option label="保持订单原项目" :value="''" />
-                <el-option
-                  v-for="c in RESCUE_CATEGORIES" :key="c.value"
-                  :label="c.label" :value="c.value"
-                />
-              </el-select>
-              <span class="mo-hint" style="margin-left: 0">
-                调度技师时的「实际救援项目」，平台会按它覆盖订单项目；选具体项目就是有意改单
-              </span>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="技师ID" required>
-              <el-input
-                v-model="sim.jisId"
-                :disabled="sim.tokenSource !== 'auto'"
-                :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '调度技师用（jisId）'"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="技师姓名">
-              <el-input
-                v-model="sim.jisName"
-                :disabled="sim.tokenSource !== 'auto'"
-                :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '选填'"
-              />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="救援车辆ID">
-              <el-input v-model="sim.vehId" placeholder="选填" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="所属公司名称">
-              <el-input v-model="sim.companyName" placeholder="选填" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="预计到达(分钟)">
-              <el-input-number v-model="sim.estArrDur" :min="1" :max="600" controls-position="right" class="w-full" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="速度(km/h)">
-              <el-input-number v-model="sim.speed" :min="5" :max="200" :step="10" controls-position="right" class="w-full" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="上报间隔(秒)">
-              <el-input-number v-model="sim.interval" :min="5" :max="600" :step="5" controls-position="right" class="w-full" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="启动间隔(ms)">
-              <el-input-number v-model="sim.gapMs" :min="0" :max="10000" :step="500" controls-position="right" class="w-full" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="自动技师流程">
-              <el-switch v-model="sim.autoTechnicianFlow" />
-              <span class="mo-hint">签收/到达/开始/完成按进度自动触发</span>
-            </el-form-item>
-          </el-col>
-          <el-col :span="24">
-            <el-form-item label="随机终点里程(km)">
-              <el-input-number
-                v-model="sim.randomDestKm"
-                :min="0.5" :max="100" :step="1" :precision="1"
-                controls-position="right" style="width: 150px"
-              />
-              <span class="mo-hint">
-                只对没有目的地的单生效（搭电、换胎等非拖吊项目）：从救援点按这个里程随机一个终点跑轨迹，
-                终点只进 GPS 上报，不回写平台
-              </span>
-            </el-form-item>
-          </el-col>
-          <el-col :span="24">
-            <el-form-item label="救援中上传照片">
-              <el-switch v-model="sim.uploadPhotos" :disabled="!sim.autoTechnicianFlow" />
-              <span class="mo-hint">
-                按技师 App 的拍照步骤由后端分段上传（带当前 GPS 位置、地址、拍摄时间）：到达后传到场照片、传完才点开始；
-                开始后传施救/完工照片、传完才点完成。<template v-if="!sim.autoTechnicianFlow">需先开自动技师流程</template>
-              </span>
-            </el-form-item>
-          </el-col>
-        </el-row>
 
-        <el-divider content-position="left">
-          模拟报备
-          <el-tag v-if="reportConfigLoading || platformTreeLoading" size="small" type="info" class="ml-2">配置加载中…</el-tag>
-        </el-divider>
-        <el-row :gutter="16">
-          <el-col :span="24">
-            <el-form-item label="模拟报备">
-              <el-switch v-model="sim.reportEnabled" />
-              <span class="mo-hint">
-                供应商在救援过程中提交一次报备；后端按场景配置产出系统回复、报备客户信息与客服沟通异常，
-                记录在「报备场景配置 → 模拟记录」
-              </span>
-            </el-form-item>
-          </el-col>
-          <template v-if="sim.reportEnabled">
-            <el-col :span="12">
-              <el-form-item label="报备类型">
-                <el-cascader
-                  v-model="sim.reportCategoryPath"
-                  :options="reportCategoryOptions"
-                  :props="{ checkStrictly: true, expandTrigger: 'hover' }"
-                  clearable class="w-full"
-                  placeholder="全部类型（按来源/服务类型匹配）"
-                  @change="sim.reportSceneId = ''"
-                />
-                <div class="mo-hint" style="margin-left: 0">
-                  <template v-if="platformTreeError">{{ platformTreeError }}</template>
-                  <template v-else>
-                    取自平台 listCategoryByCompanyIdForApp（客户 {{ reportOrgId }} ·
-                    {{ RESCUE_TYPES.find((t) => t.value === reportRescueType)?.label ?? reportRescueType }}）
-                  </template>
-                  <el-button link type="primary" size="small" @click="loadPlatformReportTree(true)">刷新</el-button>
-                </div>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="场景">
-                <el-select v-model="sim.reportSceneId" class="w-full" filterable>
-                  <el-option label="自动匹配（按订单来源 / 服务类型）" :value="''" />
-                  <el-option
-                    v-for="(sc, i) in reportSceneOptions" :key="sc.id + '-' + i"
-                    :label="sc.label" :value="sc.id" :disabled="sc.disabled"
-                  />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="24">
-              <el-form-item label="触发时机">
-                <el-radio-group v-model="sim.reportTrigger">
-                  <el-radio v-for="t in REPORT_TRIGGERS" :key="t.value" :value="t.value" :disabled="t.value !== 'start' && !sim.autoTechnicianFlow">
-                    {{ t.label }}
-                  </el-radio>
-                </el-radio-group>
-                <el-checkbox v-if="sim.reportSceneId === ''" v-model="sim.reportRandom" class="ml-3">多个场景都适用时随机挑</el-checkbox>
-                <span v-if="!sim.autoTechnicianFlow" class="mo-hint" style="margin-left: 0">没开自动技师流程就没有签收/到达等阶段，只能启动后立即报备</span>
-              </el-form-item>
-            </el-col>
-            <!-- 录入项跟着平台场景的录入类型走：文本说明 / 预约时间 / 补贴，与平台「问题报备」弹窗一致 -->
-            <template v-if="reportInputKind === 'text'">
+      <el-form :model="sim" label-width="130px" size="default">
+        <el-tabs v-model="simTab" class="mo-sim-tabs">
+          <el-tab-pane label="① 调度与技师身份" name="dispatch">
+            <el-row :gutter="16">
               <el-col :span="24">
-                <el-form-item label="报备内容">
-                  <el-input
-                    v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit
-                    placeholder="请输入报备内容（空则按场景自动生成）"
-                  />
-                </el-form-item>
-              </el-col>
-            </template>
-            <template v-else-if="reportInputKind === 'book'">
-              <el-col :span="12">
-                <el-form-item label="预约时间">
-                  <el-date-picker
-                    v-model="sim.reportBookTime" type="datetime" class="w-full"
-                    value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm"
-                    :disabled-date="(d: Date) => d.getTime() < Date.now() - 86400000"
-                    placeholder="请选择预约时间（空则现在 +1~24h 随机）"
-                  />
-                </el-form-item>
-              </el-col>
-            </template>
-            <template v-else-if="reportInputKind === 'subsidy'">
-              <el-col :span="12">
-                <el-form-item label="预估里程">
-                  <el-input-number
-                    v-model="sim.reportMile" :min="0" :precision="2" :step="1" class="w-full"
-                    :controls="true" placeholder="空则随机"
-                  />
-                  <span class="mo-hint">公里</span>
+                <el-form-item label="令牌来源">
+                  <el-radio-group v-model="sim.tokenSource" @change="onTokenSourceChange">
+                    <el-radio value="auto">坐席</el-radio>
+                    <el-radio value="hu">胡伟技师</el-radio>
+                    <el-radio value="chen">陈123456技师</el-radio>
+                    <el-radio value="rotate">轮转（多技师）</el-radio>
+                  </el-radio-group>
+                  <el-tag v-if="techLoading" type="info" size="small" class="ml-2">获取中…</el-tag>
+                  <template v-else-if="sim.tokenSource !== 'auto'">
+                    <el-tag
+                      v-for="t in activeTechs" :key="t.key"
+                      type="success" size="small" class="ml-2"
+                    >{{ t.jisName || t.label }} / {{ t.jisId }}</el-tag>
+                    <el-tag v-if="!activeTechs.length" type="danger" size="small" class="ml-2">未获取</el-tag>
+                  </template>
+                  <div class="mo-hint" style="margin-left: 0">
+                    派单/调度用坐席 token；技师签收、到达、开始、完成和 GPS 上报用这里选的 token。
+                  </div>
                 </el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="补贴子类型">
-                  <el-select v-model="sim.reportSubType" class="w-full" clearable placeholder="随机">
-                    <el-option v-for="t in platformSubTypes" :key="t.key" :label="t.value" :value="t.key" />
+                <el-form-item label="救援机构ID" required>
+                  <el-input v-model="sim.rescueOrgId" placeholder="未派单时用它派给救援公司" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="调度项目">
+                  <el-select v-model="sim.dispatchCategory" class="w-full">
+                    <el-option label="保持订单原项目" :value="''" />
+                    <el-option
+                      v-for="c in RESCUE_CATEGORIES" :key="c.value"
+                      :label="c.label" :value="c.value"
+                    />
                   </el-select>
                 </el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="补贴金额">
-                  <el-input-number
-                    v-model="sim.reportAmount" :min="0" :precision="2" :step="10" class="w-full"
-                    placeholder="空则 50~300 随机"
+                <el-form-item label="技师ID" required>
+                  <el-input
+                    v-model="sim.jisId"
+                    :disabled="sim.tokenSource !== 'auto'"
+                    :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '调度技师用（jisId）'"
                   />
-                  <span class="mo-hint">元</span>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="技师姓名">
+                  <el-input
+                    v-model="sim.jisName"
+                    :disabled="sim.tokenSource !== 'auto'"
+                    :placeholder="sim.tokenSource === 'rotate' ? '轮转模式下按单自动分配' : '选填'"
+                  />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="救援车辆ID">
+                  <el-input v-model="sim.vehId" placeholder="选填" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="所属公司名称">
+                  <el-input v-model="sim.companyName" placeholder="选填" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="预计到达(分钟)">
+                  <el-input-number v-model="sim.estArrDur" :min="1" :max="600" controls-position="right" class="w-full" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-tab-pane>
+
+          <el-tab-pane label="② 轨迹与拍照" name="route">
+            <el-row :gutter="16">
+              <el-col :span="12">
+                <el-form-item label="速度(km/h)">
+                  <el-input-number v-model="sim.speed" :min="5" :max="200" :step="10" controls-position="right" class="w-full" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="上报间隔(秒)">
+                  <el-input-number v-model="sim.interval" :min="5" :max="600" :step="5" controls-position="right" class="w-full" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="启动间隔(ms)">
+                  <el-input-number v-model="sim.gapMs" :min="0" :max="10000" :step="500" controls-position="right" class="w-full" />
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="随机终点里程(km)">
+                  <el-input-number
+                    v-model="sim.randomDestKm"
+                    :min="0.5" :max="100" :step="1" :precision="1"
+                    controls-position="right" class="w-full"
+                  />
                 </el-form-item>
               </el-col>
               <el-col :span="24">
-                <el-form-item label="描述">
-                  <el-input
-                    v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit
-                    placeholder="请输入描述（空则按场景自动生成）"
-                  />
+                <el-form-item label="自动技师流程">
+                  <el-switch v-model="sim.autoTechnicianFlow" />
+                  <span class="mo-hint">签收 / 到达 / 开始 / 完成按进度自动触发</span>
                 </el-form-item>
               </el-col>
+              <el-col :span="24">
+                <el-form-item label="救援中上传照片">
+                  <el-switch v-model="sim.uploadPhotos" :disabled="!sim.autoTechnicianFlow" />
+                  <span class="mo-hint">
+                    按技师 App 拍照步骤由后端分段上传（带 GPS 水印）；传完才点下一步。
+                    <template v-if="!sim.autoTechnicianFlow">需先开自动技师流程</template>
+                  </span>
+                </el-form-item>
+              </el-col>
+            </el-row>
+          </el-tab-pane>
+
+          <el-tab-pane name="report">
+            <template #label>
+              <span>③ 模拟报备</span>
+              <el-tag v-if="sim.reportEnabled" size="small" type="success" class="ml-1">已开</el-tag>
             </template>
-            <el-col v-else :span="24">
-              <el-form-item label="说明文字">
-                <el-input v-model="sim.reportRemark" maxlength="200" placeholder="自动匹配时每单场景不同，预约时间 / 补贴金额等按各自的录入类型随机；这里只填说明文字（空则自动生成）" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="24">
-              <el-form-item label="同步到平台">
-                <el-switch v-model="sim.reportSyncPlatform" />
-                <span class="mo-hint">
-                  用坐席 token 往平台提交一条真实的问题报备记录（problemReport/record/add）；
-                  三级分类与客户分支按场景名在平台上匹配，所以该场景要先「导入到平台」
-                </span>
-                <el-alert
-                  v-if="!sim.reportSyncPlatform" type="warning" show-icon :closable="false"
-                  title="关着的话只在本系统内模拟，平台上不会有任何报备记录" class="mt-2"
-                />
-              </el-form-item>
-            </el-col>
-          </template>
-        </el-row>
+            <el-row :gutter="16">
+              <el-col :span="24">
+                <el-form-item label="模拟报备">
+                  <el-switch v-model="sim.reportEnabled" />
+                  <span class="mo-hint">
+                    供应商在救援过程中提交一次报备；结果记录在「报备场景配置 → 模拟记录」
+                  </span>
+                  <el-tag v-if="reportConfigLoading || platformTreeLoading" size="small" type="info" class="ml-2">配置加载中…</el-tag>
+                </el-form-item>
+              </el-col>
+              <template v-if="sim.reportEnabled">
+                <el-col :span="12">
+                  <el-form-item label="报备类型">
+                    <el-cascader
+                      v-model="sim.reportCategoryPath"
+                      :options="reportCategoryOptions"
+                      :props="{ checkStrictly: true, expandTrigger: 'hover' }"
+                      clearable class="w-full"
+                      placeholder="全部类型（按来源/服务类型匹配）"
+                      @change="sim.reportSceneId = ''"
+                    />
+                    <div class="mo-hint" style="margin-left: 0">
+                      <template v-if="platformTreeError">{{ platformTreeError }}</template>
+                      <template v-else>
+                        平台树（客户 {{ reportOrgId }} ·
+                        {{ RESCUE_TYPES.find((t) => t.value === reportRescueType)?.label ?? reportRescueType }}）
+                      </template>
+                      <el-button link type="primary" size="small" @click="loadPlatformReportTree(true)">刷新</el-button>
+                    </div>
+                  </el-form-item>
+                </el-col>
+                <el-col :span="12">
+                  <el-form-item label="场景">
+                    <el-select v-model="sim.reportSceneId" class="w-full" filterable>
+                      <el-option label="自动匹配（按订单来源 / 服务类型）" :value="''" />
+                      <el-option
+                        v-for="(sc, i) in reportSceneOptions" :key="sc.id + '-' + i"
+                        :label="sc.label" :value="sc.id" :disabled="sc.disabled"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </el-col>
+                <el-col :span="24">
+                  <el-form-item label="触发时机">
+                    <el-radio-group v-model="sim.reportTrigger">
+                      <el-radio v-for="t in REPORT_TRIGGERS" :key="t.value" :value="t.value" :disabled="t.value !== 'start' && !sim.autoTechnicianFlow">
+                        {{ t.label }}
+                      </el-radio>
+                    </el-radio-group>
+                    <el-checkbox v-if="sim.reportSceneId === ''" v-model="sim.reportRandom" class="ml-3">多个场景都适用时随机挑</el-checkbox>
+                  </el-form-item>
+                </el-col>
+                <template v-if="reportInputKind === 'text'">
+                  <el-col :span="24">
+                    <el-form-item label="报备内容">
+                      <el-input
+                        v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit
+                        placeholder="请输入报备内容（空则按场景自动生成）"
+                      />
+                    </el-form-item>
+                  </el-col>
+                </template>
+                <template v-else-if="reportInputKind === 'book'">
+                  <el-col :span="12">
+                    <el-form-item label="预约时间">
+                      <el-date-picker
+                        v-model="sim.reportBookTime" type="datetime" class="w-full"
+                        value-format="YYYY-MM-DD HH:mm:ss" format="YYYY-MM-DD HH:mm"
+                        :disabled-date="(d: Date) => d.getTime() < Date.now() - 86400000"
+                        placeholder="空则现在 +1~24h 随机"
+                      />
+                    </el-form-item>
+                  </el-col>
+                </template>
+                <template v-else-if="reportInputKind === 'subsidy'">
+                  <el-col :span="12">
+                    <el-form-item label="预估里程(km)">
+                      <el-input-number v-model="sim.reportMile" :min="0" :precision="2" :step="1" class="w-full" placeholder="空则随机" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="补贴子类型">
+                      <el-select v-model="sim.reportSubType" class="w-full" clearable placeholder="随机">
+                        <el-option v-for="t in platformSubTypes" :key="t.key" :label="t.value" :value="t.key" />
+                      </el-select>
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="12">
+                    <el-form-item label="补贴金额(元)">
+                      <el-input-number v-model="sim.reportAmount" :min="0" :precision="2" :step="10" class="w-full" placeholder="空则 50~300 随机" />
+                    </el-form-item>
+                  </el-col>
+                  <el-col :span="24">
+                    <el-form-item label="描述">
+                      <el-input v-model="sim.reportRemark" type="textarea" :rows="3" maxlength="200" show-word-limit placeholder="空则按场景自动生成" />
+                    </el-form-item>
+                  </el-col>
+                </template>
+                <el-col v-else :span="24">
+                  <el-form-item label="说明文字">
+                    <el-input v-model="sim.reportRemark" maxlength="200" placeholder="自动匹配时按各自录入类型随机；此处只填说明文字（空则自动生成）" />
+                  </el-form-item>
+                </el-col>
+                <el-col :span="24">
+                  <el-form-item label="同步到平台">
+                    <el-switch v-model="sim.reportSyncPlatform" />
+                    <span class="mo-hint">用供应商账号提交真实问题报备记录（problemReport/record/add）</span>
+                    <el-alert
+                      v-if="!sim.reportSyncPlatform" type="warning" show-icon :closable="false"
+                      title="关着的话只在本系统内模拟，平台上不会有任何报备记录" class="mt-2"
+                    />
+                  </el-form-item>
+                </el-col>
+              </template>
+            </el-row>
+          </el-tab-pane>
+        </el-tabs>
       </el-form>
       <template #footer>
         <el-button @click="simDialogVisible = false">取消</el-button>
@@ -678,6 +719,7 @@ import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constan
 import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
 import { reportCfgApi, type PlatformCategoryNode } from '@/api/reportCfg'
 import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
+import { estimateBatchWavesMonteCarlo } from '@/utils/monteCarlo'
 import type { PreDispatchEntry } from '@/api/preDispatch'
 import PreDispatchDialog from '@/components/order/PreDispatchDialog.vue'
 import {
@@ -1975,6 +2017,39 @@ const progressPercent = computed(() =>
   progress.total ? Math.round((progress.done / progress.total) * 100) : 0,
 )
 
+const simTab = ref<'dispatch' | 'route' | 'report'>('dispatch')
+const detailRow = ref<PreviewRow | null>(null)
+const detailDrawerOpen = computed({
+  get: () => !!detailRow.value,
+  set: (v: boolean) => { if (!v) detailRow.value = null },
+})
+const mcSeed = ref(0)
+const waveEstimate = computed(() => {
+  void mcSeed.value
+  const distancesKm = selectedRows.value.map((r) => (r.distanceKm > 0 ? r.distanceKm : sim.randomDestKm || 5))
+  const techCount = sim.autoTechnicianFlow ? Math.max(1, activeTechs.value.length || 1) : Math.max(1, selectedRows.value.length)
+  return estimateBatchWavesMonteCarlo({
+    distancesKm,
+    techCount,
+    speedKmh: sim.speed || 60,
+    intervalSec: sim.interval || 30,
+    gapMs: sim.gapMs || 0,
+    autoTechnicianFlow: sim.autoTechnicianFlow,
+    uploadPhotos: sim.uploadPhotos,
+    trials: 1000,
+  })
+})
+
+function formatEstSec(sec: number): string {
+  if (sec <= 0) return '0秒'
+  if (sec < 60) return `${sec}秒`
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  const s = sec % 60
+  if (h > 0) return m > 0 ? `${h}时${m}分` : `${h}小时`
+  return s > 0 ? `${m}分${s}秒` : `${m}分`
+}
+
 function statusType(status: RowStatus) {
   if (status === 'ok') return 'success'
   if (status === 'fail') return 'danger'
@@ -2059,4 +2134,28 @@ onMounted(async () => {
   background: var(--rc-surface-2); border: 1px solid var(--rc-border);
   border-radius: var(--rc-radius-sm); padding: 10px 12px; margin-bottom: 16px;
 }
+.mo-cell-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mo-err-line { color: var(--rc-danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.mo-drawer-kv { margin: 0; }
+.mo-mc-box {
+  background: var(--rc-surface-2);
+  border: 1px solid color-mix(in srgb, var(--rc-cyan, var(--rc-primary)) 32%, var(--rc-border));
+  border-radius: var(--rc-radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.mo-mc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.mo-mc-title { display: flex; flex-direction: column; gap: 2px; }
+.mo-mc-sub { font-size: 12px; color: var(--rc-text-2); }
+.mo-mc-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.mo-mc-item {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 7px 10px; border-radius: 8px;
+  background: var(--rc-surface); border: 1px solid var(--rc-border);
+}
+.mo-mc-lbl { font-size: 11px; color: var(--rc-text-3); }
+.mo-mc-val { font-size: 15px; font-weight: 700; color: var(--rc-text); }
+.mo-mc-val.is-danger { color: var(--rc-danger); }
+.mo-mc-val.is-ok { color: var(--rc-success); }
+.mo-sim-tabs :deep(.el-tabs__content) { padding-top: 8px; }
 </style>

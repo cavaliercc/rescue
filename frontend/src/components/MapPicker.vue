@@ -50,6 +50,7 @@ let destMarker: any = null
 let currentMarker: any = null
 let routePolyline: any = null
 let passedPolyline: any = null
+let milestoneMarkers: any[] = []
 
 /** Float index along routePoints (0 = first point). */
 let visualIndex = 0
@@ -172,6 +173,8 @@ function updateRoute() {
 
   routePolyline?.setMap(null)
   routePolyline = null
+  milestoneMarkers.forEach((m) => m?.setMap(null))
+  milestoneMarkers = []
 
   const path = parsePath()
   if (path.length > 1) {
@@ -185,6 +188,25 @@ function updateRoute() {
       zIndex: 50,
     })
     routePolyline.setMap(map)
+    // 剪影原则：在轨迹上标出 25%（到达菱形）与 50%（施救圆形）触发里程碑
+    if (path.length >= 6) {
+      const specs = [
+        { pct: 0.25, label: '25% 到达', cls: 'ms-arrive' },
+        { pct: 0.5, label: '50% 开始', cls: 'ms-start' },
+      ]
+      for (const sp of specs) {
+        const idx = Math.min(path.length - 2, Math.max(1, Math.round((path.length - 1) * sp.pct)))
+        const m = new AMap.Marker({
+          position: path[idx],
+          anchor: 'center',
+          zIndex: 120,
+          title: sp.label,
+          content: `<div class="map-milestone ${sp.cls}" title="${sp.label}"><span>${sp.label}</span></div>`,
+        })
+        m.setMap(map)
+        milestoneMarkers.push(m)
+      }
+    }
     map.setFitView([routePolyline], false, [60, 60, 60, 60])
   }
 
@@ -447,6 +469,30 @@ watch(
 }
 .origin-label { background: #22c55e; }
 .dest-label { background: #ef4444; }
+.map-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+}
+.map-milestone::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: #fff;
+  display: inline-block;
+}
+.ms-arrive { background: #0891b2; }
+.ms-arrive::before { transform: rotate(45deg); border-radius: 1px; }
+.ms-start { background: #7c3aed; }
+.ms-start::before { border-radius: 50%; }
 .current-marker {
   width: 28px;
   height: 28px;

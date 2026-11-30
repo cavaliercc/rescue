@@ -50,6 +50,8 @@ public class TaskService {
         private RoutePoint currentPosition;
         private String lastReportTime;
         private boolean lastReportSuccess;
+        private String lastReportMsg;
+        private String channel;
         private boolean autoTechnicianFlow;
         private boolean signed;
         private boolean arrived;
@@ -823,8 +825,9 @@ public class TaskService {
         if (ctx.getLastLog() != null) {
             s.setLastReportTime(ctx.getLastLog().getTimestamp());
             s.setLastReportSuccess(ctx.getLastLog().isSuccess());
+            s.setLastReportMsg(ctx.getLastLog().getResponseMsg());
         }
-        
+        s.setChannel(entity.getChannel() != null ? entity.getChannel() : "APP");
         s.setAutoTechnicianFlow(Boolean.TRUE.equals(entity.getAutoTechnicianFlow()));
         s.setSigned(Boolean.TRUE.equals(entity.getSigned()));
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
@@ -866,6 +869,7 @@ public class TaskService {
             s.setCurrentPosition(points.get(idx));
         }
         
+        s.setChannel(entity.getChannel() != null ? entity.getChannel() : "APP");
         s.setAutoTechnicianFlow(Boolean.TRUE.equals(entity.getAutoTechnicianFlow()));
         s.setSigned(Boolean.TRUE.equals(entity.getSigned()));
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
