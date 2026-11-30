@@ -104,6 +104,12 @@ public class ReportFiling {
         Integer toOrg = OrderSimulation.intOrNull(order.get("caseToOrgId"));
         if (toOrg == null && assignTo != null) toOrg = assignTo;
         String status = OrderSimulation.str(order.get("caseStatusName"));
+        int code = OrderSimulation.statusOf(order);
+        // 2026-11-30 实测：已完成的单提交报备平台回「[-1] 订单已结束，中止报备操作！」
+        if (code == 36 || code == 38 || code == 40) {
+            throw new IllegalStateException("订单 " + caseId + " 已是「" + status + "」，平台不收已结束订单的报备（「订单已结束，中止报备操作」）；"
+                    + "报备要在救援过程中做，可以在模拟时带上过程中报备");
+        }
         if (toOrg == null) {
             throw new IllegalStateException("订单 " + caseId + "（" + status + "）还没派给救援公司，平台不收报备（会回「订单已改派」）。"
                     + "先派单——跑一遍模拟会自动派给 " + supplierOrgId);

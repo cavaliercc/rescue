@@ -22,14 +22,19 @@ import java.util.Set;
  * 平台没有「按技师查任务」的接口，只能按报案日期扫订单：在途的单（caseStatus 20/22/25/30）逐个查救援任务，
  * 看 {@code dispatchJisId}。救援任务状态（实测）：22 已调度 / 30 已签收 / 32 已到达 / 38 空驶 / 40 已取消 / 44 已结束；
  * <b>≥30 且不是 38/40/44 的算「执行中」</b>（会挡签收），22 只算「已派未签收」（不挡，但这单也是他的）。
- * 在途单的任务查询 6 路并发（串行时一次要十几秒），结果缓存 60 秒；单单模拟预览时和路线规划同时跑（{@link #prefetch}）。
+ * 在途单的任务查询 6 路并发（冷扫描仍要 10 秒上下，慢在订单列表分页）。直接问（{@link #check}）用 1 分钟内的结果；
+ * 模拟预检（{@link #blockingFor}）用 10 分钟内的缓存，但缓存说「被占」时会现查那一单确认还占着再拒（防止拿过期缓存误拒）；
+ * 缓存说「空」而实际被占的情况，由模拟启动时「签收失败立刻停」兜底。单单预览时扫描和路线规划同时跑（{@link #prefetch}）。
  */
 @Slf4j
 @Component
 public class TechBusy {
 
     static final Set<String> IN_FLIGHT = Set.of("20", "22", "25", "30");
-    private static final long CACHE_MS = 60_000;
+    /** 直接问「技师空吗」用多新的结果 */
+    private static final long FRESH_MS = 60_000;
+    /** 模拟预检用多旧的缓存（被占的结论会现查确认） */
+    private static final long PRECHECK_MS = 10 * 60_000;
     private static final int PAGE = 50;
     private static final int MAX_ORDERS = 2000;
 
@@ -82,7 +87,7 @@ public class TechBusy {
         for (String k : keys) {
             if (!OrderSimulation.TECHS.contains(k)) throw new IllegalArgumentException("没有这个技师：" + k + "，可选 " + OrderSimulation.TECHS);
         }
-        Scan scan = scan(d);
+        Scan scan = scan(d, FRESH_MS);
         List<Map<String, Object>> techs = new ArrayList<>();
         for (String k : keys) {
             OrderSimulation.Tech t = sim.techOf(k);
@@ -112,7 +117,7 @@ public class TechBusy {
     public java.util.concurrent.CompletableFuture<Void> prefetch(int days) {
         return java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
-                scan(days);
+                scan(days, PRECHECK_MS);
             } catch (RuntimeException e) {
                 log.warn("[agent] 预扫描技师占用失败: {}", e.getMessage());
             }
@@ -122,16 +127,33 @@ public class TechBusy {
     /** 某位技师是否被平台上的单占着（给模拟预检用）；查询失败返回空，不挡流程 */
     public List<Holding> blockingFor(String jisId, int days) {
         try {
-            return scan(days).byJisId().getOrDefault(jisId, List.of()).stream().filter(Holding::blocking).toList();
+            List<Holding> cached = scan(days, PRECHECK_MS).byJisId().getOrDefault(jisId, List.of()).stream()
+                    .filter(Holding::blocking).toList();
+            // 缓存可能是几分钟前的：那单也许已经跑完 / 空驶 / 撤回了，现查确认还占着才算
+            return cached.stream().filter(h -> stillBlocking(h.caseId(), jisId)).toList();
         } catch (RuntimeException e) {
             log.warn("[agent] 查技师占用失败（不影响预检）: {}", e.getMessage());
             return List.of();
         }
     }
 
-    private synchronized Scan scan(int days) {
+    private boolean stillBlocking(String caseId, String jisId) {
+        try {
+            for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
+                if (t instanceof Map<?, ?> m && jisId.equals(String.valueOf(m.get("dispatchJisId")))) {
+                    Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
+                    if (st != null && blocking(st)) return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return true; // 查不了就按缓存的结论
+        }
+    }
+
+    private synchronized Scan scan(int days, long maxAgeMs) {
         Scan c = cache;
-        if (c != null && c.days() >= days && System.currentTimeMillis() - c.at() < CACHE_MS) return c;
+        if (c != null && c.days() >= days && System.currentTimeMillis() - c.at() < maxAgeMs) return c;
         LocalDate today = PlatformTime.now().toLocalDate();
         int scanned = 0;
         Map<String, List<Holding>> byJis = new java.util.concurrent.ConcurrentHashMap<>();

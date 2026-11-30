@@ -58,7 +58,8 @@ class ReportFilingTest {
         o.put("caseFromOrgId", 1069);
         o.put("caseFromOrgName", "一路保险");
         o.put("rescueType", 1);
-        o.put("caseStatusName", "已完成");
+        o.put("caseStatus", 25);
+        o.put("caseStatusName", "救援中");
         o.put("rescueCategoryName", "搭电");
         if (toOrg != null) {
             o.put("caseToOrgId", toOrg);
@@ -79,6 +80,17 @@ class ReportFilingTest {
         order(3317);
         e = assertThrows(IllegalStateException.class, () -> filing.plan(scene("架小轮")));
         assertTrue(e.getMessage().contains("宁波鑫驰"), e.getMessage());
+        verify(reports, never()).catalog(1069, 1);
+    }
+
+    @Test
+    void aFinishedOrderTakesNoMoreReports() {
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseStatus", 36);
+        o.put("caseStatusName", "已完成");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> filing.plan(scene("架小轮")));
+        assertTrue(e.getMessage().contains("订单已结束"), e.getMessage());
         verify(reports, never()).catalog(1069, 1);
     }
 
