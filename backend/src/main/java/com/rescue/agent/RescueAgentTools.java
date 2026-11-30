@@ -247,7 +247,11 @@ public class RescueAgentTools {
                             boolArg(args, "uploadPhotos", true),
                             20,
                             OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
+                    // 技师占用要扫订单，和路线规划同时跑
+                    java.util.concurrent.CompletableFuture<Void> scan = params.autoTechnicianFlow() && !params.dispatchOnly()
+                            ? techBusy.prefetch(14) : java.util.concurrent.CompletableFuture.completedFuture(null);
                     OrderSimulation.Plan plan = simulation.plan(params);
+                    scan.join();
                     // 技师在平台上被别的单占着（本系统可能查不到）：签收必然失败，派单前就拦下
                     if (params.autoTechnicianFlow() && !params.dispatchOnly()) {
                         List<TechBusy.Holding> held = techBusy.blockingFor(plan.tech().jisId(), 14).stream()

@@ -130,6 +130,31 @@ class BatchSimulationTest {
     }
 
     @Test
+    void aTechnicianHeldByAnotherOrderOnThePlatformGetsNothingFromTheBatch() {
+        TechBusy busy = mock(TechBusy.class);
+        TechBusy.Holding held = new TechBusy.Holding("X", "救援中", "拖车", "WX", 30, "已签收（出车）", true, "", List.of());
+        when(busy.blockingFor(eq("102"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(held));
+        when(busy.blockingFor(eq("101"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of());
+        BatchSimulation withCheck = new BatchSimulation(sim, tasks, busy, 5, 10_000);
+
+        orders("A", null, "B", null, "C", null);
+        BatchSimulation.Plan plan = withCheck.plan(params("A", "B", "C"));
+        assertTrue(plan.items().stream().allMatch(i -> i.techKey().equals("hu")), "陈被 X 占着，全给胡伟");
+        assertTrue(plan.summary().contains("陈 在平台上被 X（") && plan.summary().contains("这批不分给他"), plan.summary());
+
+        orders("A", "chen", "B", null);
+        IllegalStateException bound = assertThrows(IllegalStateException.class, () -> withCheck.plan(params("A", "B")));
+        assertTrue(bound.getMessage().contains("已调度给 陈"), bound.getMessage());
+
+        when(busy.blockingFor(eq("101"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(held));
+        orders("A", null, "B", null);
+        IllegalStateException all = assertThrows(IllegalStateException.class, () -> withCheck.plan(params("A", "B")));
+        assertTrue(all.getMessage().contains("都被别的单占着"), all.getMessage());
+        // 只派单不占技师，照样能出卡
+        withCheck.plan(new BatchSimulation.Params(List.of("A", "B"), List.of(), null, 60, 30, 5, true, true, "dispatched"));
+    }
+
+    @Test
     void oneBadOrderRefusesTheWholeBatchUpFront() {
         orders("A", null, "B", null);
         when(sim.check(eq(new OrderSimulation.Params("B", null, null, 60, 30, 5, true, true, 20)), eq(false)))
