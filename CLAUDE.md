@@ -272,7 +272,8 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
   回复里的 `actions` 让页面渲染「确认执行 / 取消」。`POST /api/agent/actions/{id}/confirm|cancel` 取出即移除（重复点不会执行两次），
   执行失败不保留、要重来就再问一次。确认 / 取消后页面追加一条「【已执行】/【执行失败】/【已取消】…」的 assistant 消息，
-  随历史回传，模型据此知道到底执行了没有。
+  随历史回传，模型据此知道到底执行了没有。执行结果带 `taskId`（`simulate_order`）时，那条消息下挂 `components/agent/TaskProgressCard.vue`：
+  每 5 s 拉 `/api/task/status`，显示进度 / 签收·到达·开始·完成 / 上报点数 / 照片进度，跑完或连续 3 次失败就停，keep-alive 切走时暂停。
 - **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
   只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
   要有救援坐标、该单和该技师都不能已有活跃任务（`TaskService.activeTaskIds`）；**已调度的单只能用派单技师**

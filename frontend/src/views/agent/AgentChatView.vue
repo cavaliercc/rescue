@@ -37,7 +37,7 @@
     <div ref="listEl" class="ag-list rc-card">
       <div v-if="!turns.length" class="ag-empty">
         <div class="ag-empty-title">用一句话查订单、跑模拟、控制任务</div>
-        <div class="ag-empty-sub">派单、调度、启动 / 暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。建单和报备暂不支持。</div>
+        <div class="ag-empty-sub">建单、派单、调度、启动 / 暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。报备暂不支持。</div>
         <div class="ag-examples">
           <button v-for="ex in EXAMPLES" :key="ex.text" type="button" class="ag-example" @click="useExample(ex)">{{ ex.text }}</button>
         </div>
@@ -45,6 +45,7 @@
 
       <div v-for="(t, i) in turns" :key="i" class="ag-turn" :class="`ag-turn--${t.role}`">
         <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error, 'ag-bubble--note': t.note }">{{ t.content }}</div>
+        <TaskProgressCard v-if="t.taskId" :task-id="t.taskId" />
         <div v-for="a in t.actions || []" :key="a.id" class="ag-action" :class="`ag-action--${a.state}`">
           <div class="ag-action-head">
             <span class="ag-action-title">{{ a.title }}</span>
@@ -54,7 +55,7 @@
           <div v-if="a.state === 'pending' || a.state === 'running'" class="ag-action-btns">
             <el-button size="small" type="primary" :loading="a.state === 'running'" @click="confirmAction(a)">确认执行</el-button>
             <el-button size="small" :disabled="a.state === 'running'" @click="cancelAction(a)">取消</el-button>
-            <span v-if="a.state === 'running'" class="ag-action-hint">执行中：规划路线、派单调度、启动任务，可能要几十秒…</span>
+            <span v-if="a.state === 'running'" class="ag-action-hint">{{ a.tool === 'create_orders' ? '执行中：逐单提交到平台…' : '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
           </div>
         </div>
         <el-collapse v-if="t.steps?.length" class="ag-steps">
@@ -97,6 +98,7 @@ import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
+import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 
 type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -113,6 +115,8 @@ interface Turn {
   error?: boolean
   /** 确认 / 取消后追加的结果说明（会回传给模型，让它知道执行了没有） */
   note?: boolean
+  /** 这次执行启动了模拟任务：下面挂实时进度卡 */
+  taskId?: string
 }
 
 const ACTION_LABEL: Record<ActionState, string> = {
@@ -195,7 +199,7 @@ function describeResult(r: unknown): string {
   if (r && typeof r === 'object') {
     const o = r as Record<string, any>
     if (Array.isArray(o.done)) {
-      const tail = o.estimatedMinutes ? `\n预计约 ${o.estimatedMinutes} 分钟跑完，可以问我「${o.taskId} 进度怎样」。` : ''
+      const tail = o.estimatedMinutes ? `\n预计约 ${o.estimatedMinutes} 分钟跑完，进度见下方。` : ''
       return o.done.join('\n') + tail
     }
     if (o.state) return `任务 ${o.taskId ?? ''} 当前状态 ${o.state}，进度 ${o.progress ?? 0}%`
@@ -209,7 +213,8 @@ async function confirmAction(a: ActionView) {
   try {
     const res = await agentApi.confirm(a.id)
     a.state = 'done'
-    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}` })
+    const taskId = res && typeof res === 'object' && typeof (res as any).taskId === 'string' ? (res as any).taskId : undefined
+    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}`, taskId })
   } catch (e) {
     if (e instanceof AgentAuthError) return onAuthLost()
     a.state = 'failed'
