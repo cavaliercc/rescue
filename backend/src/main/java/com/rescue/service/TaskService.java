@@ -74,6 +74,8 @@ public class TaskService {
         private String stopAfter;
         /** 最近一次技师步骤失败的原因（平台原话），没有失败为空 */
         private String flowError;
+        /** 步骤钩子（如「到达时报备」）的状态 / 结果 */
+        private String stageNote;
     }
 
     @Data
@@ -123,6 +125,8 @@ public class TaskService {
         private volatile String photoMessage;
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
         private volatile String flowError;
+        /** 步骤钩子（AI助手「到达时报备」这类）的执行结果，只在内存 */
+        private volatile String stageNote;
         /** 路线跑完、还在等照片 / 完成时的起始时间 */
         private Long endWaitSince;
         /** H5 签收用的验证码 + sno（只在启动签收那一次用，不入库） */
@@ -890,7 +894,67 @@ public class TaskService {
     }
 
     /** 到了任务上配置的触发阶段就把报备交给 ReportSimulationService（异步），只提交一次 */
+    // ── 步骤钩子 ─────────────────────────────────────────────────
+
+    /** taskId → stage → 钩子（返回一句结果说明）；只在内存，后端重启就丢 */
+    private final Map<String, Map<String, java.util.function.Supplier<String>>> stageHooks = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ExecutorService hookPool = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "task-stage-hook");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * 技师步骤成功后跑一次的钩子（signed / arrived / started / completed），异步执行，结果写进任务状态的 {@code stageNote}。
+     * 注册时那一步已经过了（签收在 {@code start()} 里同步做完）就马上跑。
+     */
+    public void onStage(String taskId, String stage, java.util.function.Supplier<String> hook) {
+        TaskContext ctx = activeTasks.get(taskId);
+        if (ctx == null) throw new IllegalArgumentException("任务不存在: " + taskId);
+        RescueTask e = ctx.getEntity();
+        boolean passed = switch (stage) {
+            case "signed" -> Boolean.TRUE.equals(e.getSigned());
+            case "arrived" -> Boolean.TRUE.equals(e.getArrived());
+            case "started" -> Boolean.TRUE.equals(e.getStarted());
+            case "completed" -> Boolean.TRUE.equals(e.getCompleted());
+            default -> throw new IllegalArgumentException("没有这个步骤：" + stage);
+        };
+        if (passed) {
+            runHook(ctx, stage, hook);
+        } else {
+            stageHooks.computeIfAbsent(taskId, k -> new ConcurrentHashMap<>()).put(stage, hook);
+            ctx.setStageNote("等走到「" + stageLabel(stage) + "」");
+        }
+    }
+
+    private void runHook(TaskContext ctx, String stage, java.util.function.Supplier<String> hook) {
+        ctx.setStageNote(stageLabel(stage) + "后：执行中…");
+        hookPool.submit(() -> {
+            String note;
+            try {
+                note = hook.get();
+            } catch (RuntimeException ex) {
+                note = "失败：" + ex.getMessage();
+            }
+            ctx.setStageNote(stageLabel(stage) + "后：" + note);
+            log.info("[hook] 任务 {} {} 钩子：{}", ctx.getEntity().getTaskId(), stage, note);
+        });
+    }
+
+    private static String stageLabel(String stage) {
+        return switch (stage) {
+            case "signed" -> "签收";
+            case "arrived" -> "到达";
+            case "started" -> "开始";
+            case "completed" -> "完成";
+            default -> stage;
+        };
+    }
+
     private void fireReportIfDue(TaskContext ctx, String stage) {
+        Map<String, java.util.function.Supplier<String>> hooks = stageHooks.get(ctx.getEntity().getTaskId());
+        java.util.function.Supplier<String> hook = hooks == null ? null : hooks.remove(stage);
+        if (hook != null) runHook(ctx, stage, hook);
         RescueTask entity = ctx.getEntity();
         if (entity.getReportSceneId() == null || Boolean.TRUE.equals(entity.getReportDone())) return;
         if (!stage.equals(entity.getReportTrigger())) return;
@@ -1000,6 +1064,7 @@ public class TaskService {
         s.setPhotoMessage(ctx.getPhotoMessage());
         s.setStopAfter(entity.getStopAfter());
         s.setFlowError(ctx.getFlowError());
+        s.setStageNote(ctx.getStageNote());
         fillReportStatus(s, entity);
         return s;
     }

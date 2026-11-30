@@ -79,7 +79,7 @@ public class OrderSimulation {
             this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, estArrDur, null);
         }
 
-        boolean dispatchOnly() {
+        public boolean dispatchOnly() {
             return "dispatched".equals(stopAfter);
         }
 

@@ -52,6 +52,7 @@ public class RescueAgentTools {
     private final ActionLog actionLog;
     private final OrderResume resume;
     private final OrderClosing closing;
+    private final TechBusy techBusy;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -67,6 +68,7 @@ public class RescueAgentTools {
                             ActionLog actionLog,
                             OrderResume resume,
                             OrderClosing closing,
+                            TechBusy techBusy,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -81,6 +83,7 @@ public class RescueAgentTools {
         this.actionLog = actionLog;
         this.resume = resume;
         this.closing = closing;
+        this.techBusy = techBusy;
         this.mapper = mapper;
     }
 
@@ -219,6 +222,11 @@ public class RescueAgentTools {
         simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
         simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
         simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
+        simProps.put("reportScene", str("跑的过程中自动报备：平台报备场景名或关键词（如「客户等不及」），不报就别传"));
+        simProps.put("reportAt", enumOf("走到哪一步时报备，默认 arrived 到达", "signed", "arrived", "started", "completed"));
+        simProps.put("reportRemark", str("报备内容（文本说明类场景），不传自动写一句"));
+        simProps.put("reportBookTime", str("预约时间类场景的时间 yyyy-MM-dd HH:mm"));
+        simProps.put("reportAmount", number("补贴类场景的金额（元）"));
         simProps.put("stopAfter", enumOf("走到哪一步就停：dispatched 只派单调度、不启动模拟；signed 技师签收；arrived 技师到达；"
                 + "started 开始救援；completed 走完全程（默认）。停在中途时订单就留在那一步，技师在平台上仍挂着这单",
                 "dispatched", "signed", "arrived", "started", "completed"));
@@ -240,9 +248,60 @@ public class RescueAgentTools {
                             20,
                             OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
                     OrderSimulation.Plan plan = simulation.plan(params);
+                    // 技师在平台上被别的单占着（本系统可能查不到）：签收必然失败，派单前就拦下
+                    if (params.autoTechnicianFlow() && !params.dispatchOnly()) {
+                        List<TechBusy.Holding> held = techBusy.blockingFor(plan.tech().jisId(), 14).stream()
+                                .filter(h -> !h.caseId().equals(params.caseId())).toList();
+                        if (!held.isEmpty()) {
+                            TechBusy.Holding h = held.get(0);
+                            throw new IllegalStateException(plan.tech().name() + " 在平台上被 " + h.caseId() + "（" + h.caseStatusName()
+                                    + "，任务" + h.taskStatusName() + "）占着，签收不了新单。先把那单处理掉：没到达用 cancel_task 撤回，"
+                                    + "已到达用 empty_run 空驶，或换一位技师");
+                        }
+                    }
+                    // 跑的过程中自动报备：预览时就把场景 / 录入值定下来，走到那一步再提交
+                    String reportScene = strArg(args, "reportScene", null);
+                    ReportFiling.Plan report = null;
+                    String reportAt = null;
+                    String summary = plan.summary();
+                    if (reportScene != null) {
+                        if (!params.autoTechnicianFlow() || params.dispatchOnly()) {
+                            throw new IllegalArgumentException("过程中报备要跟着自动技师流程走，只派单 / 不走技师流程时请单独用 submit_report");
+                        }
+                        reportAt = strArg(args, "reportAt", "arrived");
+                        int reportStep = switch (reportAt) {
+                            case "signed" -> 1;
+                            case "arrived" -> 2;
+                            case "started" -> 3;
+                            case "completed" -> 4;
+                            default -> throw new IllegalArgumentException("reportAt 只能是 signed / arrived / started / completed");
+                        };
+                        String stop = params.flowStop();
+                        int stopStep = stop == null ? 4 : switch (stop) { case "signed" -> 1; case "arrived" -> 2; default -> 3; };
+                        if (reportStep > stopStep) throw new IllegalArgumentException("报备在「" + reportAt + "」，但模拟停在「" + stop + "」之前就结束了");
+                        report = reportFiling.plan(new ReportFiling.Params(params.caseId(), reportScene, null,
+                                        strArg(args, "reportRemark", null), strArg(args, "reportBookTime", null),
+                                        args.get("reportAmount") == null ? null : numArg(args, "reportAmount", 0), null, null),
+                                plan.needAssign() ? plan.rescueOrgId() : null);
+                        summary += "\n· 走到「" + Map.of("signed", "签收", "arrived", "到达", "started", "开始", "completed", "完成").get(reportAt)
+                                + "」时自动报备：\n    " + report.summary().replace("\n", "\n    ");
+                    }
+                    ReportFiling.Plan reportPlan = report;
+                    String stage = reportAt;
                     // 执行时用确认卡上那条路线（随机终点不重抽）
-                    return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
-                            () -> simulation.run(params, plan.route()));
+                    return new PendingActions.Proposal("模拟订单 " + params.caseId(), summary, () -> {
+                        OrderSimulation.Result r = simulation.run(params, plan.route());
+                        if (reportPlan == null) return r;
+                        List<String> done = new ArrayList<>(r.done());
+                        if (r.taskId() != null && r.autoTechnicianFlow()) {
+                            taskService.onStage(r.taskId(), stage, () -> reportFiling.runText(reportPlan));
+                            done.add("已设好：走到「" + stage + "」时报备「" + reportPlan.scene().sceneName() + "」，结果看进度卡");
+                        } else {
+                            done.add("⚠ 没开成自动技师流程，过程中报备不会触发；需要的话单独用 submit_report");
+                        }
+                        return new OrderSimulation.Result(r.taskId(), r.workId(), r.techName(), r.totalPoints(), r.routeKm(),
+                                r.estimatedMinutes(), r.randomDestination(), r.autoTechnicianFlow(), r.uploadPhotos(), done);
+                    });
                 }));
 
         list.add(new AgentTool("resume_order",
@@ -384,6 +443,14 @@ public class RescueAgentTools {
                     if (Boolean.FALSE.equals(page.get("persistent"))) res.put("note", "操作记录表不可用，只有日志");
                     return res;
                 }));
+
+        list.add(new AgentTool("tech_busy",
+                "查技师在平台上被哪几单占着（平台规定一人同时只能一个执行中任务，签收新单失败「技师已经有执行中的任务」时用它查原因）。"
+                        + "按报案日期扫最近 days 天的在途订单，要十几秒。不传 tech 查全部技师。",
+                schema(Map.of(
+                        "tech", enumOf("hu 胡伟 / chen 陈，不传查全部", "hu", "chen"),
+                        "days", integer("扫最近几天报案的单，默认 14，最多 60"))), false,
+                args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14))));
 
         list.add(new AgentTool("batch_status",
                 "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",

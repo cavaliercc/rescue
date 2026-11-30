@@ -156,6 +156,8 @@ const EXAMPLES = [
   { text: '把这几单批量模拟：', send: false },
   { text: '给订单 报备「客户等不及」', send: false },
   { text: '把订单 接着跑完', send: false },
+  { text: '技师现在空吗？', send: true },
+  { text: '用胡伟把订单 跑完，到达时报备客户等不及', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]

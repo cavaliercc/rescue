@@ -1,0 +1,153 @@
+package com.rescue.agent;
+
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.dto.ApiResponse;
+import com.rescue.service.TaskService;
+import com.rescue.util.PlatformTime;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 技师在平台上被哪几单占着。平台规定一位技师同时只能有一个执行中任务，签收新单会回「技师已经有执行中的任务」，
+ * 而占着他的单可能根本不是本系统跑的（2026-11-30：陈被页面外操作的 2611302700009 占着，本系统查不到）。
+ * <p>
+ * 平台没有「按技师查任务」的接口，只能按报案日期扫订单：在途的单（caseStatus 20/22/25/30）逐个查救援任务，
+ * 看 {@code dispatchJisId}。救援任务状态（实测）：22 已调度 / 30 已签收 / 32 已到达 / 38 空驶 / 40 已取消 / 44 已结束；
+ * <b>≥30 且不是 38/40/44 的算「执行中」</b>（会挡签收），22 只算「已派未签收」（不挡，但这单也是他的）。
+ * 一次扫描要十几秒（近 14 天约 250 单 + 几十次任务查询），结果缓存 60 秒。
+ */
+@Slf4j
+@Component
+public class TechBusy {
+
+    static final Set<String> IN_FLIGHT = Set.of("20", "22", "25", "30");
+    private static final long CACHE_MS = 60_000;
+    private static final int PAGE = 50;
+    private static final int MAX_ORDERS = 2000;
+
+    private final ExternalOrderController orders;
+    private final OrderSimulation sim;
+    private final TaskService taskService;
+    private volatile Scan cache;
+
+    @Autowired
+    public TechBusy(ExternalOrderController orders, OrderSimulation sim, TaskService taskService) {
+        this.orders = orders;
+        this.sim = sim;
+        this.taskService = taskService;
+    }
+
+    /** 技师名下的一单：blocking = 执行中（会挡他签收别的单） */
+    public record Holding(String caseId, String caseStatusName, String category, String workId, int taskStatus,
+                          String taskStatusName, boolean blocking, String signTime, List<String> localTasks) {
+    }
+
+    record Scan(int days, long at, int scanned, Map<String, List<Holding>> byJisId) {
+    }
+
+    static String taskStatusName(int st) {
+        return switch (st) {
+            case 22 -> "已调度未签收";
+            case 30 -> "已签收（出车）";
+            case 32 -> "已到达";
+            case 34 -> "救援中";
+            case 38 -> "空驶";
+            case 40 -> "已取消";
+            case 44 -> "已结束";
+            default -> "任务状态 " + st;
+        };
+    }
+
+    static boolean blocking(int st) {
+        return st >= 30 && st != 38 && st != 40 && st != 44;
+    }
+
+    /** tech 为空 = 本系统全部技师 */
+    public Map<String, Object> check(String tech, int days) {
+        int d = Math.max(1, Math.min(60, days));
+        List<String> keys = tech == null || tech.isBlank() ? OrderSimulation.TECHS : List.of(tech.trim());
+        for (String k : keys) {
+            if (!OrderSimulation.TECHS.contains(k)) throw new IllegalArgumentException("没有这个技师：" + k + "，可选 " + OrderSimulation.TECHS);
+        }
+        Scan scan = scan(d);
+        List<Map<String, Object>> techs = new ArrayList<>();
+        for (String k : keys) {
+            OrderSimulation.Tech t = sim.techOf(k);
+            List<Holding> held = scan.byJisId().getOrDefault(t.jisId(), List.of());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("tech", k);
+            row.put("name", t.name());
+            boolean busy = held.stream().anyMatch(Holding::blocking);
+            row.put("free", !busy);
+            row.put("summary", busy
+                    ? t.name() + " 在平台上被 " + String.join("、", held.stream().filter(Holding::blocking).map(Holding::caseId).toList())
+                    + " 占着，签收不了新单；没到达的可以撤回任务（cancel_task），已到达的只能空驶（empty_run）或接着跑完"
+                    : t.name() + " 在平台上没有执行中的单" + (held.isEmpty() ? "" : "（另有 " + held.size() + " 单已派未签收）"));
+            row.put("orders", held);
+            row.put("localActiveTasks", taskService.activeTaskIds(null, t.jisId()));
+            techs.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("scannedDays", scan.days());
+        out.put("scannedOrders", scan.scanned());
+        out.put("techs", techs);
+        out.put("note", "只扫了最近 " + scan.days() + " 天报案的单；更早的单占着技师时把 days 调大");
+        return out;
+    }
+
+    /** 某位技师是否被平台上的单占着（给模拟预检用）；查询失败返回空，不挡流程 */
+    public List<Holding> blockingFor(String jisId, int days) {
+        try {
+            return scan(days).byJisId().getOrDefault(jisId, List.of()).stream().filter(Holding::blocking).toList();
+        } catch (RuntimeException e) {
+            log.warn("[agent] 查技师占用失败（不影响预检）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private synchronized Scan scan(int days) {
+        Scan c = cache;
+        if (c != null && c.days() >= days && System.currentTimeMillis() - c.at() < CACHE_MS) return c;
+        LocalDate today = PlatformTime.now().toLocalDate();
+        int scanned = 0;
+        Map<String, List<Holding>> byJis = new LinkedHashMap<>();
+        for (int start = 0; start < MAX_ORDERS; start += PAGE) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("beginDate", today.minusDays(days - 1L).toString());
+            body.put("endDate", today.toString());
+            body.put("startRow", start);
+            body.put("maxSize", PAGE);
+            ApiResponse<Object> resp = orders.queryOrderManage(body);
+            if (resp.getCode() != 200) throw new IllegalStateException("查订单列表失败：" + resp.getMsg());
+            List<Object> rows = RescueAgentTools.rowsOf(resp.getData());
+            scanned += rows.size();
+            for (Object r : rows) {
+                if (!(r instanceof Map<?, ?> o) || !IN_FLIGHT.contains(String.valueOf(o.get("caseStatus")))) continue;
+                String caseId = String.valueOf(o.get("caseId"));
+                for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
+                    if (!(t instanceof Map<?, ?> m) || m.get("dispatchJisId") == null) continue;
+                    Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
+                    int s = st == null ? 0 : st;
+                    if (s == 38 || s == 40 || s == 44) continue;
+                    byJis.computeIfAbsent(String.valueOf(m.get("dispatchJisId")), k -> new ArrayList<>()).add(new Holding(
+                            caseId, OrderSimulation.str(o.get("caseStatusName")), OrderSimulation.str(o.get("rescueCategoryName")),
+                            OrderSimulation.str(m.get("taskId")), s, taskStatusName(s), blocking(s),
+                            OrderSimulation.str(m.get("jisSignTime")), taskService.activeTaskIds(caseId, null)));
+                }
+            }
+            if (rows.size() < PAGE) break;
+        }
+        Scan fresh = new Scan(days, System.currentTimeMillis(), scanned, byJis);
+        cache = fresh;
+        log.info("[agent] 扫描技师占用：近 {} 天 {} 单，占用 {}", days, scanned, byJis.keySet());
+        return fresh;
+    }
+}

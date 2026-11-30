@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -323,6 +323,17 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
   - 两者执行前重新预检（任务号变了就拒）、成功后停掉本系统这单还在跑的模拟任务并回查平台状态；平台拒绝就抛、不停本地任务。
+- **`tech_busy`**（`TechBusy`）：技师在平台上被哪几单占着。平台没有按技师查的接口，只能按报案日期扫最近 N 天（默认 14）的在途单
+  （caseStatus 20/22/25/30）逐单查救援任务的 `dispatchJisId`；任务状态 ≥30 且不是 38/40/44 算「执行中」（挡签收），22 只算已派未签收。
+  一次十几秒，结果缓存 60 秒。`simulate_order` 预检也用它（14 天）：技师被别的单占着就在派单前拒，并说是哪一单、怎么处理（撤回 / 空驶 / 换人）。
+- **过程中报备**：`simulate_order` 带 `reportScene`（+ `reportAt` signed/arrived/started/completed，默认 arrived，+ 录入值）时，
+  预览就用 `ReportFiling.plan(params, assignTo)` 把场景和录入值定好写进确认卡（订单还没派、模拟会先派给 1057 的也放行），
+  执行后 `TaskService.onStage(taskId, stage, hook)` 挂钩子：那一步 jis* 成功时（`fireReportIfDue` 里）异步提交，结果进任务状态的
+  `stageNote`、进度卡显示「报备：到达后：…」。注册时那一步已过（签收在 `start()` 里同步做完）就马上跑。钩子只在内存，后端重启就丢。
+  报备在停止点之后、没开成自动技师流程时都会提示改用 `submit_report`。这是平台真实报备，和本地「模拟报备」规则引擎（`reportEnabled`）无关。
+  **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台）：「陈为什么接不了单」→ `tech_busy` 查出被 2611302700009（已签收出车）占着；
+  派陈跑新单 2611302700012 在预检就被拒；改「胡伟跑完、到达时报备客户等不及」→ 到达后平台回「已提交（文本说明），自动回复：收到，请调度退回订单」，
+  订单 36 已完成——这也是 `submit_report` 那条提交路第一次真正落到平台。
 - **签收失败立刻停**：`simulate_order` 启动后若自动流程的签收没成（典型是平台回「技师已经有执行中的任务」——技师在平台上还挂着别的单，
   本系统查不到），马上停掉任务并把平台原话报给用户，不再空跑 GPS。`TaskService` 记下每个 jis* 最近一次的失败原因（`flowError`，只在内存），
   任务状态和进度卡都会显示。

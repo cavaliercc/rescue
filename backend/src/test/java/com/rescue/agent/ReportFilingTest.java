@@ -83,6 +83,14 @@ class ReportFilingTest {
     }
 
     @Test
+    void anOrderTheSimulationIsAboutToAssignToUsCanBeReportedOnAlongTheWay() {
+        order(null);
+        assertThrows(IllegalStateException.class, () -> filing.plan(scene("架小轮")), "单独报备：还没派单不行");
+        assertEquals("架小轮", filing.plan(scene("架小轮"), 1057).scene().sceneName(), "模拟会先派给 1057，就可以");
+        assertThrows(IllegalStateException.class, () -> filing.plan(scene("架小轮"), 3317), "派给别家照样报不了");
+    }
+
+    @Test
     void findsTheSceneByExactNameOrAUniqueKeyword() {
         assertEquals("架小轮", filing.plan(scene("架小轮")).scene().sceneName());
         assertEquals("高速路桥费", filing.plan(scene("路桥")).scene().sceneName(), "唯一的包含匹配");

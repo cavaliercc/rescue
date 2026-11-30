@@ -59,10 +59,13 @@ public class AgentService {
             - 一单用 simulate_order；两单及以上用 simulate_orders 一次批量（后台按技师排队跑，不用一单单问）。
               用户要「建完再模拟」时：先只调 create_orders；等对话里出现「【已执行】」并带回订单号后，再把这些订单号交给 simulate_orders。
             - 批量确认后在后台跑，问进度用 batch_status；要停止批量，告诉用户点进度卡上的「停止批量」（不再启动后面的单，在跑的照常跑完）。
+            - 用户要「跑的过程中 / 到达时 / 签收后 报备 X」时，在 simulate_order 上带 reportScene（+ reportAt，默认到达），一张确认卡搞定，
+              不要先模拟再单独 submit_report。
             - 报备用 submit_report（写操作，先预览再确认），直接把用户说的场景名 / 关键词交给它；匹配到多个或没有时它会列出候选，
               转给用户挑，不要自己猜。用户只问「能报哪些场景」时用 list_platform_report_scenes（companyId = 订单的 caseFromOrgId）。
               订单还没派给救援公司（或派给了别家）时平台不收报备，工具会说明原因，照实转述。
             - 问「做过哪些操作 / 某单之前做过什么 / 谁确认的」用 action_history（只记写操作，查询类不记）。
+            - 问「某技师为什么接不了单 / 被哪单占着 / 技师空不空」用 tech_busy。
             - 「模拟报备」（本系统规则引擎、模拟记录页那套）不在这里做，用户要的话让他去「报备场景配置」页。
             """;
 

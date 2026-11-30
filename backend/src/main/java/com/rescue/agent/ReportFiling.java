@@ -85,6 +85,13 @@ public class ReportFiling {
     }
 
     public Plan plan(Params p) {
+        return plan(p, null);
+    }
+
+    /**
+     * @param assignTo 随模拟一起报备时，模拟会先把还没派出去的单派给这家救援机构；不为空就按它判断「订单是不是报备账号所属公司的」
+     */
+    public Plan plan(Params p, Integer assignTo) {
         String caseId = p.caseId() == null ? "" : p.caseId().trim();
         if (!caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + p.caseId());
         Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(caseId), "查订单");
@@ -95,6 +102,7 @@ public class ReportFiling {
         Integer rescueType = OrderSimulation.intOrNull(order.get("rescueType"));
         int type = rescueType == null ? 1 : rescueType;
         Integer toOrg = OrderSimulation.intOrNull(order.get("caseToOrgId"));
+        if (toOrg == null && assignTo != null) toOrg = assignTo;
         String status = OrderSimulation.str(order.get("caseStatusName"));
         if (toOrg == null) {
             throw new IllegalStateException("订单 " + caseId + "（" + status + "）还没派给救援公司，平台不收报备（会回「订单已改派」）。"
@@ -218,6 +226,16 @@ public class ReportFiling {
         if (subs.isEmpty()) return 3;
         List<Integer> keys = new ArrayList<>(subs.keySet());
         return keys.get(random.nextInt(keys.size()));
+    }
+
+    /** 随模拟在某一步自动报备时用：结果压成一句话（进度卡上显示），失败也不抛 */
+    public String runText(Plan plan) {
+        try {
+            Object done = run(plan).get("done");
+            return done instanceof List<?> l ? String.join("；", l.stream().map(String::valueOf).toList()) : String.valueOf(done);
+        } catch (RuntimeException e) {
+            return "报备失败：" + e.getMessage();
+        }
     }
 
     /** 原样提交确认卡上的值；平台拒了就抛，页面显示「执行失败」 */
