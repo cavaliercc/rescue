@@ -48,6 +48,7 @@ public class RescueAgentTools {
     private final OrderSimulation simulation;
     private final OrderCreation creation;
     private final BatchSimulation batches;
+    private final ReportFiling reportFiling;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -59,6 +60,7 @@ public class RescueAgentTools {
                             OrderSimulation simulation,
                             OrderCreation creation,
                             BatchSimulation batches,
+                            ReportFiling reportFiling,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -69,6 +71,7 @@ public class RescueAgentTools {
         this.simulation = simulation;
         this.creation = creation;
         this.batches = batches;
+        this.reportFiling = reportFiling;
         this.mapper = mapper;
     }
 
@@ -301,6 +304,33 @@ public class RescueAgentTools {
                 "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",
                 schema(Map.of("batchId", str("批次号 BATCH_xxx，可省略"))), false,
                 args -> batches.status(strArg(args, "batchId", null))));
+
+        Map<String, Object> reportProps = new LinkedHashMap<>();
+        reportProps.put("caseId", str("订单号"));
+        reportProps.put("scene", str("报备场景：平台场景全名或关键词（如「客户等不及」「架小轮」）；匹配到多个会返回候选"));
+        reportProps.put("category", str("分类名（可选，场景重名时用来区分，如「订单取消」）"));
+        reportProps.put("remark", str("报备内容 / 描述（文本说明、补贴类用），不传就自动写一句"));
+        reportProps.put("bookTime", str("预约时间类场景的时间，格式 yyyy-MM-dd HH:mm；不传随机 1~24 小时后"));
+        reportProps.put("amount", number("补贴类场景的金额（元），不传随机 50~300"));
+        reportProps.put("mile", number("补贴类场景的预估里程 km，不传随机"));
+        reportProps.put("subType", str("补贴子类型编号或名称（如「路桥费承担」），不传随机"));
+        list.add(new AgentTool("submit_report",
+                "给订单提交一条真实的问题报备到平台（写操作，需用户确认）。场景按订单来源客户 + 服务类型取平台配置，"
+                        + "录入值按场景的录入类型（文本说明 / 预约时间 / 补贴 / 无录入）定；没给的值随机，全部写在确认说明里。"
+                        + "订单必须已派给救援公司 1057（报备账号所属）。",
+                schema(reportProps, "caseId", "scene"), true,
+                args -> {
+                    ReportFiling.Plan plan = reportFiling.plan(new ReportFiling.Params(
+                            requireStr(args, "caseId"),
+                            strArg(args, "scene", null),
+                            strArg(args, "category", null),
+                            strArg(args, "remark", null),
+                            strArg(args, "bookTime", null),
+                            args.get("amount") == null ? null : numArg(args, "amount", 0),
+                            args.get("mile") == null ? null : numArg(args, "mile", 0),
+                            strArg(args, "subType", null)));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> reportFiling.run(plan));
+                }));
 
         Map<String, Object> createProps = new LinkedHashMap<>();
         createProps.put("city", str("地市名，如 南京 / 苏州 / 杭州；直辖市也行。省份不行"));

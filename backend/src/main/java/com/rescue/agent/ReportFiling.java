@@ -1,0 +1,254 @@
+package com.rescue.agent;
+
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.service.ProblemReportRecordService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * AI助手报备：往平台提交一条<b>真实的</b>问题报备记录（{@code ProblemReportRecordService.submitWithRecord}，
+ * 与「新增报备」页的 platform-submit 同一条路，不经本地场景、不写 report_record）。
+ * <p>
+ * {@link #plan} 只读：查单 → 订单必须已派给报备账号所属的救援公司（平台规则，否则回「订单已改派」）→
+ * 在平台按「订单来源客户 + 服务类型」算好的场景树上找场景（精确名优先，其次唯一的包含匹配，多个就列候选让用户挑）→
+ * 按该场景客户分支的录入类型把要提交的值定下来（没给就随机），全部写在确认卡上；{@link #run} 原样提交。
+ */
+@Component
+public class ReportFiling {
+
+    private static final DateTimeFormatter BOOK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final int MAX_LISTED = 15;
+
+    private final ExternalOrderController orders;
+    private final ProblemReportRecordService reports;
+    private final int supplierOrgId;
+    private final Random random;
+
+    @Autowired
+    public ReportFiling(ExternalOrderController orders, ProblemReportRecordService reports,
+                        @Value("${agent.simulate.rescue-org-id:1057}") int supplierOrgId) {
+        this(orders, reports, supplierOrgId, new Random());
+    }
+
+    ReportFiling(ExternalOrderController orders, ProblemReportRecordService reports, int supplierOrgId, Random random) {
+        this.orders = orders;
+        this.reports = reports;
+        this.supplierOrgId = supplierOrgId;
+        this.random = random;
+    }
+
+    /** 用户给的东西：scene 可以是全名也可以是关键词；其余录入值都可省略（省略就随机，写在确认卡上） */
+    public record Params(String caseId, String scene, String category, String remark, String bookTime,
+                         Double amount, Double mile, String subType) {
+    }
+
+    public record Plan(String caseId, int companyId, int rescueType, ProblemReportRecordService.SceneOption scene,
+                       String remark, String bookTime, Double amount, Double mile, Integer subType, String subTypeName,
+                       String orderNote) {
+
+        public String title() {
+            return "报备 " + caseId + "：" + scene.sceneName();
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("订单 " + caseId + "（" + orderNote + "）");
+            lines.add("· 分类 / 场景：" + scene.categoryName() + " / " + scene.sceneName()
+                    + "（客户分支「" + scene.branchName() + "」，录入类型：" + scene.typeDesc() + "）");
+            if (scene.problemType() == 0) {
+                lines.add("· 预约时间：" + bookTime);
+            } else if (scene.problemType() > 0) {
+                lines.add("· 补贴子类型：" + subTypeName + "，金额 " + fmt(amount) + " 元，预估里程 " + fmt(mile) + " km");
+                lines.add("· 描述：" + remark);
+            } else if (scene.problemType() == -1) {
+                lines.add("· 报备内容：" + remark);
+            } else {
+                lines.add("· 这个场景无需录入内容");
+            }
+            lines.add("· 用救援公司账号提交到平台，会生成真实的报备记录（平台不支持删除）；系统回复 / 报备客户 / 客服介入按平台规则走");
+            return String.join("\n", lines);
+        }
+    }
+
+    private static String fmt(Double d) {
+        if (d == null) return "";
+        return d == Math.rint(d) ? String.valueOf(d.longValue()) : String.valueOf(Math.round(d * 100) / 100.0);
+    }
+
+    public Plan plan(Params p) {
+        String caseId = p.caseId() == null ? "" : p.caseId().trim();
+        if (!caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + p.caseId());
+        Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(caseId), "查订单");
+        if (order == null) throw new IllegalStateException("平台上查不到订单 " + caseId);
+
+        Integer companyId = OrderSimulation.intOrNull(order.get("caseFromOrgId"));
+        if (companyId == null) throw new IllegalStateException("订单没有来源机构（caseFromOrgId），平台按它决定能报哪些场景");
+        Integer rescueType = OrderSimulation.intOrNull(order.get("rescueType"));
+        int type = rescueType == null ? 1 : rescueType;
+        Integer toOrg = OrderSimulation.intOrNull(order.get("caseToOrgId"));
+        String status = OrderSimulation.str(order.get("caseStatusName"));
+        if (toOrg == null) {
+            throw new IllegalStateException("订单 " + caseId + "（" + status + "）还没派给救援公司，平台不收报备（会回「订单已改派」）。"
+                    + "先派单——跑一遍模拟会自动派给 " + supplierOrgId);
+        }
+        if (toOrg != supplierOrgId) {
+            throw new IllegalStateException("订单 " + caseId + " 派给的是「" + OrderSimulation.str(order.get("caseToOrgName")) + "」（" + toOrg
+                    + "），报备账号属于 " + supplierOrgId + "，平台只认订单所属救援公司的账号，报不了");
+        }
+
+        ProblemReportRecordService.Catalog catalog = reports.catalog(companyId, type);
+        ProblemReportRecordService.SceneOption scene = pick(catalog.scenes(), p.scene(), p.category(), companyId, type);
+        if (!scene.hasBranch()) {
+            throw new IllegalStateException("平台场景「" + scene.sceneName() + "」下没有客户分支，规则不生效，报不了");
+        }
+
+        String remark = p.remark() == null || p.remark().isBlank() ? "【AI助手报备】" + scene.sceneName() : p.remark().trim();
+        if (remark.length() > 200) remark = remark.substring(0, 200);
+        String bookTime = null;
+        Double amount = null, mile = null;
+        Integer subType = null;
+        String subTypeName = null;
+        if (scene.problemType() == 0) {
+            bookTime = bookTimeOf(p.bookTime());
+        } else if (scene.problemType() > 0) {
+            amount = p.amount() != null && p.amount() > 0 ? p.amount() : 50.0 + 50 * random.nextInt(6);
+            mile = p.mile() != null && p.mile() > 0 ? p.mile() : 5.0 + random.nextInt(46);
+            Map<Integer, String> subs = catalog.subTypes();
+            subType = subTypeOf(p.subType(), subs);
+            subTypeName = subs.getOrDefault(subType, String.valueOf(subType));
+        }
+        String note = status + "，" + OrderSimulation.str(order.get("rescueCategoryName")) + "，来源 "
+                + OrderSimulation.str(order.get("caseFromOrgName")) + "（" + companyId + "），救援公司 " + toOrg;
+        return new Plan(caseId, companyId, type, scene, remark, bookTime, amount, mile, subType, subTypeName, note);
+    }
+
+    /** 精确名（可带分类）→ 唯一包含匹配；多个 / 没有就列候选，交给模型去问用户 */
+    static ProblemReportRecordService.SceneOption pick(List<ProblemReportRecordService.SceneOption> scenes, String wanted,
+                                                       String category, int companyId, int type) {
+        if (scenes.isEmpty()) throw new IllegalStateException("平台上客户 " + companyId + "（" + typeName(type) + "）没有可报备的场景");
+        String w = wanted == null ? "" : wanted.trim();
+        String c = category == null ? "" : category.trim();
+        if (w.isEmpty()) throw new IllegalArgumentException("要说报哪个场景。可选：\n" + listing(scenes));
+        List<ProblemReportRecordService.SceneOption> exact = scenes.stream()
+                .filter(s -> s.sceneName().equals(w) && (c.isEmpty() || s.categoryName().equals(c))).toList();
+        if (exact.size() == 1) return exact.get(0);
+        if (exact.size() > 1) {
+            throw new IllegalArgumentException("「" + w + "」在多个分类下都有，指明分类：\n" + listing(exact));
+        }
+        String key = normalize(w);
+        List<ProblemReportRecordService.SceneOption> fuzzy = scenes.stream()
+                .filter(s -> (c.isEmpty() || s.categoryName().contains(c))
+                        && (normalize(s.sceneName()).contains(key) || key.contains(normalize(s.sceneName()))))
+                .toList();
+        if (fuzzy.size() == 1) return fuzzy.get(0);
+        if (fuzzy.size() > 1) throw new IllegalArgumentException("「" + w + "」匹配到多个场景，选一个：\n" + listing(fuzzy));
+        // 用户说的是录入类型（「报一条预约时间」「报个补贴」）而不是场景名：列出这个类型的场景
+        List<ProblemReportRecordService.SceneOption> byType = scenes.stream()
+                .filter(s -> !s.typeDesc().isBlank() && (normalize(s.typeDesc()).contains(key) || key.contains(normalize(s.typeDesc()))))
+                .toList();
+        if (!byType.isEmpty()) {
+            throw new IllegalArgumentException("没有叫「" + w + "」的场景；录入类型是「" + byType.get(0).typeDesc()
+                    + "」的场景有（选一个）：\n" + listing(byType));
+        }
+        throw new IllegalArgumentException("客户 " + companyId + "（" + typeName(type) + "）的平台场景里没有「" + w + "」。可选：\n" + listing(scenes));
+    }
+
+    private static String normalize(String s) {
+        return s.replaceAll("[\\s（）()【】\\[\\]、，,。.\\-—/]+", "");
+    }
+
+    private static String listing(List<ProblemReportRecordService.SceneOption> scenes) {
+        StringBuilder sb = new StringBuilder();
+        int n = 0;
+        for (ProblemReportRecordService.SceneOption s : scenes) {
+            if (n++ >= MAX_LISTED) {
+                sb.append("…共 ").append(scenes.size()).append(" 个，用 list_platform_report_scenes 看全部");
+                break;
+            }
+            sb.append("- ").append(s.categoryName()).append(" / ").append(s.sceneName())
+                    .append("（").append(s.typeDesc()).append("）\n");
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    private static String typeName(int type) {
+        return type == 0 ? "事故" : "故障";
+    }
+
+    /** 接受 yyyy-MM-dd HH:mm[:ss]；没给就现在 +1~24h 的整 / 半点；给了但格式不对直接拒（别把用户说的时间悄悄换掉） */
+    String bookTimeOf(String v) {
+        if (v == null || v.isBlank()) {
+            return LocalDateTime.now().plusHours(1 + random.nextInt(24))
+                    .withMinute(random.nextBoolean() ? 0 : 30).withSecond(0).withNano(0).format(BOOK);
+        }
+        String s = v.trim().replace('T', ' ').replace('/', '-');
+        if (s.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")) s += ":00";
+        if (!s.matches("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}")) {
+            throw new IllegalArgumentException("预约时间要写成 yyyy-MM-dd HH:mm，收到「" + v + "」");
+        }
+        LocalDateTime t = LocalDateTime.parse(s, BOOK);
+        if (t.isBefore(LocalDateTime.now().minusMinutes(5))) throw new IllegalArgumentException("预约时间 " + s + " 已经过去了");
+        return s;
+    }
+
+    /** 子类型可以给编号也可以给名称；没给随机一个 */
+    Integer subTypeOf(String v, Map<Integer, String> subs) {
+        if (v != null && !v.isBlank()) {
+            String s = v.trim();
+            try {
+                int k = Integer.parseInt(s);
+                if (subs.isEmpty() || subs.containsKey(k)) return k;
+            } catch (NumberFormatException ignored) {
+                // 按名称找
+            }
+            for (Map.Entry<Integer, String> e : subs.entrySet()) {
+                if (e.getValue().equals(s) || e.getValue().contains(s)) return e.getKey();
+            }
+            throw new IllegalArgumentException("没有补贴子类型「" + v + "」，可选：" + subs.values());
+        }
+        if (subs.isEmpty()) return 3;
+        List<Integer> keys = new ArrayList<>(subs.keySet());
+        return keys.get(random.nextInt(keys.size()));
+    }
+
+    /** 原样提交确认卡上的值；平台拒了就抛，页面显示「执行失败」 */
+    public Map<String, Object> run(Plan plan) {
+        ProblemReportRecordService.Submission sub = new ProblemReportRecordService.Submission();
+        sub.setCaseId(plan.caseId());
+        sub.setCompanyId(plan.companyId());
+        sub.setRescueType(plan.rescueType());
+        sub.setFirstName(plan.scene().categoryName());
+        sub.setSceneName(plan.scene().sceneName());
+        sub.setScenePath(plan.scene().categoryName() + " / " + plan.scene().sceneName());
+        sub.setRemark(plan.remark());
+        if (plan.scene().problemType() == 0) sub.setInputValue(plan.bookTime());
+        if (plan.scene().problemType() > 0) {
+            sub.setInputValue(fmt(plan.amount()));
+            sub.setMile(plan.mile());
+            sub.setSubType(plan.subType());
+        }
+        ProblemReportRecordService.SubmitResult r = reports.submitWithRecord(sub);
+        if (r.summary() == null || r.summary().startsWith("失败")) {
+            throw new IllegalStateException(r.summary() == null ? "平台无响应" : r.summary());
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        List<String> done = new ArrayList<>();
+        done.add("平台" + r.summary());
+        if (r.customerRecord() != null) {
+            Object msg = r.customerRecord().get("sendMsg");
+            Object st = r.customerRecord().get("sendStatusDesc");
+            done.add("报备甲方：" + (st == null ? "" : st) + (msg == null ? "" : "「" + msg + "」"));
+        }
+        out.put("done", done);
+        return out;
+    }
+}

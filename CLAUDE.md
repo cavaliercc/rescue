@@ -253,7 +253,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。工具是**意图级**的——
 不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
 技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。写操作一律**先预检、用户确认后才执行**。
-还没做：报备。
+「模拟报备」（本地规则引擎）不在 AI助手里做，报备只走平台真实提交。
 
 - **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
   `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status`；写 `create_orders` `simulate_order` `simulate_orders` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status`；写 `create_orders` `simulate_order` `simulate_orders` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -303,6 +303,14 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   `POST /api/agent/batches/{id}/stop` 只是不再启动后面的单，在跑的照常跑完（页面「停止批量」按钮，按钮本身即确认）。
   批次只在内存：**后端重启后没启动的单不会再启动**（已启动的任务照常由 TaskService 恢复）。页面 `components/agent/BatchProgressCard.vue`
   每 5 s 拉一次。随机终点的路线在启动时才规划（预览要逐单查高德太慢），所以批量的确认卡没有里程，里程写在每单的状态里。
+- **`submit_report`**（`ReportFiling`）= 「新增报备」页 platform-submit 的同一条路（`ProblemReportRecordService.submitWithRecord`，
+  救援公司账号提交、不写 `report_record`）。`plan()` 只读：查单 → **订单必须已派给 `agent.simulate.rescue-org-id`（1057，报备账号所属）**，
+  没派 / 派给别家直接拒（平台会回「订单已改派」）→ `ProblemReportRecordService.catalog(caseFromOrgId, rescueType)`
+  （新加的只读方法，复用 5 分钟树缓存，带补贴子类型名）→ 选场景：精确名（可带分类）> 唯一包含匹配 > 多个就列候选；
+  名字都对不上但**录入类型**对得上（「报一条预约时间」）就列那个类型的场景 → 按第一条客户分支的 `typeInCategory` 定值：
+  -1 报备描述 → remark；0 → `bookTime`（只收 `yyyy-MM-dd HH:mm[:ss]`，过去的时间拒，没给随机 1~24h 后整 / 半点）；
+  >0 补贴 → 金额 / 里程 / 子类型（编号或名称），没给随机；-2 无录入。所有值写在确认卡上，`run()` 原样提交，平台回「失败…」就抛。
+  2026-11-30 真实模型预览验证：客户等不及 / 架小轮（无录入）/ 报一条预约时间 → 列出转预约下两个场景 → 选定出卡；未派单的单被拒。
 - **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
   算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
   坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。

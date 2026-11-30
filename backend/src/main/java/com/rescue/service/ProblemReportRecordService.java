@@ -90,6 +90,39 @@ public class ProblemReportRecordService {
      */
     public record SubmitResult(String summary, Map<String, Object> customerRecord) {}
 
+    /** 平台上某客户 + 服务类型能报的一个场景（取第一条客户分支，与平台前端一致） */
+    public record SceneOption(String categoryName, String sceneName, int problemType, String typeDesc,
+                              boolean hasBranch, String branchName) {
+    }
+
+    /** 场景清单 + 补贴子类型（key → 名称），只读，给 AI助手预览报备用 */
+    public record Catalog(List<SceneOption> scenes, Map<Integer, String> subTypes) {
+    }
+
+    @SuppressWarnings("unchecked")
+    public Catalog catalog(int companyId, int rescueType) {
+        ApiResponse<Catalog> res = externalCaller.call("查平台报备场景", token -> {
+            CachedTree tree = loadTree(companyId, rescueType, token);
+            List<SceneOption> out = new ArrayList<>();
+            for (Map<String, Object> cat : tree.list) {
+                for (Map<String, Object> scene : children(cat)) {
+                    Target t = toTarget(cat, scene);
+                    String desc = "";
+                    String branch = "";
+                    if (scene.get("detailList") instanceof List<?> l && !l.isEmpty() && l.get(0) instanceof Map<?, ?> b) {
+                        desc = str(b.get("typeInCategoryDesc"));
+                        branch = str(b.get("branchName"));
+                    }
+                    out.add(new SceneOption(name(cat), t.sceneName(), t.problemType(),
+                            desc.isEmpty() ? typeLabel(t.problemType()) : desc, !blank(t.detailId()), branch));
+                }
+            }
+            return ApiResponse.ok(new Catalog(out, tree.subTypeNames));
+        });
+        if (res.getData() == null) throw new IllegalStateException("查平台报备场景失败：" + res.getMsg());
+        return res.getData();
+    }
+
     /** 返回一句给 report_record.platform_result 用的说明 */
     public String submit(Submission sub) {
         return submitWithRecord(sub).summary();
@@ -283,7 +316,8 @@ public class ProblemReportRecordService {
 
     // ── 平台调用 ────────────────────────────────────────────────
 
-    private record CachedTree(List<Map<String, Object>> list, List<Object> subTypes, long fetchedAt) {
+    private record CachedTree(List<Map<String, Object>> list, List<Object> subTypes, Map<Integer, String> subTypeNames,
+                              long fetchedAt) {
     }
 
     @SuppressWarnings("unchecked")
@@ -299,12 +333,20 @@ public class ProblemReportRecordService {
         List<Map<String, Object>> list = body.get("list") instanceof List<?> l
                 ? (List<Map<String, Object>>) l : List.of();
         List<Object> subTypes = new ArrayList<>();
+        Map<Integer, String> subTypeNames = new LinkedHashMap<>();
         if (body.get("AllowanceSubType") instanceof List<?> subs) {
             for (Object o : subs) {
-                if (o instanceof Map<?, ?> m && m.get("key") != null) subTypes.add(m.get("key"));
+                if (o instanceof Map<?, ?> m && m.get("key") != null) {
+                    subTypes.add(m.get("key"));
+                    try {
+                        subTypeNames.put(Integer.parseInt(str(m.get("key")).trim()), str(m.get("value")));
+                    } catch (NumberFormatException ignored) {
+                        // 非数字 key 只进 subTypes
+                    }
+                }
             }
         }
-        CachedTree tree = new CachedTree(list, subTypes, System.currentTimeMillis());
+        CachedTree tree = new CachedTree(list, subTypes, subTypeNames, System.currentTimeMillis());
         treeCache.put(key, tree);
         return tree;
     }

@@ -37,7 +37,7 @@
     <div ref="listEl" class="ag-list rc-card">
       <div v-if="!turns.length" class="ag-empty">
         <div class="ag-empty-title">用一句话查订单、跑模拟、控制任务</div>
-        <div class="ag-empty-sub">建单、派单、调度、启动 / 暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。报备暂不支持。</div>
+        <div class="ag-empty-sub">建单、派单、调度、跑模拟、报备、暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。</div>
         <div class="ag-examples">
           <button v-for="ex in EXAMPLES" :key="ex.text" type="button" class="ag-example" @click="useExample(ex)">{{ ex.text }}</button>
         </div>
@@ -56,7 +56,7 @@
           <div v-if="a.state === 'pending' || a.state === 'running'" class="ag-action-btns">
             <el-button size="small" type="primary" :loading="a.state === 'running'" @click="confirmAction(a)">确认执行</el-button>
             <el-button size="small" :disabled="a.state === 'running'" @click="cancelAction(a)">取消</el-button>
-            <span v-if="a.state === 'running'" class="ag-action-hint">{{ a.tool === 'create_orders' ? '执行中：逐单提交到平台…' : a.tool === 'simulate_orders' ? '启动批量…' : '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
+            <span v-if="a.state === 'running'" class="ag-action-hint">{{ RUNNING_HINT[a.tool] || '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
           </div>
         </div>
         <el-collapse v-if="t.steps?.length" class="ag-steps">
@@ -123,6 +123,13 @@ interface Turn {
   batchId?: string
 }
 
+const RUNNING_HINT: Record<string, string> = {
+  create_orders: '执行中：逐单提交到平台…',
+  simulate_orders: '启动批量…',
+  submit_report: '提交报备到平台…',
+  task_control: '执行中…',
+}
+
 const ACTION_LABEL: Record<ActionState, string> = {
   pending: '待确认', running: '执行中', done: '已执行', failed: '执行失败', cancelled: '已取消',
 }
@@ -140,6 +147,7 @@ const EXAMPLES = [
   { text: '在南京建 2 单搭电', send: true },
   { text: '用胡伟把订单 跑一遍模拟', send: false },
   { text: '把这几单批量模拟：', send: false },
+  { text: '给订单 报备「客户等不及」', send: false },
   { text: '暂停任务 ', send: false },
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]

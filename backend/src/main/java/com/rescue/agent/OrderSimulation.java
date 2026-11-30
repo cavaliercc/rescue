@@ -449,7 +449,7 @@ public class OrderSimulation {
         return v == null ? "" : String.valueOf(v).trim();
     }
 
-    private static <T> T unwrap(ApiResponse<T> resp, String what) {
+    static <T> T unwrap(ApiResponse<T> resp, String what) {
         if (resp == null) throw new IllegalStateException(what + "无响应");
         if (resp.getCode() != 200) throw new IllegalStateException(what + "失败：" + resp.getMsg());
         return resp.getData();
