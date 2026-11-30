@@ -102,7 +102,7 @@ public class ReportFiling {
         Integer rescueType = OrderSimulation.intOrNull(order.get("rescueType"));
         int type = rescueType == null ? 1 : rescueType;
         Integer toOrg = OrderSimulation.intOrNull(order.get("caseToOrgId"));
-        if (toOrg == null && assignTo != null) toOrg = assignTo;
+        if (assignTo != null) toOrg = assignTo; // 模拟会先派 / 改派给它
         String status = OrderSimulation.str(order.get("caseStatusName"));
         int code = OrderSimulation.statusOf(order);
         // 2026-11-30 实测：已完成的单提交报备平台回「[-1] 订单已结束，中止报备操作！」

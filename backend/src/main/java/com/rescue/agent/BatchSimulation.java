@@ -256,7 +256,8 @@ public class BatchSimulation {
     }
 
     private static String noteOf(OrderSimulation.Plan c) {
-        return OrderSimulation.str(c.order().get("caseStatusName")) + "，" + OrderSimulation.str(c.order().get("rescueCategoryName"));
+        return OrderSimulation.str(c.order().get("caseStatusName")) + "，" + OrderSimulation.str(c.order().get("rescueCategoryName"))
+                + (c.reassignFrom() == null ? "" : "，先从「" + c.reassignFrom() + "」改派");
     }
 
     private static OrderSimulation.Params singleParams(Params p, String caseId, String tech) {

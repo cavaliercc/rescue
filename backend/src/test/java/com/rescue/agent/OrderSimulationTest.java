@@ -151,19 +151,40 @@ class OrderSimulationTest {
     }
 
     @Test
-    void warnsWhenTheOrderBelongsToAnotherRescueCompany() {
+    void anOrderThePlatformAutoAssignedElsewhereIsReassignedBeforeDispatch() {
         order(10, "1", true);
         rescueTask(null, null);
         Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
-        o.put("caseToOrgId", 3317);
-        o.put("caseToOrgName", "宁波鑫驰");
+        o.put("caseToOrgId", 1030);
+        o.put("caseToOrgName", "三盟");
         when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
 
         OrderSimulation.Plan plan = sim.plan(params("hu"));
 
-        assertFalse(plan.needAssign());
-        assertTrue(plan.summary().contains("宁波鑫驰"));
-        verify(preDispatch).vehicles(3317L, CASE);
+        assertTrue(plan.needAssign(), "还在已派单（10）的别家单先改派");
+        assertEquals("三盟（1030）", plan.reassignFrom());
+        assertTrue(plan.summary().contains("改派：从「三盟（1030）」改派给救援机构 1057"), plan.summary());
+        verify(preDispatch).vehicles(1057L, CASE);
+
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+        OrderSimulation.Result r = sim.run(params("hu"), plan.route());
+        verify(cases).agentAssign(CASE, 1057, "operator-token");
+        assertTrue(String.join("", r.done()).contains("已从「三盟（1030）」改派给救援机构 1057"));
+    }
+
+    @Test
+    void anOrderAlreadySignedByAnotherCompanyIsRefused() {
+        order(20, "1", true);
+        rescueTask(null, null);
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseToOrgId", 1030);
+        o.put("caseToOrgName", "三盟");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        assertTrue(e.getMessage().contains("已被「三盟」"), e.getMessage());
     }
 
     @Test

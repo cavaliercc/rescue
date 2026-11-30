@@ -33,17 +33,19 @@ public class OrderDispatch {
     private final PreDispatchController preDispatch;
     private final VehicleManageController companies;
     private final OrderSimulation sim;
+    private final OrderClosing closing;
     private final int defaultOrgId;
 
     public OrderDispatch(ExternalOrderController orders, RescueCaseService rescueCases, ExternalAuthController auth,
                          PreDispatchController preDispatch, VehicleManageController companies, OrderSimulation sim,
-                         @Value("${agent.simulate.rescue-org-id:1057}") int defaultOrgId) {
+                         OrderClosing closing, @Value("${agent.simulate.rescue-org-id:1057}") int defaultOrgId) {
         this.orders = orders;
         this.rescueCases = rescueCases;
         this.auth = auth;
         this.preDispatch = preDispatch;
         this.companies = companies;
         this.sim = sim;
+        this.closing = closing;
         this.defaultOrgId = defaultOrgId;
     }
 
@@ -53,9 +55,12 @@ public class OrderDispatch {
     public record Technician(String jisId, String name, String vehId, String vehNo) {
     }
 
-    /** simulatable：技师是本系统有 App 账号的（hu / chen），之后能用 simulate_order 跑技师流程 */
+    /**
+     * simulatable：技师是本系统有 App 账号的（hu / chen），之后能用 simulate_order 跑技师流程；
+     * recallFrom：已调度给别的技师、要先撤回的那位（换技师），没有为 null
+     */
     public record Plan(String caseId, String statusName, Company from, Company to, boolean assign, Technician tech,
-                       String category, String categoryName, boolean simulatable) {
+                       String category, String categoryName, boolean simulatable, String recallFrom) {
 
         public String title() {
             return (tech == null ? "派单 " : "派单调度 ") + caseId;
@@ -64,6 +69,9 @@ public class OrderDispatch {
         public String summary() {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + caseId + "（" + statusName + "，" + categoryName + "）");
+            if (recallFrom != null) {
+                lines.add("· 换技师：先撤回 " + recallFrom + " 的救援任务（订单回到「供应商已签收」），再调度新技师");
+            }
             if (assign) {
                 lines.add(from == null ? "· 派单给救援公司 " + to.name() + "（" + to.id() + "）"
                         : "· 改派：从 " + from.name() + "（" + from.id() + "）改派给 " + to.name() + "（" + to.id() + "）");
@@ -91,9 +99,18 @@ public class OrderDispatch {
         if (order == null) throw new IllegalStateException("平台上查不到订单 " + id);
         int status = OrderSimulation.statusOf(order);
         String statusName = OrderSimulation.str(order.get("caseStatusName"));
+        // 已调度（22）又点了别的技师：先撤回当前任务再调度（撤回只能在技师到达前，见 OrderClosing）
+        String recallFrom = null;
         if (status >= 22) {
-            throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，已经调度过了；要换技师先撤回任务（cancel_task，技师到达前），"
-                    + "订单会回到「供应商已签收」再调度");
+            OrderClosing.RescueTask cur = status == 22 ? closing.currentTask(id) : null;
+            if (cur == null || technician == null || technician.isBlank()) {
+                throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，已经调度过了"
+                        + (status == 22 ? "；要换技师就说换给谁" : "，技师已在流程中，换不了；要结束用 empty_run"));
+            }
+            if (cur.taskStatus() >= 32) {
+                throw new IllegalStateException("技师 " + cur.techName() + " 已经到达，平台不让撤回，换不了技师；要结束这单用 empty_run");
+            }
+            recallFrom = cur.techName();
         }
         Integer toOrgId = OrderSimulation.intOrNull(order.get("caseToOrgId"));
         Company current = toOrgId == null || status < 10 ? null : new Company(toOrgId, OrderSimulation.str(order.get("caseToOrgName")));
@@ -102,6 +119,9 @@ public class OrderDispatch {
                 ? (current != null ? current : companyById(defaultOrgId))
                 : resolveCompany(company.trim());
         boolean assign = current == null || current.id() != target.id();
+        if (recallFrom != null && assign) {
+            throw new IllegalStateException("订单 " + id + " 已由 " + current.name() + " 调度，只能在这家公司里换技师，改派不了公司");
+        }
         if (assign && status >= 20) {
             throw new IllegalStateException("订单 " + id + " 已被 " + current.name() + " 签收（" + statusName + "），改派不了");
         }
@@ -110,13 +130,17 @@ public class OrderDispatch {
         if (technician != null && !technician.isBlank()) {
             tech = pickTechnician(target, id, technician.trim());
         }
+        if (recallFrom != null && tech != null && tech.name().equals(recallFrom)) {
+            throw new IllegalStateException("订单 " + id + " 已经调度给 " + recallFrom + " 了");
+        }
         if (!assign && tech == null) {
             throw new IllegalStateException("订单 " + id + " 已经派给 " + target.name() + " 了；要调度给技师请说是哪位");
         }
         String techJis = tech == null ? null : tech.jisId();
         boolean simulatable = techJis != null && OrderSimulation.TECHS.stream().anyMatch(k -> sim.techOf(k).jisId().equals(techJis));
         return new Plan(id, statusName, assign ? current : null, target, assign, tech,
-                OrderSimulation.str(order.get("rescueCategory")), OrderSimulation.str(order.get("rescueCategoryName")), simulatable);
+                OrderSimulation.str(order.get("rescueCategory")), OrderSimulation.str(order.get("rescueCategoryName")), simulatable,
+                recallFrom);
     }
 
     /** 编号或名称（包含即可）；名称对上多家时列出来让用户挑 */
@@ -185,6 +209,11 @@ public class OrderDispatch {
         String token = auth.getCachedToken();
         List<String> done = new ArrayList<>();
         try {
+            if (fresh.recallFrom() != null) {
+                OrderClosing.Plan recall = closing.plan(OrderClosing.Kind.CANCEL_TASK, fresh.caseId(), null, null);
+                closing.run(recall);
+                done.add("已撤回 " + fresh.recallFrom() + " 的救援任务");
+            }
             if (fresh.assign()) {
                 rescueCases.agentAssign(fresh.caseId(), fresh.to().id(), token);
                 done.add((fresh.from() == null ? "已派单给 " : "已从 " + fresh.from().name() + " 改派给 ") + fresh.to().name());
