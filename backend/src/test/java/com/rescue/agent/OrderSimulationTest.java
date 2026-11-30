@@ -328,6 +328,44 @@ class OrderSimulationTest {
     }
 
     @Test
+    void afterACancelledTaskTheNewTaskFromTheRedispatchIsUsed() {
+        order(20, "3", true); // 取消救援任务后订单回到 20 供应商已签收
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(
+                ApiResponse.ok(Map.of("retCode", 1, "list", List.of(Map.of("taskId", "W_old", "taskStatus", 40, "dispatchJisId", "102")))),
+                ApiResponse.ok(Map.of("retCode", 1, "list", List.of(Map.of("taskId", "W_old", "taskStatus", 40, "dispatchJisId", "102")))),
+                ApiResponse.ok(Map.of("retCode", 1, "list", List.of(
+                        Map.of("taskId", "W_old", "taskStatus", 40, "dispatchJisId", "102"),
+                        Map.of("taskId", "W_new", "taskStatus", 22, "dispatchJisId", "101")))));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.needDispatch());
+        assertEquals("", plan.workId(), "已取消的旧任务不算");
+
+        sim.run(params("hu"), plan.route());
+
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("W_new", req.getValue().getWorkId(), "签收要用调度后新生成的任务");
+    }
+
+    @Test
+    void aFailedSignInStopsTheTaskRightAwayAndSaysWhy() {
+        order(22, "3", true);
+        rescueTask("101", "W1");
+        TaskService.TaskStatus st = new TaskService.TaskStatus();
+        st.setTaskId("TASK_1");
+        st.setSigned(false);
+        st.setFlowError("jisSign 失败：外部接口返回错误 [-1]: 技师已经有执行中的任务，不能同时签收其他任务!");
+        when(tasks.getStatus("TASK_1")).thenReturn(st);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.run(params(null)));
+
+        verify(tasks).stop("TASK_1");
+        assertTrue(e.getMessage().contains("技师签收失败"), e.getMessage());
+        assertTrue(e.getMessage().contains("还挂着别的单"), e.getMessage());
+    }
+
+    @Test
     void resampleKeepsTheFirstPointAndStepsEvenly() {
         // 经线上 0.01° ≈ 1112 m，按 500 m 步长应得 起点 + 2 个点
         List<AmapService.Point> pts = AmapService.resample(List.of(

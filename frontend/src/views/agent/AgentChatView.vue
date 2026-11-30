@@ -132,6 +132,8 @@ const RUNNING_HINT: Record<string, string> = {
   simulate_orders: '启动批量…',
   submit_report: '提交报备到平台…',
   resume_order: '重新登录技师、接着跑…',
+  cancel_task: '撤回技师…',
+  empty_run: '提交空驶到平台…',
   task_control: '执行中…',
 }
 

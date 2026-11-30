@@ -419,7 +419,8 @@ public class OrderSimulation {
             }
 
             // 4. workId：调度后平台才生成任务，稍等再取
-            String workId = plan.workId();
+            // 这次调度过就一定重新取：调度会生成新的救援任务，预检时看到的可能是旧的
+            String workId = plan.needDispatch() ? "" : plan.workId();
             for (int i = 0; workId.isBlank() && i < 3; i++) {
                 sleep(1500);
                 Map<String, Object> t = firstRescueTask(caseId);
@@ -461,6 +462,16 @@ public class OrderSimulation {
             List<TaskService.RoutePoint> rp = new ArrayList<>();
             for (AmapService.Point pt : points) rp.add(new TaskService.RoutePoint(pt.lon(), pt.lat()));
             TaskService.StartResult started = taskService.start(req, rp);
+            // 签收在启动时同步做：失败了（典型是「技师已经有执行中的任务」）后面的步骤全会失败，别空跑 GPS
+            if (autoFlow) {
+                TaskService.TaskStatus st = taskService.getStatus(started.getTaskId());
+                if (st != null && !st.isSigned()) {
+                    taskService.stop(started.getTaskId());
+                    String why = st.getFlowError() == null ? "原因见任务日志" : st.getFlowError();
+                    throw new IllegalStateException("技师签收失败，模拟任务 " + started.getTaskId() + " 已停下，订单停在「已调度」：" + why
+                            + (why.contains("执行中的任务") ? "（" + tech.name() + " 在平台上还挂着别的单，先把那单跑完、取消或空驶）" : ""));
+                }
+            }
             done.add("已启动模拟任务 " + started.getTaskId() + "（终点：" + destAddress + "）"
                     + (autoFlow && p.flowStop() != null ? "，走到「" + STOP_LABEL.get(p.flowStop()) + "」就结束" : ""));
 
@@ -478,11 +489,20 @@ public class OrderSimulation {
     // ── 小工具 ──────────────────────────────────────────────────
 
     @SuppressWarnings("unchecked")
+    /**
+     * 这单当前有效的救援任务。任务状态 40 / 44 是已取消 / 已结束——取消救援任务（cancel_task）后再派，列表里会同时有
+     * 旧的已取消任务和新任务，拿旧的去签收平台回「[10002] 任务已取消，请刷新列表」（2026-11-30 实测）。
+     */
     private Map<String, Object> firstRescueTask(String caseId) {
         ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
         if (resp.getCode() != 200) return null;
-        List<Object> rows = RescueAgentTools.rowsOf(resp.getData());
-        return rows.isEmpty() || !(rows.get(0) instanceof Map<?, ?> m) ? null : (Map<String, Object>) m;
+        for (Object row : RescueAgentTools.rowsOf(resp.getData())) {
+            if (!(row instanceof Map<?, ?> m)) continue;
+            Integer st = intOrNull(m.get("taskStatus"));
+            if (st != null && (st == 40 || st == 44)) continue;
+            return (Map<String, Object>) m;
+        }
+        return null;
     }
 
     /** 与前端 fetchWorkId 同一套字段兜底 */

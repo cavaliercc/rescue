@@ -72,6 +72,8 @@ public class TaskService {
         private String photoMessage;
         /** 自动技师流程的停止点（signed / arrived / started），空 = 走到完成 */
         private String stopAfter;
+        /** 最近一次技师步骤失败的原因（平台原话），没有失败为空 */
+        private String flowError;
     }
 
     @Data
@@ -119,6 +121,8 @@ public class TaskService {
         /** 最近一次分步传照片的后台任务；没传完之前不触发下一个技师动作 */
         private volatile Future<?> photoJob;
         private volatile String photoMessage;
+        /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
+        private volatile String flowError;
         /** 路线跑完、还在等照片 / 完成时的起始时间 */
         private Long endWaitSince;
         /** H5 签收用的验证码 + sno（只在启动签收那一次用，不入库） */
@@ -918,16 +922,20 @@ public class TaskService {
 
     private boolean tryWithRetry(String name, TaskContext ctx, Runnable action) {
         String caseId = ctx.getEntity().getCaseId();
+        String last = null;
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
                 action.run();
                 log.info("[auto] {} 成功 caseId={} attempt={}", name, caseId, attempt);
+                ctx.setFlowError(null);
                 return true;
             } catch (RuntimeException e) {
+                last = e.getMessage();
                 log.warn("[auto] {} 失败 caseId={} attempt={}: {}", name, caseId, attempt, e.getMessage());
             }
         }
         log.error("[auto] {} 重试后仍失败 caseId={}", name, caseId);
+        ctx.setFlowError(name + " 失败：" + (last == null ? "未知原因" : last));
         return false;
     }
 
@@ -991,6 +999,7 @@ public class TaskService {
         s.setUploadPhotos(Boolean.TRUE.equals(entity.getUploadPhotos()));
         s.setPhotoMessage(ctx.getPhotoMessage());
         s.setStopAfter(entity.getStopAfter());
+        s.setFlowError(ctx.getFlowError());
         fillReportStatus(s, entity);
         return s;
     }

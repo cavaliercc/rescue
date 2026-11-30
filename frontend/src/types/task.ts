@@ -78,6 +78,8 @@ export interface TaskStatus {
   photoMessage?: string
   /** 自动技师流程的停止点：signed / arrived / started；空 = 走到完成 */
   stopAfter?: string | null
+  /** 最近一次技师步骤失败的原因（平台原话） */
+  flowError?: string | null
   reportEnabled?: boolean
   reportMessage?: string
   reportDone?: boolean
