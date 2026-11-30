@@ -33,7 +33,18 @@ services:
       EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME: ${EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME:-}
       EXTERNAL_RESCUE_SUPPLIER_PASSWORD: ${EXTERNAL_RESCUE_SUPPLIER_PASSWORD:-}
       EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS: ${EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_USE_PROXY: ${LLM_USE_PROXY:-false}
+      AMAP_SERVICE_KEY: ${AMAP_SERVICE_KEY:-}
+      AGENT_RESCUE_ORG_ID: ${AGENT_RESCUE_ORG_ID:-1057}
+      AGENT_VEH_ID: ${AGENT_VEH_ID:-}
+      AGENT_CASE_FROM_ORG_ID: ${AGENT_CASE_FROM_ORG_ID:-1069}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/rescue
+    # 让容器里能用 host.docker.internal 访问宿主机上的服务（如 :8317 的 OpenAI 兼容服务）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./photo:/app/photo
     ports:

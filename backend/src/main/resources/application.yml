@@ -57,6 +57,29 @@ external:
       device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
       os-version: ${EXTERNAL_RESCUE_APP_OS_VERSION:10}
 
+# 自然语言控制（/api/agent）：OpenAI 兼容协议的 chat.completions，值放 .env，key 不进仓库
+agent:
+  max-rounds: ${AGENT_MAX_ROUNDS:8}
+  llm:
+    base-url: ${LLM_BASE_URL:}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:}
+    timeout-seconds: ${LLM_TIMEOUT_SECONDS:120}
+    # HTTP_PROXY_* 是给 SOS 平台配的，大模型默认直连
+    use-proxy: ${LLM_USE_PROXY:false}
+  # simulate_order 的默认值：未派单时派给哪家救援机构；车辆默认按技师绑定的在线车自动匹配，填了就固定用它
+  simulate:
+    rescue-org-id: ${AGENT_RESCUE_ORG_ID:1057}
+    veh-id: ${AGENT_VEH_ID:}
+    company-name: ${AGENT_COMPANY_NAME:}
+  # create_orders 没说来源机构（客户）时用哪家，与多订单发起页平时填的一致
+  create:
+    case-from-org-id: ${AGENT_CASE_FROM_ORG_ID:1069}
+
+# 高德 Web 服务 key（与前端 VITE_AMAP_SERVICE_KEY 同一个），后端规划模拟路线用
+amap:
+  service-key: ${AMAP_SERVICE_KEY:}
+
 http:
   proxy:
     host: ${HTTP_PROXY_HOST:}

@@ -16,8 +16,24 @@ const containerRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 
 let ctx: CanvasRenderingContext2D | null = null
-let animationFrameId: number
+let animationFrameId = 0
 let resizeObserver: ResizeObserver | null = null
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+
+function needsContinuousFrame() {
+  if (reducedMotion) return false
+  const settling = Math.abs(state.targetProgress - state.currentProgress) > 0.08
+  const active = props.status !== 'success' && props.status !== 'warning' && props.status !== 'exception' && state.currentProgress > 0 && state.currentProgress < 100
+  return settling || active
+}
+
+function scheduleDraw() {
+  if (animationFrameId) return
+  animationFrameId = requestAnimationFrame(() => {
+    animationFrameId = 0
+    draw()
+  })
+}
 
 // Animation state
 const state = {
@@ -69,8 +85,8 @@ const draw = () => {
   // Interpolate current progress towards target
   // Lerp: current += (target - current) * factor
   const diff = state.targetProgress - state.currentProgress
-  if (Math.abs(diff) > 0.1) {
-    state.currentProgress += diff * 0.1
+  if (!reducedMotion && Math.abs(diff) > 0.08) {
+    state.currentProgress += diff * 0.14
   } else {
     state.currentProgress = state.targetProgress
   }
@@ -157,12 +173,15 @@ const draw = () => {
      ctx.fillText(`${displayPercent}%`, textX, state.height / 2)
   }
 
-  animationFrameId = requestAnimationFrame(draw)
+  if (needsContinuousFrame()) {
+    scheduleDraw()
+  }
 }
 
 // Watchers
-watch(() => props.percentage, (newVal) => {
-  state.targetProgress = newVal
+watch(() => [props.percentage, props.status], ([newVal]) => {
+  state.targetProgress = Number(newVal) || 0
+  scheduleDraw()
 })
 
 // Lifecycle
@@ -174,13 +193,14 @@ onMounted(() => {
   if (containerRef.value) {
     resizeObserver = new ResizeObserver(() => {
       initCanvas()
+      scheduleDraw()
     })
     resizeObserver.observe(containerRef.value)
   }
 })
 
 onUnmounted(() => {
-  cancelAnimationFrame(animationFrameId)
+  if (animationFrameId) cancelAnimationFrame(animationFrameId)
   if (resizeObserver && containerRef.value) {
     resizeObserver.unobserve(containerRef.value)
     resizeObserver.disconnect()

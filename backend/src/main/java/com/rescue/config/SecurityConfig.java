@@ -31,7 +31,14 @@ public class SecurityConfig {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
+                        // 自然语言控制会花大模型额度、之后还会改平台数据，只放行登录用户；其余路由照旧全开
+                        .requestMatchers("/api/agent/**").authenticated()
                         .anyRequest().permitAll())
+                .exceptionHandling(e -> e.authenticationEntryPoint((req, resp, ex) -> {
+                    resp.setStatus(401);
+                    resp.setContentType("application/json;charset=UTF-8");
+                    resp.getWriter().write("{\"code\":401,\"msg\":\"未登录或登录已过期，请重新登录\"}");
+                }))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authenticationProvider(authenticationProvider())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)

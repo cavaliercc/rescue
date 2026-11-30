@@ -226,3 +226,29 @@ Before delivering any UI code, verify:
 - [ ] Responsive: 375px, 768px, 1024px, 1440px
 - [ ] No content hidden behind fixed navbars
 - [ ] No horizontal scroll on mobile
+
+---
+
+## Workbench Architecture Principles (7-Theory Standard)
+
+All new or refactored Rescue Console pages MUST adhere to these 7 verified principles:
+
+1. **Progressive Disclosure (渐进式披露)**:
+   - L1 default view exposes only the 80% high-frequency inputs & primary CTAs.
+   - L2 low-frequency parameters / manual step overrides live inside `el-collapse` or tabbed steps.
+   - L3 verbose logs, replies, and raw payloads belong in a slide-over `el-drawer` or row expand.
+2. **Pyramid Principle (金字塔原理)**:
+   - Navigation groups MUST be MECE (总览与监控 / 订单与派单 / 履约模拟 / 报备与规则 / 运力与账号).
+   - Dashboards & log modals lead with a 1-second health/failure verdict at the top; never ship static placeholder KPIs (`0 / 0`).
+3. **F-Shaped Reading Pattern (F 型理论)**:
+   - Place global filters and primary CTAs on the top horizontal bar; anchor high-priority decision columns (caseId, status, 4-step progress) on the left axis of dense tables; pin primary form actions with `position: sticky; bottom: 0`.
+4. **Silhouette Principle (剪影原则)**:
+   - Every sidebar menu item MUST use a distinct icon (zero duplicate silhouettes in collapsed state).
+   - Encode status & channel via **shape + color** dual redundancy (pulse dot / pause bars / warning triangle / dashed border / channel chip / map milestone geometry).
+5. **12 Principles of Animation (动画十二法则 · 克制与性能优先)**:
+   - Eliminate idle 60fps loops (`CanvasProgress` pauses `rAF` once settled; respect `prefers-reduced-motion`).
+   - Use meaningful functional motion: FLIP `<TransitionGroup>` for card reordering, breathing anticipation ring on the next pending rescue node, and `cubic-bezier(0.16, 1, 0.3, 1)` easing.
+6. **Monte Carlo Simulation (蒙特卡洛模拟)**:
+   - Batch orchestration & rule engines expose fast in-browser 1,000-trial probabilistic previews (wave P50/P95 duration & risk, rule hit rate & branch shadowing audit).
+7. **Ablation Study (消融实验)**:
+   - Batch runners decompose failure factors and report both raw pass rates and ablated pass rates (after isolating external platform configuration blockers).

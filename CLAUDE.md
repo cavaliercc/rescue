@@ -57,7 +57,7 @@ util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password
 controller/  → REST endpoints (see API Routes below)
 ```
 
-**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but all routes are currently open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests.
+**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. Note that `api/http.ts` does **not** attach the Bearer token by itself (the Auth Flow section below is aspirational); `api/agent.ts` adds it per request.
 
 ### Frontend Layer Structure
 ```
@@ -121,6 +121,8 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | GET/POST | `/api/external/vehicle/**` | No | 供应商车辆管理代理（见「供应商车辆管理」） |
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
+| POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
+| GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 
 ### External API Integration
 
@@ -174,8 +176,8 @@ F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken
 后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
 `localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
 单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
-⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 起这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout
-（最后一次成功调用是 11-11），网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。
+⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 前后这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout，
+网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。2026-11-29 实测已恢复（自动登录 + 查单正常）。
 
 Credentials and App-login device params live under `external.rescue.auth.*` / `external.rescue.app-login.*` in `application.yml` (env-overridable, e.g. `EXTERNAL_RESCUE_LOGIN_NAME`, `EXTERNAL_RESCUE_APP_PASSWORD`).
 
@@ -246,6 +248,101 @@ genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用；`uploadPho
 H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完成；004 确认空驶照(207)被跳过（施救照 4 张而非 5 张）。
 测试建的 2611032700001/002/003/004 都是 H5 联调用的测试单，现已全部 36 已完成，可忽略（平台订单不支持删除）。
 
+### 自然语言控制（AgentChatView `/agent` + `com.rescue.agent`）
+
+用 OpenAI 兼容协议的 chat.completions（`tools` / function calling，非流式）驱动本系统。工具是**意图级**的——
+不要把一百来个原始接口逐个暴露成工具（流程规则如 `<10` 才派单、`<22` 才调度、`realRescueCategory` 必须是原项目、
+技师步骤必须用该技师的 App token，只靠工具描述模型迟早会串错，而平台订单删不掉）。写操作一律**先预检、用户确认后才执行**。
+「模拟报备」（本地规则引擎）不在 AI助手里做，报备只走平台真实提交。
+
+- **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
+  `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
+  `AGENT_MAX_ROUNDS`（默认 8）。没配时 `/config` 回 `configured:false` + 缺哪几个，页面顶部提示。
+- **请求体要缓冲**：`LlmClient` 用 `BufferingClientHttpRequestFactory` 包一层，请求带 `Content-Length`——Spring 6.1 的
+  `SimpleClientHttpRequestFactory` 默认分块发送，有的兼容服务 / 网关读不了分块请求体（端到端测试时踩到过）。
+- **会话无状态**：前端（`localStorage.agentChat`）每次把 user/assistant 文本历史整段带上来；后端 `AgentService.sanitize`
+  只收这两种角色的纯文本（丢掉 system 等）、最多 20 条、最后一条必须是 user。工具调用的中间消息只活在这一轮里，
+  执行过的工具以 `steps`（名字 / 参数 / 成败 / 结果预览 / 耗时）回给页面折叠展示。单个工具结果喂给模型前截到 8000 字符。
+- **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
+  只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
+  `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
+  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
+- **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
+  把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
+  回复里的 `actions` 让页面渲染「确认执行 / 取消」。`POST /api/agent/actions/{id}/confirm|cancel` 取出即移除（重复点不会执行两次），
+  执行失败不保留、要重来就再问一次。确认 / 取消后页面追加一条「【已执行】/【执行失败】/【已取消】…」的 assistant 消息，
+  随历史回传，模型据此知道到底执行了没有。执行结果带 `taskId`（`simulate_order`）时，那条消息下挂 `components/agent/TaskProgressCard.vue`：
+  每 5 s 拉 `/api/task/status`，显示进度 / 签收·到达·开始·完成 / 上报点数 / 照片进度，跑完或连续 3 次失败就停，keep-alive 切走时暂停。
+- **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
+  只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
+  要有救援坐标、该单和该技师都不能已有活跃任务（`TaskService.activeTaskIds`）；**已调度的单只能用派单技师**
+  （`dispatchJisId` 对不上 hu/chen 任何一位就拒，指定别人也拒）；未调度的单用指定技师，没指定挑第一位空闲的；
+  车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
+  已派单的单属于订单的 `caseToOrgId`（列表里很多单派给了 3317 / 5610 等别家），查车按它；它不是默认机构 1057
+  （hu / chen 都在 1057 下）时确认说明里加一条 ⚠ 提示——平台会不会因此拒调度**未验证**，所以只提示不拦。
+  `run()` 重新预检后按 **随机终点（无目的地时）→ 路线规划 + 重采样 → 技师现登录 → agentAssign(<10) → supplierDispatch(<22，
+  `realRescueCategory`=订单原项目) → 取 workId（调度后最多等 3×1.5 s）→ `taskService.start`** 执行；路线在动平台之前算好，
+  规划失败订单不动。中途失败的报错会带上已完成的步骤。没取到 workId 就关掉自动技师流程和传照片。
+  ⚠️ 技师身份按 key 缓存（acctId 稳定），预检**不重新登录**——同一设备再登录可能挤掉该技师正在跑的任务的 token；
+  只在第一次（重启后）和 `run()`（技师已确认空闲）时登录。
+- **`create_orders`**（`OrderCreation`）= 多订单发起 `buildRow` + `bodyOf` + `submitAll` 的服务端版。`plan()` 不碰平台：
+  `AmapService.district` 按名字找地市（省级只认直辖市，说「江苏」会让用户说到地市）→ 中心 `spreadKm`（默认 10）内
+  `randomPoint` 撒点 + `regeoDetail` 拿地址 / adcode（最多 4 次）→ 拖吊类（`OrderMock.CATEGORIES_NEED_DEST`，与
+  `constants/rescue.ts` 一致）按 `mileageKm` ±10% 走 `pickDestination` → 随机车牌（前缀按撒点的省 / 市推）/ 车主 / 电话。
+  确认卡逐行列出，**`run()` 提交的就是这几行**，不重新生成。请求体与 `bodyOf` 逐字段一致；坐席 token 用 `getCachedToken()`，
+  回 token 类错误时强刷一次；回「…未开通…」就停（同批后面必然一样失败）。一次 ≤ 10 单；来源机构默认
+  `agent.create.case-from-org-id` ← `AGENT_CASE_FROM_ORG_ID`（1069）；故障描述按项目给默认（`defaultDesc`）。
+  随机车主 / 车牌表和救援项目字典在 `OrderMock`，是 `utils/mock.ts` / `constants/rescue.ts` 的照抄，两边改动要同步。
+  「建完再模拟」靠确认后的「【已执行】…订单号」随历史回传，模型下一轮再对单号调 `simulate_order`。
+- **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
+  每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
+  两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
+  已调度的单（`!needDispatch`）绑派单技师，其余按队列长度轮流分。确认后**立刻返回 `batchId`**，后台跑；同一时间只允许一批。
+  一单（含等技师）最长 60 分钟，超时放弃接着排。`GET /api/agent/batches/{id}`（`batch_status` 同源）回每单状态 + 任务进度 / 四个节点；
+  `POST /api/agent/batches/{id}/stop` 只是不再启动后面的单，在跑的照常跑完（页面「停止批量」按钮，按钮本身即确认）。
+  批次只在内存：**后端重启后没启动的单不会再启动**（已启动的任务照常由 TaskService 恢复）。页面 `components/agent/BatchProgressCard.vue`
+  每 5 s 拉一次。随机终点的路线在启动时才规划（预览要逐单查高德太慢），所以批量的确认卡没有里程，里程写在每单的状态里。
+- **`submit_report`**（`ReportFiling`）= 「新增报备」页 platform-submit 的同一条路（`ProblemReportRecordService.submitWithRecord`，
+  救援公司账号提交、不写 `report_record`）。`plan()` 只读：查单 → **订单必须已派给 `agent.simulate.rescue-org-id`（1057，报备账号所属）**，
+  没派 / 派给别家直接拒（平台会回「订单已改派」）→ `ProblemReportRecordService.catalog(caseFromOrgId, rescueType)`
+  （新加的只读方法，复用 5 分钟树缓存，带补贴子类型名）→ 选场景：精确名（可带分类）> 唯一包含匹配 > 多个就列候选；
+  名字都对不上但**录入类型**对得上（「报一条预约时间」）就列那个类型的场景 → 按第一条客户分支的 `typeInCategory` 定值：
+  -1 报备描述 → remark；0 → `bookTime`（只收 `yyyy-MM-dd HH:mm[:ss]`，过去的时间拒，没给随机 1~24h 后整 / 半点）；
+  >0 补贴 → 金额 / 里程 / 子类型（编号或名称），没给随机；-2 无录入。所有值写在确认卡上，`run()` 原样提交，平台回「失败…」就抛。
+  2026-11-30 真实模型预览验证：客户等不及 / 架小轮（无录入）/ 报一条预约时间 → 列出转预约下两个场景 → 选定出卡；未派单的单被拒。
+- **操作记录**（`ActionLog` / `JdbcActionLog`，表 `agent_action_log`，启动时 `CREATE TABLE IF NOT EXISTS`，老库不用迁移）：
+  `PendingActions` 在生成待确认时记 pending，确认后记 done（结果：带 `done` 步骤的存文字，其余存 JSON）/ failed（错误），
+  取消记 cancelled，过期记 expired（purge 或过期后再点时写库；查询时 pending 超过 10 分钟也按 expired 显示，截止时间在 Java 里算）。
+  **只记写操作**，查询类工具不记。写库失败只打 warn，绝不影响操作本身。批量模拟只记「启动批量」这一步，每单结果看批次进度。
+  `GET /api/agent/actions?tool=&status=&keyword=&mine=&page=&size=`（页面「操作记录」抽屉 `components/agent/ActionHistoryDrawer.vue`），
+  模型用 `action_history` 查（keyword 填订单号就是「这单做过什么」）。
+- **时区**：容器是 UTC，平台和用户是北京时间。给模型的「当前时间」、报备预约时间（含 `ProblemReportRecordService` 的随机兜底）、
+  操作记录 / 批次的展示时间都走 `util/PlatformTime`（Asia/Shanghai）。以前给模型的是 UTC，北京时间 0~8 点「今天」会差一天。
+- **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
+  算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
+  坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。
+- **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
+  同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
+- **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；
+  `task_status` / `platform_status` / `query_order`（2611032700003 → 36）/ `list_orders` / `list_customers` 都返回真实数据。
+  `simulate_order` 预检（未确认）：36 / 25 被拒；2611262700011（未派单搭电无目的地）→ 派单 1057 + 调度胡伟 + 自动匹配车 879 + 随机终点；
+  2611242700006（已调度胡伟）→ 不再调度，指定 chen 被拒。`task_control` 确认链路（假单号任务，间隔 120 s，0 次上报）：
+  确认后 paused、重复确认被拒、未登录确认 401。高德：5 km 目标 → 实际 4.96 km、107 点按 500 m 重采样成 11 点。
+  **完整模拟已实跑**（2026-11-30，线上页面确认，订单 2611302700004 搭电，平台自动派到 1057 → 状态 10 起跑）：
+  调度胡伟 + 自动匹配车 879 → jisSign / jisArrive / jisStart / jisComplete 全部一次成功，到场照 3/3、施救照 5/5，
+  平台 36 已完成。⚠️ 随机终点只跑出 3 个上报点（目标 5 km，实际约 1 km——起点在钟山风景区，几个方向都规划不出像样的路，
+  `pickDestination` 退而取最接近的那个），四步在 1.5 分钟内走完；平台照收，但轨迹不像真实救援。
+  已修：后端 `pickDestination` 一个方向缩放到头仍不在 ±15% 内就换方向，最多 `DEST_ROUNDS`=3 个方向（前端 `utils/amap.ts` 还是单方向）；
+  同一起点重测 5 次全部 4.6~5.7 km / 10~12 个点，预览耗时 4~8 s。另外**路线挪到了预检**：确认卡写真实里程 / 上报点数 / 预计分钟，
+  里程不到目标一半或少于 6 个点时加 ⚠；`run(params, plan.route())` 原样用确认卡那条（随机终点不重抽，所见即所得）。
+  `create_orders`（2026-11-30，grok-4.7 + 真实高德 + 真实平台）：南京 2 单搭电 / 苏州 1 单拖车 10 km（实际 9.7 km）/
+  杭州 20 单（模型拆成两批 10 单）预览正确；确认建了 **2611302700004**（南京搭电，1069），平台上未派单、地址坐标与预览一致，
+  重复确认被拒；接着说「把它跑一遍模拟」能拿到单号出模拟确认卡（未确认，已取消）。
+  真实大模型（2026-11-29，本机 `cli-proxy-api` :8317 + `grok-4.7`，每轮 2~8 s）：查连通 / 查单 / 按日期筛未派单都选对工具；
+  模拟已完成单被预检拒并如实转述；「改成陈来跑，间隔 20 秒」能沿用上一轮的单号重新出确认卡；「建 3 单」直说不支持；
+  停全部任务前先查 `task_status`。容器里访问宿主机服务用 `host.docker.internal`（compose 已加 `extra_hosts: host-gateway`）。
+
 ### RescueCase Status Codes
 
 `caseStatus` values from the external platform. **Verified** against live data on 2026-08-25 —
@@ -257,7 +354,9 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 | `10` | 已派单，等待救援 |
 | `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
 | `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
+| `25` | 救援中（2026-11-29 在订单列表里看到） |
 | `36` | 已完成 |
+| `38` | 空驶（2026-11-29 在订单列表里看到） |
 | `40` | 已取消 |
 
 **Unverified**: the supplier/technician intermediate steps (供应商签收 / 已调度技师 / 技师签收 / 到达 / 开始)

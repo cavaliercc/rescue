@@ -1,0 +1,560 @@
+package com.rescue.agent;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rescue.controller.ExternalAuthController;
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.controller.ProblemReportCfgController;
+import com.rescue.controller.ReportController;
+import com.rescue.dto.ApiResponse;
+import com.rescue.service.ReportSimulationService;
+import com.rescue.service.TaskService;
+import org.springframework.stereotype.Component;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 给大模型的工具。只读的直接执行；写操作（{@code write=true}）的 handler 只做预检并返回
+ * {@link PendingActions.Proposal}，用户在页面上确认后才执行。
+ * 只读工具直接调现有 controller / service 的 Java 方法（不绕 HTTP），
+ * 所以坐席 token 的自动补齐、401 重登、手动令牌这些逻辑和页面上一模一样。
+ * 返回值都先 {@link #compact} 去掉空字段，省模型的上下文。
+ */
+@Component
+public class RescueAgentTools {
+
+    /** 订单列表每行只留这些，整行太长（一页 20 单就能把上下文吃满） */
+    private static final List<String> ORDER_ROW_FIELDS = List.of(
+            "caseId", "caseStatus", "caseStatusName", "caseReptTime", "caseFromOrgId", "caseFromOrgName",
+            "rescueType", "rescueCategory", "rescueCategoryName", "rescueCityName", "rescueAddress",
+            "expdestAddress", "vehNo", "userName");
+
+    private static final List<String> TASK_FIELDS = List.of(
+            "taskId", "caseId", "state", "channel", "progress", "reportedCount", "totalPoints", "remainingTime",
+            "lastReportTime", "lastReportSuccess", "lastReportMsg", "autoTechnicianFlow",
+            "signed", "arrived", "started", "completed", "uploadPhotos", "photoMessage",
+            "reportEnabled", "reportMessage", "reportDone", "reportReply", "reportPlatformResult");
+
+    private final ExternalOrderController orders;
+    private final ExternalAuthController auth;
+    private final TaskService taskService;
+    private final ReportController reports;
+    private final ProblemReportCfgController reportCfg;
+    private final ReportSimulationService reportSimulation;
+    private final OrderSimulation simulation;
+    private final OrderCreation creation;
+    private final BatchSimulation batches;
+    private final ReportFiling reportFiling;
+    private final ActionLog actionLog;
+    private final ObjectMapper mapper;
+
+    public RescueAgentTools(ExternalOrderController orders,
+                            ExternalAuthController auth,
+                            TaskService taskService,
+                            ReportController reports,
+                            ProblemReportCfgController reportCfg,
+                            ReportSimulationService reportSimulation,
+                            OrderSimulation simulation,
+                            OrderCreation creation,
+                            BatchSimulation batches,
+                            ReportFiling reportFiling,
+                            ActionLog actionLog,
+                            ObjectMapper mapper) {
+        this.orders = orders;
+        this.auth = auth;
+        this.taskService = taskService;
+        this.reports = reports;
+        this.reportCfg = reportCfg;
+        this.reportSimulation = reportSimulation;
+        this.simulation = simulation;
+        this.creation = creation;
+        this.batches = batches;
+        this.reportFiling = reportFiling;
+        this.actionLog = actionLog;
+        this.mapper = mapper;
+    }
+
+    public List<AgentTool> all() {
+        List<AgentTool> list = new ArrayList<>();
+
+        list.add(new AgentTool("platform_status",
+                "检查本系统到 SOS 救援平台的网络是否连得通，以及坐席/报备账号的手动令牌状态。"
+                        + "其它查平台的工具报超时、连不上时先调它确认。",
+                schema(Map.of()), false,
+                args -> {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("network", unwrap(orders.ping()));
+                    out.put("manualToken", unwrap(auth.manualTokenStatus()));
+                    return out;
+                }));
+
+        list.add(new AgentTool("query_order",
+                "按订单号（caseId，13 位数字，如 2611032700003）查一单的详情：状态 caseStatus/caseStatusName、"
+                        + "救援类型 rescueType（0 事故 1 故障）、救援项目 rescueCategory、来源机构 caseFromOrgId、"
+                        + "救援地址与坐标、目的地；同时查它的救援任务（workId = 救援任务号，dispatchJisId = 已派技师）。",
+                schema(Map.of("caseId", str("订单号 caseId")), "caseId"), false,
+                args -> {
+                    String caseId = requireStr(args, "caseId");
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("order", compact(unwrap(orders.queryOrder(caseId))));
+                    try {
+                        out.put("rescueTasks", compact(unwrap(orders.queryRescueTaskListByCaseId(caseId))));
+                    } catch (RuntimeException e) {
+                        out.put("rescueTasksError", e.getMessage());
+                    }
+                    return out;
+                }));
+
+        list.add(new AgentTool("find_orders_by_key",
+                "按客户订单号 / 报案号这类外部单号反查平台订单号（caseId）。",
+                schema(Map.of("key", str("客户订单号或关键字")), "key"), false,
+                args -> compact(unwrap(orders.queryCaseIdListByKey(requireStr(args, "key"))))));
+
+        list.add(new AgentTool("list_orders",
+                "按报案日期范围分页列出平台订单（每行只含订单号、状态、来源、项目、城市、地址、车牌、车主）。"
+                        + "日期格式 yyyy-MM-dd，不给就是今天。",
+                schema(Map.of(
+                        "beginDate", str("开始日期 yyyy-MM-dd"),
+                        "endDate", str("结束日期 yyyy-MM-dd"),
+                        "page", integer("页码，从 1 开始，默认 1"),
+                        "pageSize", integer("每页条数，默认 20，最多 50"))), false,
+                args -> {
+                    String today = LocalDate.now().toString();
+                    int page = Math.max(1, intArg(args, "page", 1));
+                    int size = Math.min(50, Math.max(1, intArg(args, "pageSize", 20)));
+                    Map<String, Object> body = new LinkedHashMap<>();
+                    body.put("beginDate", strArg(args, "beginDate", today));
+                    body.put("endDate", strArg(args, "endDate", today));
+                    body.put("startRow", (page - 1) * size);
+                    body.put("maxSize", size);
+                    Object data = unwrap(orders.queryOrderManage(body));
+                    List<Object> rows = rowsOf(data);
+                    List<Object> slim = new ArrayList<>();
+                    for (Object r : rows) slim.add(pick(r, ORDER_ROW_FIELDS));
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("page", page);
+                    out.put("pageSize", size);
+                    out.put("count", slim.size());
+                    out.put("hasMore", slim.size() >= size);
+                    out.put("rows", slim);
+                    return out;
+                }));
+
+        list.add(new AgentTool("task_status",
+                "查 GPS 模拟任务的状态。给 taskId（TASK_xxx）或 workId 查单个；不给就列出所有进行中的任务。"
+                        + "state: idle/running/paused/stopped/completed；signed/arrived/started/completed 是技师签收/到达/开始/完成是否已触发；"
+                        + "progress 是路线进度百分比。",
+                schema(Map.of("taskId", str("任务号 TASK_xxx 或救援任务号 workId，可不填"))), false,
+                args -> {
+                    String id = strArg(args, "taskId", null);
+                    if (id != null) return pick(mapper.convertValue(taskService.getStatus(id), Map.class), TASK_FIELDS);
+                    List<Object> out = new ArrayList<>();
+                    for (TaskService.TaskStatus s : taskService.getAllStatus()) {
+                        out.add(pick(mapper.convertValue(s, Map.class), TASK_FIELDS));
+                    }
+                    return out;
+                }));
+
+        list.add(new AgentTool("task_logs",
+                "查某个模拟任务的 GPS 位置上报历史（分页，最新在前）。",
+                schema(Map.of(
+                        "taskId", str("任务号或 workId"),
+                        "page", integer("页码，默认 1"),
+                        "limit", integer("每页条数，默认 20，最多 50")), "taskId"), false,
+                args -> compact(taskService.getLogs(requireStr(args, "taskId"),
+                        Math.max(1, intArg(args, "page", 1)),
+                        Math.min(50, Math.max(1, intArg(args, "limit", 20)))))));
+
+        list.add(new AgentTool("list_customers",
+                "列出平台客户名录（订单来源机构，companyId 即建单用的 caseFromOrgId）。可按名称或编号过滤。",
+                schema(Map.of("keyword", str("按名称/简称/编号过滤，可不填"))), false,
+                args -> {
+                    String kw = strArg(args, "keyword", null);
+                    List<Map<String, Object>> all = unwrap(reports.customers());
+                    if (kw == null) return all;
+                    List<Map<String, Object>> hit = new ArrayList<>();
+                    for (Map<String, Object> c : all) {
+                        String text = c.get("companyId") + " " + c.get("companyName") + " " + c.get("shortName");
+                        if (text.contains(kw)) hit.add(c);
+                    }
+                    return hit;
+                }));
+
+        list.add(new AgentTool("list_platform_report_scenes",
+                "查平台上对某个客户 + 服务类型生效的问题报备配置（分类 → 场景 → 客户分支，含录入类型 typeInCategory）。",
+                schema(Map.of(
+                        "companyId", str("客户编号（订单的 caseFromOrgId），如 1069"),
+                        "rescueType", integer("服务类型：0 事故，1 故障")), "companyId", "rescueType"), false,
+                args -> compact(unwrap(reportCfg.appCategories(requireStr(args, "companyId"),
+                        intArg(args, "rescueType", 1))))));
+
+        list.add(new AgentTool("list_report_records",
+                "查本系统的模拟报备记录（本地规则模拟的结果 + 同步到平台的结果 platformResult）。",
+                schema(Map.of(
+                        "caseId", str("按订单号过滤，可不填"),
+                        "page", integer("页码，默认 1"),
+                        "limit", integer("每页条数，默认 20，最多 50"))), false,
+                args -> compact(reportSimulation.listRecords(strArg(args, "caseId", null), null, null,
+                        Math.max(1, intArg(args, "page", 1)),
+                        Math.min(50, Math.max(1, intArg(args, "limit", 20)))))));
+
+        // ── 写操作：先预检，确认后执行 ─────────────────────────────
+
+        Map<String, Object> simProps = new LinkedHashMap<>();
+        simProps.put("caseId", str("订单号 caseId"));
+        simProps.put("tech", enumOf("技师：hu=胡伟，chen=陈123456；不填自动挑空闲的。订单已调度给某位技师时只能用他", "hu", "chen"));
+        simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
+        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
+        simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
+        simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
+        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
+        simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
+        list.add(new AgentTool("simulate_order",
+                "给一单跑完整的 GPS 模拟（写操作，需用户确认）：按需派单给救援机构、调度技师（救援项目保持订单原项目）、"
+                        + "规划驾车路线（没有目的地就随机一个终点，只用于轨迹）、启动模拟任务并自动走技师流程。"
+                        + "调用后只做预检并返回待确认说明，用户确认后才执行。",
+                schema(simProps, "caseId"), true,
+                args -> {
+                    OrderSimulation.Params params = new OrderSimulation.Params(
+                            requireStr(args, "caseId"),
+                            strArg(args, "tech", null),
+                            args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
+                            clamp(numArg(args, "speedKmh", 60), 10, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                            boolArg(args, "autoTechnicianFlow", true),
+                            boolArg(args, "uploadPhotos", true),
+                            20);
+                    OrderSimulation.Plan plan = simulation.plan(params);
+                    // 执行时用确认卡上那条路线（随机终点不重抽）
+                    return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
+                            () -> simulation.run(params, plan.route()));
+                }));
+
+        list.add(new AgentTool("task_control",
+                "暂停 / 继续 / 停止一个 GPS 模拟任务（写操作，需用户确认）。停止后不能继续。",
+                schema(Map.of(
+                        "taskId", str("任务号 TASK_xxx 或 workId"),
+                        "action", enumOf("pause 暂停，resume 继续，stop 停止", "pause", "resume", "stop")),
+                        "taskId", "action"), true,
+                args -> {
+                    String id = requireStr(args, "taskId");
+                    String action = requireStr(args, "action");
+                    TaskService.TaskStatus st = taskService.getStatus(id);
+                    String state = String.valueOf(st.getState());
+                    String verb = switch (action) {
+                        case "pause" -> "暂停";
+                        case "resume" -> "继续";
+                        case "stop" -> "停止";
+                        default -> throw new IllegalArgumentException("action 只能是 pause / resume / stop");
+                    };
+                    boolean ok = switch (action) {
+                        case "pause" -> "running".equals(state);
+                        case "resume" -> "paused".equals(state);
+                        default -> "running".equals(state) || "paused".equals(state);
+                    };
+                    if (!ok) throw new IllegalStateException("任务 " + st.getTaskId() + " 当前是 " + state + "，不能" + verb);
+                    String summary = verb + "任务 " + st.getTaskId() + "（订单 " + st.getCaseId() + "，进度 " + st.getProgress()
+                            + "%，签收/到达/开始/完成：" + mark(st.isSigned()) + mark(st.isArrived()) + mark(st.isStarted())
+                            + mark(st.isCompleted()) + "）" + ("stop".equals(action) ? "。停止后不能继续，平台订单停在当前状态" : "");
+                    String taskId = st.getTaskId();
+                    return new PendingActions.Proposal(verb + "任务 " + taskId, summary, () -> {
+                        switch (action) {
+                            case "pause" -> taskService.pause(taskId);
+                            case "resume" -> taskService.resume(taskId);
+                            default -> taskService.stop(taskId);
+                        }
+                        return pick(mapper.convertValue(taskService.getStatus(taskId), Map.class), TASK_FIELDS);
+                    });
+                }));
+
+        Map<String, Object> batchProps = new LinkedHashMap<>();
+        batchProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "要模拟的订单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
+        batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string", "enum", OrderSimulation.TECHS),
+                "description", "用哪几位技师，默认全部（hu 胡伟，chen 陈）"));
+        batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
+        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
+        batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
+        batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
+        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5"));
+        batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
+        list.add(new AgentTool("simulate_orders",
+                "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，两位技师并行；"
+                        + "已调度的单只给派单技师，其余轮流分。确认后在后台跑，立刻返回批次号，用 batch_status 看进度。"
+                        + "只有一单时用 simulate_order。",
+                schema(batchProps, "caseIds"), true,
+                args -> {
+                    List<String> ids = stringList(args.get("caseIds"));
+                    List<String> techs = stringList(args.get("techs"));
+                    BatchSimulation.Params params = new BatchSimulation.Params(ids, techs,
+                            args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
+                            clamp(numArg(args, "speedKmh", 60), 10, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                            boolArg(args, "autoTechnicianFlow", true),
+                            boolArg(args, "uploadPhotos", true));
+                    BatchSimulation.Plan plan = batches.plan(params);
+                    return new PendingActions.Proposal(plan.title(), plan.summary(),
+                            () -> batches.start(plan, AgentController.currentUser()));
+                }));
+
+        list.add(new AgentTool("action_history",
+                "AI助手写操作的记录（建单 / 模拟 / 报备 / 任务控制）：谁、什么时候、确认执行了什么、结果如何，最新的在前。"
+                        + "keyword 可填订单号查某单做过什么；status 可选 done 成功 / failed 失败 / cancelled 取消 / expired 过期 / pending 待确认。",
+                schema(Map.of(
+                        "keyword", str("关键词，一般是订单号"),
+                        "tool", str("只看某个工具，如 simulate_order / create_orders / submit_report"),
+                        "status", enumOf("状态", "done", "failed", "cancelled", "expired", "pending"),
+                        "limit", integer("条数，默认 10，最多 30"))), false,
+                args -> {
+                    Map<String, Object> page = actionLog.list(null, strArg(args, "tool", null), strArg(args, "status", null),
+                            strArg(args, "keyword", null), 1, (int) clamp(intArg(args, "limit", 10), 1, 30));
+                    Object rows = page.get("rows");
+                    List<Map<String, Object>> out = new ArrayList<>();
+                    if (rows instanceof List<?> l) {
+                        for (Object o : l) {
+                            if (!(o instanceof Map<?, ?> r)) continue;
+                            Map<String, Object> m = new LinkedHashMap<>();
+                            for (String k : List.of("createdAt", "owner", "tool", "title", "status", "durationMs", "error")) {
+                                m.put(k, r.get(k));
+                            }
+                            String result = r.get("result") == null ? null : String.valueOf(r.get("result"));
+                            m.put("result", result != null && result.length() > 300 ? result.substring(0, 300) + "…" : result);
+                            out.add(m);
+                        }
+                    }
+                    Map<String, Object> res = new LinkedHashMap<>();
+                    res.put("total", page.get("total"));
+                    res.put("rows", out);
+                    if (Boolean.FALSE.equals(page.get("persistent"))) res.put("note", "操作记录表不可用，只有日志");
+                    return res;
+                }));
+
+        list.add(new AgentTool("batch_status",
+                "批量模拟的进度：每单分给谁、等待 / 启动中 / 模拟中 / 已跑完 / 失败 / 跳过，以及签收到完成走到哪。不传批次号看最近一批。",
+                schema(Map.of("batchId", str("批次号 BATCH_xxx，可省略"))), false,
+                args -> batches.status(strArg(args, "batchId", null))));
+
+        Map<String, Object> reportProps = new LinkedHashMap<>();
+        reportProps.put("caseId", str("订单号"));
+        reportProps.put("scene", str("报备场景：平台场景全名或关键词（如「客户等不及」「架小轮」）；匹配到多个会返回候选"));
+        reportProps.put("category", str("分类名（可选，场景重名时用来区分，如「订单取消」）"));
+        reportProps.put("remark", str("报备内容 / 描述（文本说明、补贴类用），不传就自动写一句"));
+        reportProps.put("bookTime", str("预约时间类场景的时间，格式 yyyy-MM-dd HH:mm；不传随机 1~24 小时后"));
+        reportProps.put("amount", number("补贴类场景的金额（元），不传随机 50~300"));
+        reportProps.put("mile", number("补贴类场景的预估里程 km，不传随机"));
+        reportProps.put("subType", str("补贴子类型编号或名称（如「路桥费承担」），不传随机"));
+        list.add(new AgentTool("submit_report",
+                "给订单提交一条真实的问题报备到平台（写操作，需用户确认）。场景按订单来源客户 + 服务类型取平台配置，"
+                        + "录入值按场景的录入类型（文本说明 / 预约时间 / 补贴 / 无录入）定；没给的值随机，全部写在确认说明里。"
+                        + "订单必须已派给救援公司 1057（报备账号所属）。",
+                schema(reportProps, "caseId", "scene"), true,
+                args -> {
+                    ReportFiling.Plan plan = reportFiling.plan(new ReportFiling.Params(
+                            requireStr(args, "caseId"),
+                            strArg(args, "scene", null),
+                            strArg(args, "category", null),
+                            strArg(args, "remark", null),
+                            strArg(args, "bookTime", null),
+                            args.get("amount") == null ? null : numArg(args, "amount", 0),
+                            args.get("mile") == null ? null : numArg(args, "mile", 0),
+                            strArg(args, "subType", null)));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> reportFiling.run(plan));
+                }));
+
+        Map<String, Object> createProps = new LinkedHashMap<>();
+        createProps.put("city", str("地市名，如 南京 / 苏州 / 杭州；直辖市也行。省份不行"));
+        createProps.put("count", integer("建几单，1~" + OrderCreation.MAX_COUNT + "，默认 1"));
+        createProps.put("rescueCategory", integer("救援项目编号（也可传名称）：1 拖车，2 换胎，3 搭电，8 送油，4 困境救援，"
+                + "16 充气，23 新能源车充电 … 默认 1 拖车"));
+        createProps.put("rescueType", integer("0 事故，1 故障，默认 1"));
+        createProps.put("caseFromOrgId", integer("订单来源机构（客户）编号，不说就用默认来源"));
+        createProps.put("withDestination", bool("是否带目的地；不传按项目决定（拖车/吊车/牵引类带，搭电/换胎等不带）"));
+        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 15"));
+        createProps.put("spreadKm", number("救援地址在地市中心多少 km 内随机，默认 10"));
+        createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
+        list.add(new AgentTool("create_orders",
+                "在平台上新建测试订单（写操作，需用户确认）：在指定地市随机生成真实地址，拖吊类按里程生成目的地，"
+                        + "车牌/车主/电话随机。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。",
+                schema(createProps, "city"), true,
+                args -> {
+                    Object rawCategory = args.get("rescueCategory");
+                    Integer category = rawCategory == null ? Integer.valueOf(1) : OrderMock.categoryOf(rawCategory);
+                    if (category == null) throw new IllegalArgumentException("不认识的救援项目「" + rawCategory + "」");
+                    OrderCreation.Params params = new OrderCreation.Params(
+                            requireStr(args, "city"),
+                            intArg(args, "count", 1),
+                            intArg(args, "rescueType", 1),
+                            category,
+                            args.get("caseFromOrgId") == null ? null : intArg(args, "caseFromOrgId", 0),
+                            args.get("withDestination") == null ? null : boolArg(args, "withDestination", true),
+                            clamp(numArg(args, "mileageKm", 15), 1, 100),
+                            clamp(numArg(args, "spreadKm", 10), 1, 30),
+                            strArg(args, "malfunctionDesc", null));
+                    OrderCreation.Plan plan = creation.plan(params);
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
+                }));
+
+        return list;
+    }
+
+    /** 模型有时把数组传成 "a,b" 字符串，两种都收 */
+    static List<String> stringList(Object v) {
+        List<String> out = new ArrayList<>();
+        if (v instanceof Collection<?> c) {
+            for (Object o : c) if (o != null && !String.valueOf(o).isBlank()) out.add(String.valueOf(o).trim());
+        } else if (v != null) {
+            for (String part : String.valueOf(v).split("[,，\\s]+")) if (!part.isBlank()) out.add(part.trim());
+        }
+        return out;
+    }
+
+    private static String mark(boolean b) {
+        return b ? "✓" : "·";
+    }
+
+    // ── 参数 / 结果小工具 ─────────────────────────────────────────
+
+    static Map<String, Object> schema(Map<String, Object> props, String... required) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("type", "object");
+        s.put("properties", props);
+        if (required.length > 0) s.put("required", List.of(required));
+        return s;
+    }
+
+    static Map<String, Object> str(String desc) {
+        return Map.of("type", "string", "description", desc);
+    }
+
+    static Map<String, Object> integer(String desc) {
+        return Map.of("type", "integer", "description", desc);
+    }
+
+    static Map<String, Object> number(String desc) {
+        return Map.of("type", "number", "description", desc);
+    }
+
+    static Map<String, Object> bool(String desc) {
+        return Map.of("type", "boolean", "description", desc);
+    }
+
+    static Map<String, Object> enumOf(String desc, String... values) {
+        return Map.of("type", "string", "description", desc, "enum", List.of(values));
+    }
+
+    static double numArg(Map<String, Object> args, String key, double dft) {
+        Object v = args.get(key);
+        if (v instanceof Number n) return n.doubleValue();
+        if (v != null) {
+            try {
+                return Double.parseDouble(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // 按默认值走
+            }
+        }
+        return dft;
+    }
+
+    static boolean boolArg(Map<String, Object> args, String key, boolean dft) {
+        Object v = args.get(key);
+        if (v instanceof Boolean b) return b;
+        if (v != null) {
+            String s = String.valueOf(v).trim();
+            if ("true".equalsIgnoreCase(s)) return true;
+            if ("false".equalsIgnoreCase(s)) return false;
+        }
+        return dft;
+    }
+
+    static double clamp(double v, double min, double max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    /** controller 的 ApiResponse 拆壳：非 200 抛异常，消息就是平台/后端给的中文原因 */
+    static <T> T unwrap(ApiResponse<T> resp) {
+        if (resp == null) throw new IllegalStateException("无响应");
+        if (resp.getCode() != 200) throw new IllegalStateException(resp.getMsg());
+        return resp.getData();
+    }
+
+    static String requireStr(Map<String, Object> args, String key) {
+        String v = strArg(args, key, null);
+        if (v == null) throw new IllegalArgumentException("缺少参数 " + key);
+        return v;
+    }
+
+    static String strArg(Map<String, Object> args, String key, String dft) {
+        Object v = args.get(key);
+        if (v == null) return dft;
+        String s = String.valueOf(v).trim();
+        return s.isEmpty() ? dft : s;
+    }
+
+    static int intArg(Map<String, Object> args, String key, int dft) {
+        Object v = args.get(key);
+        if (v instanceof Number n) return n.intValue();
+        if (v != null) {
+            try {
+                return Integer.parseInt(String.valueOf(v).trim());
+            } catch (NumberFormatException ignored) {
+                // 模型偶尔给 "第一页" 这种，按默认值走
+            }
+        }
+        return dft;
+    }
+
+    /** 平台订单列表有时是数组，有时包在 list/records/rows 里（与 OrderQueryView 的兼容逻辑一致） */
+    static List<Object> rowsOf(Object data) {
+        if (data instanceof List<?> l) return new ArrayList<>(l);
+        if (data instanceof Map<?, ?> m) {
+            for (String k : List.of("list", "records", "rows", "data")) {
+                if (m.get(k) instanceof List<?> l) return new ArrayList<>(l);
+            }
+        }
+        return new ArrayList<>();
+    }
+
+    static Object pick(Object row, List<String> fields) {
+        if (!(row instanceof Map<?, ?> m)) return row;
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String f : fields) {
+            Object v = m.get(f);
+            if (!isEmpty(v)) out.put(f, v);
+        }
+        return out;
+    }
+
+    /** 递归去掉 null / 空串 / 空集合 */
+    static Object compact(Object v) {
+        if (v instanceof Map<?, ?> m) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                Object c = compact(e.getValue());
+                if (!isEmpty(c)) out.put(String.valueOf(e.getKey()), c);
+            }
+            return out;
+        }
+        if (v instanceof Collection<?> c) {
+            List<Object> out = new ArrayList<>();
+            for (Object o : c) {
+                Object x = compact(o);
+                if (!isEmpty(x)) out.add(x);
+            }
+            return out;
+        }
+        return v;
+    }
+
+    private static boolean isEmpty(Object v) {
+        return v == null
+                || (v instanceof String s && s.isEmpty())
+                || (v instanceof Map<?, ?> m && m.isEmpty())
+                || (v instanceof Collection<?> c && c.isEmpty());
+    }
+}

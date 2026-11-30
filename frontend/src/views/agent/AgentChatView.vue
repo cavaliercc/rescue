@@ -1,0 +1,372 @@
+<template>
+  <div class="ag">
+    <div class="ag-head">
+      <div>
+        <span class="rc-eyebrow">AI ASSISTANT · AI助手</span>
+        <h2 class="ag-title">AI助手</h2>
+      </div>
+      <div class="ag-head-right">
+        <span v-if="config" class="rc-badge" :class="config.configured ? 'rc-badge--running' : 'rc-badge--danger'">
+          <span class="rc-dot"></span>
+          {{ config.configured ? `${config.model} · ${config.host}` : '大模型未配置' }}
+        </span>
+        <el-tooltip v-if="config" placement="bottom-end" :show-after="200">
+          <template #content>
+            <div class="ag-tools-tip">
+              <div v-for="t in config.tools" :key="t.name"><b>{{ t.name }}</b>　{{ t.description }}</div>
+            </div>
+          </template>
+          <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（{{ writeToolCount }} 个需确认）</span>
+        </el-tooltip>
+        <el-button size="small" @click="historyOpen = true">操作记录</el-button>
+        <el-button size="small" :disabled="sending || !turns.length" @click="clearChat">清空对话</el-button>
+      </div>
+    </div>
+
+    <el-alert
+      v-if="config && !config.configured"
+      type="warning" :closable="false" show-icon
+      :title="`在服务器 .env 里填 ${config.missing} 后重启后端即可使用（OpenAI 兼容协议，模型需支持 function calling）`"
+    />
+    <el-alert
+      v-if="config && config.amapConfigured === false"
+      type="warning" :closable="false" show-icon
+      title="后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），跑模拟时规划不了路线"
+    />
+    <el-alert v-if="configError" type="error" :closable="false" show-icon :title="configError" />
+
+    <div ref="listEl" class="ag-list rc-card">
+      <div v-if="!turns.length" class="ag-empty">
+        <div class="ag-empty-title">用一句话查订单、跑模拟、控制任务</div>
+        <div class="ag-empty-sub">建单、派单、调度、跑模拟、报备、暂停 / 停止任务这类会动平台的操作，都会先列出要做什么，你点「确认执行」才会真的执行。</div>
+        <div class="ag-examples">
+          <button v-for="ex in EXAMPLES" :key="ex.text" type="button" class="ag-example" @click="useExample(ex)">{{ ex.text }}</button>
+        </div>
+      </div>
+
+      <div v-for="(t, i) in turns" :key="i" class="ag-turn" :class="`ag-turn--${t.role}`">
+        <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error, 'ag-bubble--note': t.note }">{{ t.content }}</div>
+        <TaskProgressCard v-if="t.taskId" :task-id="t.taskId" />
+        <BatchProgressCard v-if="t.batchId" :batch-id="t.batchId" @auth-lost="onAuthLost" />
+        <div v-for="a in t.actions || []" :key="a.id" class="ag-action" :class="`ag-action--${a.state}`">
+          <div class="ag-action-head">
+            <span class="ag-action-title">{{ a.title }}</span>
+            <span class="rc-badge" :class="ACTION_BADGE[a.state]">{{ ACTION_LABEL[a.state] }}</span>
+          </div>
+          <div class="ag-action-summary">{{ a.summary }}</div>
+          <div v-if="a.state === 'pending' || a.state === 'running'" class="ag-action-btns">
+            <el-button size="small" type="primary" :loading="a.state === 'running'" @click="confirmAction(a)">确认执行</el-button>
+            <el-button size="small" :disabled="a.state === 'running'" @click="cancelAction(a)">取消</el-button>
+            <span v-if="a.state === 'running'" class="ag-action-hint">{{ RUNNING_HINT[a.tool] || '执行中：派单调度、启动任务，可能要十几秒…' }}</span>
+          </div>
+        </div>
+        <el-collapse v-if="t.steps?.length" class="ag-steps">
+          <el-collapse-item :name="i">
+            <template #title>
+              <span class="ag-steps-title">调用了 {{ t.steps.length }} 次工具<span v-if="failedCount(t)" class="ag-steps-fail">，{{ failedCount(t) }} 次失败</span></span>
+            </template>
+            <div v-for="(s, j) in t.steps" :key="j" class="ag-step">
+              <div class="ag-step-head">
+                <span class="rc-badge" :class="s.ok ? 'rc-badge--running' : 'rc-badge--danger'">{{ s.ok ? '成功' : '失败' }}</span>
+                <span class="rc-mono">{{ s.tool }}</span>
+                <span class="rc-mono ag-step-args">{{ s.arguments || '{}' }}</span>
+                <span class="ag-step-took">{{ s.tookMs }} ms</span>
+              </div>
+              <div v-if="s.error" class="ag-step-error">{{ s.error }}</div>
+              <pre v-else-if="s.preview" class="ag-step-pre">{{ s.preview }}</pre>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
+      </div>
+
+      <div v-if="sending" class="ag-turn ag-turn--assistant">
+        <div class="ag-bubble ag-thinking"><span class="rc-pulse"></span>思考中，可能要查平台，稍等…</div>
+      </div>
+    </div>
+
+    <ActionHistoryDrawer v-model="historyOpen" @auth-lost="onAuthLost" />
+
+    <div class="ag-input rc-card">
+      <el-input
+        v-model="draft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" resize="none"
+        placeholder="例如：2611032700003 现在什么状态？（Enter 发送，Shift+Enter 换行）"
+        :disabled="sending" @keydown.enter="onEnter"
+      />
+      <el-button type="primary" :loading="sending" :disabled="!draft.trim()" @click="send">发送</el-button>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
+import { useAuthStore } from '@/stores/auth'
+import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
+import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
+import ActionHistoryDrawer from '@/components/agent/ActionHistoryDrawer.vue'
+
+type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+
+interface ActionView extends AgentAction {
+  state: ActionState
+}
+
+interface Turn {
+  role: 'user' | 'assistant'
+  content: string
+  steps?: AgentStep[]
+  actions?: ActionView[]
+  /** 本地失败提示，不回传给模型 */
+  error?: boolean
+  /** 确认 / 取消后追加的结果说明（会回传给模型，让它知道执行了没有） */
+  note?: boolean
+  /** 这次执行启动了模拟任务：下面挂实时进度卡 */
+  taskId?: string
+  /** 这次执行启动了批量模拟：下面挂批次进度卡 */
+  batchId?: string
+}
+
+const RUNNING_HINT: Record<string, string> = {
+  create_orders: '执行中：逐单提交到平台…',
+  simulate_orders: '启动批量…',
+  submit_report: '提交报备到平台…',
+  task_control: '执行中…',
+}
+
+const ACTION_LABEL: Record<ActionState, string> = {
+  pending: '待确认', running: '执行中', done: '已执行', failed: '执行失败', cancelled: '已取消',
+}
+const ACTION_BADGE: Record<ActionState, string> = {
+  pending: 'rc-badge--paused', running: 'rc-badge--running', done: 'rc-badge--running',
+  failed: 'rc-badge--danger', cancelled: 'rc-badge--idle',
+}
+
+const STORAGE_KEY = 'agentChat'
+/** send=false 的只填进输入框，等用户补上订单号 */
+const EXAMPLES = [
+  { text: '平台现在连得通吗？', send: true },
+  { text: '今天建了哪些订单？', send: true },
+  { text: '现在有哪些模拟任务在跑？', send: true },
+  { text: '在南京建 2 单搭电', send: true },
+  { text: '用胡伟把订单 跑一遍模拟', send: false },
+  { text: '把这几单批量模拟：', send: false },
+  { text: '给订单 报备「客户等不及」', send: false },
+  { text: '暂停任务 ', send: false },
+  { text: '客户 1069 故障单能报哪些报备场景？', send: true },
+]
+
+const router = useRouter()
+const auth = useAuthStore()
+const config = ref<AgentConfig | null>(null)
+const configError = ref('')
+const turns = ref<Turn[]>(loadTurns())
+const draft = ref('')
+const historyOpen = ref(false)
+const sending = ref(false)
+const listEl = ref<HTMLElement | null>(null)
+const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)
+
+function loadTurns(): Turn[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    if (!Array.isArray(raw)) return []
+    // 刷新时正在执行的，结果已经拿不到了，标成失败让人去任务大盘核对
+    for (const t of raw as Turn[]) {
+      for (const a of t.actions || []) if (a.state === 'running') a.state = 'failed'
+    }
+    return raw
+  } catch {
+    return []
+  }
+}
+
+watch(turns, (v) => localStorage.setItem(STORAGE_KEY, JSON.stringify(v.slice(-60))), { deep: true })
+
+function failedCount(t: Turn) {
+  return (t.steps || []).filter((s) => !s.ok).length
+}
+
+async function scrollToBottom() {
+  await nextTick()
+  listEl.value?.scrollTo({ top: listEl.value.scrollHeight, behavior: 'smooth' })
+}
+
+function onAuthLost() {
+  auth.logout()
+  router.push('/welcome')
+}
+
+async function loadConfig() {
+  try {
+    config.value = await agentApi.config()
+    configError.value = ''
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    configError.value = `读取配置失败：${(e as Error).message}`
+  }
+}
+
+function useExample(ex: { text: string; send: boolean }) {
+  draft.value = ex.text
+  if (ex.send) send()
+}
+
+/** 执行结果压成一两行：模拟一单回 done 步骤列表，任务控制回任务状态 */
+function describeResult(r: unknown): string {
+  if (r && typeof r === 'object') {
+    const o = r as Record<string, any>
+    if (Array.isArray(o.done)) {
+      const tail = o.estimatedMinutes ? `\n预计约 ${o.estimatedMinutes} 分钟跑完，进度见下方。` : ''
+      return o.done.join('\n') + tail
+    }
+    if (o.state) return `任务 ${o.taskId ?? ''} 当前状态 ${o.state}，进度 ${o.progress ?? 0}%`
+  }
+  return typeof r === 'string' ? r : JSON.stringify(r)
+}
+
+async function confirmAction(a: ActionView) {
+  if (a.state !== 'pending') return
+  a.state = 'running'
+  try {
+    const res = await agentApi.confirm(a.id)
+    a.state = 'done'
+    const o = res && typeof res === 'object' ? (res as Record<string, unknown>) : {}
+    const taskId = typeof o.taskId === 'string' ? o.taskId : undefined
+    const batchId = typeof o.batchId === 'string' ? o.batchId : undefined
+    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}`, taskId, batchId })
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    a.state = 'failed'
+    turns.value.push({ role: 'assistant', note: true, content: `【执行失败】${a.title}\n${(e as Error).message}` })
+  }
+  scrollToBottom()
+}
+
+async function cancelAction(a: ActionView) {
+  if (a.state !== 'pending') return
+  a.state = 'cancelled'
+  turns.value.push({ role: 'assistant', note: true, content: `【已取消】${a.title}` })
+  try {
+    await agentApi.cancel(a.id)
+  } catch {
+    // 后端那条可能已过期，前端已经标成取消，不再提示
+  }
+  scrollToBottom()
+}
+
+function onEnter(e: Event | KeyboardEvent) {
+  const ke = e as KeyboardEvent
+  if (ke.shiftKey || ke.isComposing) return
+  ke.preventDefault()
+  send()
+}
+
+async function send() {
+  const text = draft.value.trim()
+  if (!text || sending.value) return
+  turns.value.push({ role: 'user', content: text })
+  draft.value = ''
+  sending.value = true
+  scrollToBottom()
+  // 只把正常的文本往返交给模型，本地错误提示不算对话内容
+  const history: AgentMessage[] = turns.value
+    .filter((t) => !t.error)
+    .map((t) => ({ role: t.role, content: t.content }))
+  try {
+    const res = await agentApi.chat(history)
+    turns.value.push({
+      role: 'assistant',
+      content: res.reply || '（模型没有给出文字答复）',
+      steps: res.steps,
+      actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' as ActionState })),
+    })
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    turns.value.push({ role: 'assistant', content: (e as Error).message, error: true })
+  } finally {
+    sending.value = false
+    scrollToBottom()
+  }
+}
+
+function clearChat() {
+  turns.value = []
+}
+
+onMounted(() => {
+  loadConfig()
+  scrollToBottom()
+})
+</script>
+
+<style scoped>
+.ag { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; }
+.ag-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ag-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
+.ag-head-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-tools-tip { max-width: 420px; display: flex; flex-direction: column; gap: 4px; line-height: 1.5; }
+
+.ag-list { flex: 1; min-height: 240px; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.ag-empty { margin: auto; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.ag-empty-title { font-size: 16px; font-weight: 700; color: var(--rc-text); }
+.ag-empty-sub { font-size: 12px; color: var(--rc-text-3); max-width: 460px; }
+.ag-examples { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; max-width: 640px; }
+.ag-example {
+  border: 1px solid var(--rc-border); background: var(--rc-surface-2); color: var(--rc-text-2);
+  border-radius: 999px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: border-color 0.2s, color 0.2s;
+}
+.ag-example:hover { border-color: var(--rc-primary); color: var(--rc-primary); }
+
+.ag-turn { display: flex; flex-direction: column; gap: 6px; max-width: 82%; }
+.ag-turn--user { align-self: flex-end; align-items: flex-end; }
+.ag-turn--assistant { align-self: flex-start; }
+.ag-bubble {
+  white-space: pre-wrap; word-break: break-word; line-height: 1.65; font-size: 14px;
+  padding: 10px 14px; border-radius: var(--rc-radius-sm); color: var(--rc-text);
+  background: var(--rc-surface-2); border: 1px solid var(--rc-border);
+}
+.ag-turn--user .ag-bubble { background: var(--rc-primary); border-color: var(--rc-primary); color: #fff; }
+.ag-bubble--error { background: var(--rc-danger-soft); border-color: var(--rc-danger); color: var(--rc-danger); }
+.ag-bubble--note { border-style: dashed; font-size: 13px; color: var(--rc-text-2); }
+
+.ag-action {
+  min-width: 320px; border: 1px solid var(--rc-border); border-left: 3px solid var(--rc-warning);
+  border-radius: var(--rc-radius-sm); padding: 10px 12px; background: var(--rc-surface);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.ag-action--running { border-left-color: var(--rc-primary); }
+.ag-action--done { border-left-color: var(--rc-success); }
+.ag-action--failed { border-left-color: var(--rc-danger); }
+.ag-action--cancelled { border-left-color: var(--rc-border); opacity: 0.7; }
+.ag-action-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ag-action-title { font-weight: 700; font-size: 14px; color: var(--rc-text); }
+.ag-action-summary { white-space: pre-wrap; font-size: 13px; line-height: 1.65; color: var(--rc-text-2); }
+.ag-action-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-action-hint { font-size: 12px; color: var(--rc-text-3); }
+.ag-thinking { display: inline-flex; align-items: center; gap: 10px; color: var(--rc-text-2); }
+
+.ag-steps { width: 100%; min-width: 320px; border: none; }
+.ag-steps :deep(.el-collapse-item__header) { height: 30px; background: transparent; border: none; }
+.ag-steps :deep(.el-collapse-item__wrap) { background: transparent; border: none; }
+.ag-steps :deep(.el-collapse-item__content) { padding-bottom: 4px; }
+.ag-steps-title { font-size: 12px; color: var(--rc-text-3); }
+.ag-steps-fail { color: var(--rc-danger); }
+.ag-step { border-left: 2px solid var(--rc-border); padding: 4px 0 6px 10px; margin-bottom: 6px; }
+.ag-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.ag-step-args { color: var(--rc-text-3); word-break: break-all; }
+.ag-step-took { color: var(--rc-text-3); margin-left: auto; }
+.ag-step-error { font-size: 12px; color: var(--rc-danger); margin-top: 4px; }
+.ag-step-pre {
+  margin-top: 4px; max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.5;
+  background: var(--rc-surface-3); border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all;
+}
+
+.ag-input { display: flex; gap: 10px; align-items: flex-end; padding: 12px; }
+.ag-input :deep(.el-textarea) { flex: 1; }
+
+@media (max-width: 768px) {
+  .ag-turn { max-width: 100%; }
+  .ag-steps, .ag-action { min-width: 0; }
+}
+</style>

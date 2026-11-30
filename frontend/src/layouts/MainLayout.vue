@@ -32,7 +32,6 @@
         </div>
       </div>
 
-      <div v-if="!isCollapsed" class="nav-group-label">操作台 · OPS</div>
       <el-menu
         :default-active="activeMenu"
         :collapse="!isMobile && isCollapsed"
@@ -40,74 +39,16 @@
         class="console-menu"
         router
       >
-        <el-menu-item index="/dashboard">
-          <el-icon><Odometer /></el-icon>
-          <template #title>仪表盘</template>
-        </el-menu-item>
-        <el-menu-item index="/task">
-          <el-icon><Location /></el-icon>
-          <template #title>任务管理</template>
-        </el-menu-item>
-        <el-menu-item index="/order">
-          <el-icon><DocumentAdd /></el-icon>
-          <template #title>订单发起</template>
-        </el-menu-item>
-        <el-menu-item index="/order-multi">
-          <el-icon><Files /></el-icon>
-          <template #title>多订单发起</template>
-        </el-menu-item>
-        <el-menu-item index="/order-claim">
-          <el-icon><Warning /></el-icon>
-          <template #title>一体化事故订单</template>
-        </el-menu-item>
-        <el-menu-item index="/order-predispatch">
-          <el-icon><Share /></el-icon>
-          <template #title>多任务预派单</template>
-        </el-menu-item>
-        <el-menu-item index="/task-single">
-          <el-icon><LocationInformation /></el-icon>
-          <template #title>单任务模拟</template>
-        </el-menu-item>
-        <el-menu-item index="/task-h5">
-          <el-icon><Cellphone /></el-icon>
-          <template #title>H5模拟</template>
-        </el-menu-item>
-        <el-menu-item index="/order-query">
-          <el-icon><Search /></el-icon>
-          <template #title>订单查询</template>
-        </el-menu-item>
-        <el-menu-item index="/order-customer">
-          <el-icon><Tickets /></el-icon>
-          <template #title>客户订单查询</template>
-        </el-menu-item>
-        <el-menu-item index="/vehicle-supplier">
-          <el-icon><Van /></el-icon>
-          <template #title>供应商车辆</template>
-        </el-menu-item>
-        <el-menu-item index="/vehicle-platform">
-          <el-icon><Stamp /></el-icon>
-          <template #title>车辆审批</template>
-        </el-menu-item>
-        <el-menu-item index="/supplier-account">
-          <el-icon><User /></el-icon>
-          <template #title>供应商账号</template>
-        </el-menu-item>
-        <el-menu-item index="/report">
-          <el-icon><Memo /></el-icon>
-          <template #title>报备</template>
-        </el-menu-item>
-        <el-menu-item index="/report-scene">
-          <el-icon><Setting /></el-icon>
-          <template #title>报备场景配置</template>
-        </el-menu-item>
-        <el-menu-item index="/report-batch">
-          <el-icon><Files /></el-icon>
-          <template #title>报备用例批量</template>
-        </el-menu-item>
-        <el-menu-item index="/report-add">
-          <el-icon><DocumentAdd /></el-icon>
-          <template #title>新增报备</template>
-        </el-menu-item>
+        <template v-for="(group, gIdx) in MENU_GROUPS" :key="group.key">
+          <div v-if="!isCollapsed" class="nav-group-label" :class="{ 'nav-group-label--first': gIdx === 0 }">
+            {{ group.label }}
+          </div>
+          <div v-else-if="gIdx > 0" class="nav-group-divider" aria-hidden="true"></div>
+          <el-menu-item v-for="item in group.items" :key="item.path" :index="item.path">
+            <el-icon><component :is="item.icon" /></el-icon>
+            <template #title>{{ item.title }}</template>
+          </el-menu-item>
+        </template>
       </el-menu>
 
       <div v-if="!isCollapsed" class="sidebar-foot">
@@ -204,6 +145,58 @@ const router = useRouter()
 const authStore = useAuthStore()
 const theme = useThemeStore()
 const tokenStore = useExternalTokenStore()
+
+/** 金字塔 MECE 五大业务域 + 剪影原则：17 个图标完全不重复，折叠态也可一眼区分 */
+const MENU_GROUPS = [
+  {
+    key: 'overview',
+    label: '总览与监控 · OPS',
+    items: [
+      { path: '/dashboard', title: '工作台仪表盘', icon: 'Odometer' },
+      { path: '/task', title: '任务监控大盘', icon: 'DataBoard' },
+      { path: '/agent', title: 'AI助手', icon: 'ChatLineRound' },
+    ],
+  },
+  {
+    key: 'order',
+    label: '订单与派单 · ORDER',
+    items: [
+      { path: '/order', title: '订单发起', icon: 'DocumentAdd' },
+      { path: '/order-multi', title: '多订单发起', icon: 'CopyDocument' },
+      { path: '/order-claim', title: '一体化事故订单', icon: 'Warning' },
+      { path: '/order-predispatch', title: '多任务预派单', icon: 'Share' },
+      { path: '/order-query', title: '订单查询', icon: 'Search' },
+      { path: '/order-customer', title: '客户订单查询', icon: 'Tickets' },
+    ],
+  },
+  {
+    key: 'sim',
+    label: '履约模拟 · SIM',
+    items: [
+      { path: '/task-single', title: '单任务模拟', icon: 'LocationInformation' },
+      { path: '/task-h5', title: 'H5模拟', icon: 'Cellphone' },
+    ],
+  },
+  {
+    key: 'report',
+    label: '报备与规则 · REPORT',
+    items: [
+      { path: '/report', title: '报备话术', icon: 'ChatDotSquare' },
+      { path: '/report-scene', title: '报备场景配置', icon: 'Setting' },
+      { path: '/report-batch', title: '报备用例批量', icon: 'UploadFilled' },
+      { path: '/report-add', title: '新增报备', icon: 'CirclePlus' },
+    ],
+  },
+  {
+    key: 'fleet',
+    label: '运力与账号 · FLEET',
+    items: [
+      { path: '/vehicle-supplier', title: '供应商车辆', icon: 'Van' },
+      { path: '/vehicle-platform', title: '车辆审批', icon: 'Stamp' },
+      { path: '/supplier-account', title: '供应商账号', icon: 'User' },
+    ],
+  },
+] as const
 const tokenDialog = ref(false)
 const TOKEN_LABELS = { auto: '令牌', manual: '手动令牌', ok: '手动令牌', bad: '令牌失效' } as const
 const TOKEN_TITLES = {
@@ -417,12 +410,21 @@ html:not(.dark) .sidebar {
 }
 
 .nav-group-label {
-  padding: 18px 20px 8px;
+  padding: 14px 10px 6px;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   color: #475569;
   text-transform: uppercase;
+  user-select: none;
+}
+.nav-group-label--first {
+  padding-top: 8px;
+}
+.nav-group-divider {
+  height: 1px;
+  margin: 8px 6px;
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .console-menu {

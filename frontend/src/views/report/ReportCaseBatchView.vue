@@ -49,6 +49,45 @@
         <span class="rb-stat--warning">未落库 / 平台无场景 {{ stats.soft }}</span>
         <span class="rb-stat--danger">失败 {{ stats.fail }}</span>
       </div>
+
+      <!-- 消融实验归因汇总面板：按维度逐项剥离平台配置限制，量化真实功能通过率 -->
+      <div v-if="parsed && (ablation.createFailReasons.length || ablation.detailFailReasons.length)" class="rb-ablation">
+        <div class="rb-ablation-head">
+          <div class="rc-panel-title">
+            失败归因消融分析
+            <span class="rc-sub">剥离平台开通配置限制后的有效通过率对照</span>
+          </div>
+          <div class="rb-ablation-kpi">
+            <span class="rc-badge rc-badge--info">
+              全量建单率 {{ ablation.rawCreateRate }}%
+            </span>
+            <span class="rc-badge rc-badge--running" v-if="ablation.ablatedCreateRate !== ablation.rawCreateRate">
+              剔除城市/项目未开通后 → {{ ablation.ablatedCreateRate }}%
+            </span>
+            <span class="rc-badge rc-badge--running" v-if="ablation.executedDetails > 0">
+              有效用例提交率 {{ ablation.detailSubmitRate }}%
+            </span>
+          </div>
+        </div>
+        <div class="rb-ablation-cols">
+          <div v-if="ablation.createFailReasons.length" class="rb-ablation-col">
+            <div class="rb-ablation-lbl">建单阻断因子拆解（{{ stats.createFail }} 个来源）</div>
+            <div v-for="item in ablation.createFailReasons" :key="item.bucket" class="rb-bar-row">
+              <span class="rb-bar-name">{{ item.bucket }}</span>
+              <div class="rb-bar-track"><div class="rb-bar-fill is-danger" :style="{ width: item.pct + '%' }"></div></div>
+              <span class="rb-bar-val rc-mono">{{ item.count }} ({{ item.pct }}%)</span>
+            </div>
+          </div>
+          <div v-if="ablation.detailFailReasons.length" class="rb-ablation-col">
+            <div class="rb-ablation-lbl">报备用例异常因子拆解</div>
+            <div v-for="item in ablation.detailFailReasons" :key="item.bucket" class="rb-bar-row">
+              <span class="rb-bar-name">{{ item.bucket }}</span>
+              <div class="rb-bar-track"><div class="rb-bar-fill is-warn" :style="{ width: item.pct + '%' }"></div></div>
+              <span class="rb-bar-val rc-mono">{{ item.count }} ({{ item.pct }}%)</span>
+            </div>
+          </div>
+        </div>
+      </div>
       <el-progress
         v-if="running || progress.done"
         :percentage="progress.total ? Math.round((progress.done / progress.total) * 100) : 0"
@@ -149,6 +188,74 @@ const stats = computed(() => {
     // 平台给了结果的按平台归类；没走到平台（本地模拟就报错）的单独算失败，别和上面重复计
     fail: verdicts.filter((v) => v === '平台失败').length
       + details.filter((d) => d.state === 'fail' && !d.platformResult).length,
+  }
+})
+
+/** 消融归因：按建单阻断原因和报备异常原因逐项拆解，剥离平台配置未开通项计算真实通过率 */
+const ablation = computed(() => {
+  const all = sources.value
+  const createBuckets = new Map<string, number>()
+  let configBlockedSources = 0
+  for (const s of all) {
+    if (s.state !== 'fail') continue
+    const msg = s.createResult || ''
+    let bucket = '其他建单错误'
+    if (msg.includes('尚未开通') || msg.includes('未开通') || msg.includes('全不通')) {
+      bucket = '城市/项目未开通（平台配置）'
+      configBlockedSources++
+    } else if (msg.includes('权益') || msg.includes('上限') || msg.includes('次数')) {
+      bucket = '免费次数/权益受限'
+      configBlockedSources++
+    } else if (msg.includes('起保') || msg.includes('保单')) {
+      bucket = '缺少保单/起保信息'
+    } else if (msg.includes('超时') || msg.includes('连接') || msg.includes('token') || msg.includes('令牌')) {
+      bucket = '网络/令牌异常'
+    }
+    createBuckets.set(bucket, (createBuckets.get(bucket) ?? 0) + 1)
+  }
+
+  const failSourcesTotal = Math.max(1, stats.value.createFail)
+  const createFailReasons = [...createBuckets.entries()]
+    .map(([bucket, count]) => ({ bucket, count, pct: Math.round((count / failSourcesTotal) * 100) }))
+    .sort((a, b) => b.count - a.count)
+
+  const detailBuckets = new Map<string, number>()
+  const allDetails = all.flatMap((s) => s.details)
+  const executedDetails = allDetails.filter((d) => d.platformResult || d.localResult).length
+  let detailIssueTotal = 0
+  for (const d of allDetails) {
+    if (d.platformResult) {
+      const v = platformVerdict(d.platformResult).label
+      if (v === '已提交') continue
+      detailIssueTotal++
+      detailBuckets.set(v, (detailBuckets.get(v) ?? 0) + 1)
+    } else if (d.state === 'skip' || d.state === 'fail') {
+      detailIssueTotal++
+      const bucket = d.localResult.includes('没有这个场景') ? '本地缺同名场景' : '本地模拟/请求失败'
+      detailBuckets.set(bucket, (detailBuckets.get(bucket) ?? 0) + 1)
+    }
+  }
+  const detailFailReasons = [...detailBuckets.entries()]
+    .map(([bucket, count]) => ({
+      bucket,
+      count,
+      pct: detailIssueTotal > 0 ? Math.round((count / detailIssueTotal) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+
+  const triedSources = all.filter((s) => s.state !== 'pending').length
+  const rawCreateRate = triedSources > 0 ? Math.round((stats.value.created / triedSources) * 100) : 0
+  const ablatedDenom = Math.max(0, triedSources - configBlockedSources)
+  const ablatedCreateRate = ablatedDenom > 0 ? Math.round((stats.value.created / ablatedDenom) * 100) : rawCreateRate
+  const detailSubmitRate = executedDetails > 0 ? Math.round((stats.value.submitted / executedDetails) * 100) : 0
+
+  return {
+    createFailReasons,
+    detailFailReasons,
+    rawCreateRate,
+    ablatedCreateRate,
+    executedDetails,
+    detailSubmitRate,
   }
 })
 
@@ -276,4 +383,25 @@ async function download() {
 .rb-stat--warning { color: var(--el-color-warning); }
 .rb-stat--danger { color: var(--el-color-danger); }
 .rb-detail { margin: 0 12px 0 48px; width: auto; }
+.rb-ablation {
+  padding: 12px 14px;
+  border-radius: var(--rc-radius-sm);
+  background: var(--rc-surface-2);
+  border: 1px solid var(--rc-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rb-ablation-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.rb-ablation-kpi { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rb-ablation-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.rb-ablation-col { display: flex; flex-direction: column; gap: 6px; }
+.rb-ablation-lbl { font-size: 12px; font-weight: 700; color: var(--rc-text-2); }
+.rb-bar-row { display: grid; grid-template-columns: 165px 1fr 78px; align-items: center; gap: 8px; font-size: 12px; }
+.rb-bar-name { color: var(--rc-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rb-bar-track { height: 7px; border-radius: 999px; background: var(--rc-surface-3); overflow: hidden; }
+.rb-bar-fill { height: 100%; border-radius: 999px; }
+.rb-bar-fill.is-danger { background: var(--rc-danger); }
+.rb-bar-fill.is-warn { background: var(--rc-warning); }
+.rb-bar-val { text-align: right; color: var(--rc-text-3); font-size: 11px; }
 </style>

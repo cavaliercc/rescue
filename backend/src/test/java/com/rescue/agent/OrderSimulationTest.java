@@ -1,0 +1,297 @@
+package com.rescue.agent;
+
+import com.rescue.controller.ExternalAuthController;
+import com.rescue.controller.ExternalOrderController;
+import com.rescue.controller.PreDispatchController;
+import com.rescue.dto.ApiResponse;
+import com.rescue.dto.rescue.DispatchTechnicianRequest;
+import com.rescue.dto.task.TaskStartRequest;
+import com.rescue.service.AmapService;
+import com.rescue.service.RescueCaseService;
+import com.rescue.service.TaskService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class OrderSimulationTest {
+
+    private static final String CASE = "2611290000001";
+
+    private ExternalOrderController orders;
+    private ExternalAuthController auth;
+    private PreDispatchController preDispatch;
+    private RescueCaseService cases;
+    private TaskService tasks;
+    private AmapService amap;
+    private OrderSimulation sim;
+
+    @BeforeEach
+    void setUp() {
+        orders = mock(ExternalOrderController.class);
+        auth = mock(ExternalAuthController.class);
+        preDispatch = mock(PreDispatchController.class);
+        cases = mock(RescueCaseService.class);
+        tasks = mock(TaskService.class);
+        amap = mock(AmapService.class);
+        sim = new OrderSimulation(orders, auth, preDispatch, cases, tasks, amap, 1057, "", "");
+
+        when(amap.configured()).thenReturn(true);
+        when(auth.getCachedToken()).thenReturn("operator-token");
+        when(auth.appLogin("hu")).thenReturn(ApiResponse.ok(Map.of("token", "tok-hu",
+                "user", Map.of("acctId", 101, "realName", "胡伟"))));
+        when(auth.appLogin("chen")).thenReturn(ApiResponse.ok(Map.of("token", "tok-chen",
+                "user", Map.of("acctId", 102, "realName", "陈123456"))));
+        when(preDispatch.vehicles(anyLong(), anyString())).thenReturn(ApiResponse.ok(List.of(
+                Map.of("vehId", 9, "vehNo", "苏A00009", "jisId", "102"))));
+        when(amap.planDriving(any(), any())).thenReturn(new AmapService.Route(List.of(
+                new AmapService.Point("118.700000", "32.000000"),
+                new AmapService.Point("118.800000", "32.000000")), 9400, 900));
+        TaskService.StartResult started = new TaskService.StartResult();
+        started.setTaskId("TASK_1");
+        when(tasks.start(any(), anyList())).thenReturn(started);
+    }
+
+    private void order(int status, String category, boolean withDest) {
+        Map<String, Object> o = new HashMap<>();
+        o.put("caseId", CASE);
+        o.put("caseStatus", status);
+        o.put("caseStatusName", "状态" + status);
+        o.put("rescueCategory", category);
+        o.put("rescueCategoryName", "搭电");
+        o.put("rescueType", 1);
+        o.put("caseFromOrgId", 1069);
+        o.put("vehNo", "苏A12345");
+        o.put("rescueAddress", "南京某路");
+        o.put("rescueLon", "118.700000");
+        o.put("rescueLat", "32.000000");
+        if (withDest) {
+            o.put("destLon", "118.800000");
+            o.put("destLat", "32.000000");
+            o.put("destAddress", "修理厂");
+        }
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+    }
+
+    private void rescueTask(String dispatchJisId, String workId) {
+        Map<String, Object> t = new HashMap<>();
+        if (dispatchJisId != null) t.put("dispatchJisId", dispatchJisId);
+        if (workId != null) t.put("rescueTaskId", workId);
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(List.of(t)));
+    }
+
+    private static OrderSimulation.Params params(String tech) {
+        return new OrderSimulation.Params(CASE, tech, null, 60, 30, 5, true, true, 20);
+    }
+
+    @Test
+    void refusesFinishedOrdersBeforeTouchingThePlatform() {
+        order(36, "3", true);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params(null)));
+        assertTrue(e.getMessage().contains("已在技师流程中或已结束"));
+        order(25, "3", true);
+        assertThrows(IllegalStateException.class, () -> sim.plan(params(null)), "25 救援中也不能从签收重跑");
+        verify(auth, never()).appLogin(anyString());
+    }
+
+    @Test
+    void anOrderDispatchedToSomeoneElseIsRefused() {
+        order(22, "3", true);
+        rescueTask("999", "W1");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params(null)));
+        assertTrue(e.getMessage().contains("不是本系统配置的技师账号"));
+    }
+
+    @Test
+    void anOrderAlreadyDispatchedMustBeSignedByThatTechnician() {
+        order(22, "3", true);
+        rescueTask("102", "W1");
+        assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        OrderSimulation.Plan plan = sim.plan(params(null));
+        assertEquals("chen", plan.tech().key());
+        assertFalse(plan.needDispatch());
+    }
+
+    @Test
+    void picksAnIdleTechnicianAndRefusesABusyOne() {
+        order(0, "3", true);
+        rescueTask(null, null);
+        when(tasks.activeTaskIds(null, "101")).thenReturn(List.of("TASK_busy"));
+
+        OrderSimulation.Plan plan = sim.plan(params(null));
+        assertEquals("chen", plan.tech().key(), "胡伟有活跃任务，自动换陈");
+        assertTrue(plan.needAssign());
+        assertTrue(plan.needDispatch());
+        assertEquals("9", plan.vehId(), "按技师绑定的车自动匹配");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        assertTrue(e.getMessage().contains("TASK_busy"));
+    }
+
+    @Test
+    void warnsWhenTheOrderBelongsToAnotherRescueCompany() {
+        order(10, "1", true);
+        rescueTask(null, null);
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseToOrgId", 3317);
+        o.put("caseToOrgName", "宁波鑫驰");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+
+        assertFalse(plan.needAssign());
+        assertTrue(plan.summary().contains("宁波鑫驰"));
+        verify(preDispatch).vehicles(3317L, CASE);
+    }
+
+    @Test
+    void previewDoesNotLogInAgainOnceTheTechnicianIsKnown() {
+        order(0, "3", true);
+        rescueTask(null, null);
+        sim.plan(params("hu"));
+        sim.plan(params("hu"));
+        verify(auth, org.mockito.Mockito.times(1)).appLogin("hu");
+    }
+
+    @Test
+    void aRouteFailureLeavesTheOrderUntouched() {
+        order(0, "3", true);
+        rescueTask(null, null);
+        when(amap.planDriving(any(), any())).thenThrow(new IllegalStateException("路径规划失败：INVALID_USER_KEY"));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.run(params("hu")));
+        assertTrue(e.getMessage().contains("INVALID_USER_KEY"));
+        verify(cases, never()).agentAssign(anyString(), anyInt(), anyString());
+        verify(cases, never()).dispatchTechnician(anyString(), any(), anyString());
+        verify(tasks, never()).start(any(), anyList());
+    }
+
+    @Test
+    void runsAssignDispatchAndStartInOrderWithTheOrdersOwnCategoryAndTheTechniciansToken() {
+        order(0, "3", false);
+        // 第一次查（预检）还没有任务，调度后才有 workId
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.800000", "32.000000"), 5.1, "随机路口", "320100"));
+
+        OrderSimulation.Result r = sim.run(params("hu"));
+
+        InOrder order = inOrder(amap, cases, tasks);
+        order.verify(amap).planDriving(any(), any());
+        order.verify(cases).agentAssign(CASE, 1057, "operator-token");
+        ArgumentCaptor<DispatchTechnicianRequest> d = ArgumentCaptor.forClass(DispatchTechnicianRequest.class);
+        order.verify(cases).dispatchTechnician(eq(CASE), d.capture(), eq("operator-token"));
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        order.verify(tasks).start(req.capture(), anyList());
+
+        assertEquals("101", d.getValue().getRescueJsId());
+        assertEquals("3", d.getValue().getRealRescueCategory(), "调度必须带订单自己的救援项目");
+        assertEquals("tok-hu", req.getValue().getEsbToken(), "任务带技师自己的 App token");
+        assertEquals("W9", req.getValue().getWorkId());
+        assertTrue(req.getValue().getAutoTechnicianFlow());
+        assertTrue(req.getValue().getUploadPhotos());
+        assertEquals(1069, req.getValue().getCompanyId());
+        assertEquals("TASK_1", r.taskId());
+        assertTrue(r.randomDestination());
+    }
+
+    @Test
+    void noWorkIdMeansNoAutoFlowAndNoPhotos() {
+        order(22, "3", true);
+        rescueTask("101", null);
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(List.of(Map.of("dispatchJisId", "101"))));
+
+        OrderSimulation.Result r = sim.run(params(null));
+
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertFalse(req.getValue().getAutoTechnicianFlow());
+        assertFalse(req.getValue().getUploadPhotos());
+        assertTrue(String.join("", r.done()).contains("没取到救援任务号"));
+        verify(cases, never()).dispatchTechnician(anyString(), any(), isNull());
+    }
+
+    @Test
+    void thePreviewShowsTheRealRouteAndTheRunReusesItInsteadOfPickingAgain() {
+        order(0, "3", false);
+        rescueTask(null, null);
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.800000", "32.000000"), 9.4, "随机路口", "320100"));
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.summary().contains("驾车 9.4 km"), plan.summary());
+        assertTrue(plan.summary().contains("随机路口"));
+        assertFalse(plan.summary().contains("⚠"), "9.4 km、19 个点不该有提示");
+
+        OrderSimulation.Result r = sim.run(params("hu"), plan.route());
+
+        verify(amap, org.mockito.Mockito.times(1)).pickDestination(any(), anyDouble());
+        verify(amap, org.mockito.Mockito.times(1)).planDriving(any(), any());
+        assertEquals(plan.route().points().size(), r.totalPoints());
+    }
+
+    @Test
+    void aRouteFarShorterThanTheTargetIsFlaggedOnTheCard() {
+        order(0, "3", false);
+        rescueTask(null, null);
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.710000", "32.000000"), 1.0, "钟山风景区某处", "320102"));
+        when(amap.planDriving(any(), any())).thenReturn(new AmapService.Route(List.of(
+                new AmapService.Point("118.700000", "32.000000"),
+                new AmapService.Point("118.710000", "32.000000")), 1000, 120));
+
+        String summary = sim.plan(params("hu")).summary();
+
+        assertTrue(summary.contains("只找到 1.0 km"), summary);
+        assertTrue(summary.contains("个上报点，签收→完成会在约"), summary);
+    }
+
+    @Test
+    void resampleKeepsTheFirstPointAndStepsEvenly() {
+        // 经线上 0.01° ≈ 1112 m，按 500 m 步长应得 起点 + 2 个点
+        List<AmapService.Point> pts = AmapService.resample(List.of(
+                new AmapService.Point("118.0", "32.00"),
+                new AmapService.Point("118.0", "32.01")), 500);
+        assertEquals(3, pts.size());
+        assertEquals("118.0", pts.get(0).lon());
+        double d = AmapService.haversine(pts.get(0), pts.get(1));
+        assertTrue(Math.abs(d - 500) < 1, "步长 " + d);
+        assertTrue(pts.get(1).lat().matches("\\d+\\.\\d{7}"), "坐标用点号小数，不受 Locale 影响");
+    }
+
+    @Test
+    void offsetMovesRoughlyTheRequestedDistance() {
+        AmapService.Point from = new AmapService.Point("118.796", "32.060");
+        AmapService.Point to = AmapService.offset(from, 3000, 45);
+        assertTrue(Math.abs(AmapService.haversine(from, to) - 3000) < 30);
+    }
+}

@@ -66,6 +66,8 @@ export interface TaskStatus {
   currentPosition: { lon: string; lat: string }
   lastReportTime: string
   lastReportSuccess: boolean
+  lastReportMsg?: string
+  channel?: 'APP' | 'H5' | string
   autoTechnicianFlow?: boolean
   signed?: boolean
   arrived?: boolean
