@@ -25,7 +25,7 @@ const router = createRouter({
         {
           path: 'agent',
           name: 'Agent',
-          meta: { title: '自然语言控制' },
+          meta: { title: 'AI助手' },
           component: () => import('@/views/agent/AgentChatView.vue'),
         },
         {

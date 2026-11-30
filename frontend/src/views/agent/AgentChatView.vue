@@ -2,8 +2,8 @@
   <div class="ag">
     <div class="ag-head">
       <div>
-        <span class="rc-eyebrow">NL CONTROL · 自然语言控制</span>
-        <h2 class="ag-title">自然语言控制</h2>
+        <span class="rc-eyebrow">AI ASSISTANT · AI助手</span>
+        <h2 class="ag-title">AI助手</h2>
       </div>
       <div class="ag-head-right">
         <span v-if="config" class="rc-badge" :class="config.configured ? 'rc-badge--running' : 'rc-badge--danger'">

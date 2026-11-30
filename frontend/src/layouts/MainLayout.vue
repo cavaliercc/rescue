@@ -154,7 +154,7 @@ const MENU_GROUPS = [
     items: [
       { path: '/dashboard', title: '工作台仪表盘', icon: 'Odometer' },
       { path: '/task', title: '任务监控大盘', icon: 'DataBoard' },
-      { path: '/agent', title: '自然语言控制', icon: 'ChatLineRound' },
+      { path: '/agent', title: 'AI助手', icon: 'ChatLineRound' },
     ],
   },
   {
