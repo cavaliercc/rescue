@@ -18,6 +18,10 @@
           </template>
           <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（{{ writeToolCount }} 个需确认）</span>
         </el-tooltip>
+        <el-tooltip placement="bottom" :show-after="200"
+                    content="开了之后，写操作（建单、派单、模拟、报备、空驶…）预检通过就直接执行，不再弹确认卡；每轮最多自动执行 3 个。平台订单删不掉，慎用">
+          <el-switch v-model="autoConfirm" size="small" active-text="免确认" />
+        </el-tooltip>
         <el-button size="small" @click="historyOpen = true">操作记录</el-button>
         <el-button size="small" :disabled="sending || !turns.length" @click="clearChat">清空对话</el-button>
       </div>
@@ -108,7 +112,7 @@ import ActionHistoryDrawer from '@/components/agent/ActionHistoryDrawer.vue'
 
 type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
-interface ActionView extends AgentAction {
+interface ActionView extends Omit<AgentAction, 'state'> {
   state: ActionState
 }
 
@@ -171,6 +175,22 @@ const configError = ref('')
 const turns = ref<Turn[]>(loadTurns())
 const draft = ref('')
 const historyOpen = ref(false)
+const AUTO_KEY = 'agentAutoConfirm'
+const autoConfirm = ref(readAuto())
+function readAuto() {
+  try {
+    return localStorage.getItem(AUTO_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+watch(autoConfirm, (v) => {
+  try {
+    localStorage.setItem(AUTO_KEY, v ? '1' : '0')
+  } catch {
+    // 存不了就只在本次打开有效
+  }
+})
 const sending = ref(false)
 const listEl = ref<HTMLElement | null>(null)
 const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)
@@ -233,16 +253,21 @@ function describeResult(r: unknown): string {
   return typeof r === 'string' ? r : JSON.stringify(r)
 }
 
+/** 执行成功后的结果说明；带 taskId / batchId 的挂进度卡 */
+function pushResultNote(title: string, res: unknown) {
+  const o = res && typeof res === 'object' ? (res as Record<string, unknown>) : {}
+  const taskId = typeof o.taskId === 'string' ? o.taskId : undefined
+  const batchId = typeof o.batchId === 'string' ? o.batchId : undefined
+  turns.value.push({ role: 'assistant', note: true, content: `【已执行】${title}\n${describeResult(res)}`, taskId, batchId })
+}
+
 async function confirmAction(a: ActionView) {
   if (a.state !== 'pending') return
   a.state = 'running'
   try {
     const res = await agentApi.confirm(a.id)
     a.state = 'done'
-    const o = res && typeof res === 'object' ? (res as Record<string, unknown>) : {}
-    const taskId = typeof o.taskId === 'string' ? o.taskId : undefined
-    const batchId = typeof o.batchId === 'string' ? o.batchId : undefined
-    turns.value.push({ role: 'assistant', note: true, content: `【已执行】${a.title}\n${describeResult(res)}`, taskId, batchId })
+    pushResultNote(a.title, res)
   } catch (e) {
     if (e instanceof AgentAuthError) return onAuthLost()
     a.state = 'failed'
@@ -282,13 +307,19 @@ async function send() {
     .filter((t) => !t.error)
     .map((t) => ({ role: t.role, content: t.content }))
   try {
-    const res = await agentApi.chat(history)
+    const res = await agentApi.chat(history, autoConfirm.value)
+    const actions = (res.actions || []).map((a) => ({ ...a, state: (a.state || 'pending') as ActionState }))
     turns.value.push({
       role: 'assistant',
       content: res.reply || '（模型没有给出文字答复）',
       steps: res.steps,
-      actions: (res.actions || []).map((a) => ({ ...a, state: 'pending' as ActionState })),
+      actions,
     })
+    // 免确认模式下后端已经执行了的：和手动点确认一样追加结果说明（随历史回传给模型）+ 进度卡
+    for (const a of actions) {
+      if (a.state === 'done') pushResultNote(a.title, a.result)
+      else if (a.state === 'failed') turns.value.push({ role: 'assistant', note: true, content: `【执行失败】${a.title}\n${a.error || ''}` })
+    }
   } catch (e) {
     if (e instanceof AgentAuthError) return onAuthLost()
     turns.value.push({ role: 'assistant', content: (e as Error).message, error: true })
