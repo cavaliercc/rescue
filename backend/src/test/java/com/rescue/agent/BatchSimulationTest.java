@@ -116,6 +116,20 @@ class BatchSimulationTest {
     }
 
     @Test
+    void stoppingMidwayAllowsOnlyOneOrderPerTechnician() {
+        orders("A", null, "B", null, "C", null);
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> batch.plan(
+                new BatchSimulation.Params(List.of("A", "B", "C"), List.of(), null, 60, 30, 5, true, true, "arrived")));
+        assertTrue(e.getMessage().contains("每位技师只能分一单"), e.getMessage());
+
+        BatchSimulation.Plan two = batch.plan(
+                new BatchSimulation.Params(List.of("A", "B"), List.of(), null, 60, 30, 5, true, true, "arrived"));
+        assertTrue(two.summary().contains("只走到「技师已到达」"));
+        // 只派单不占技师，多少单都行
+        batch.plan(new BatchSimulation.Params(List.of("A", "B", "C"), List.of(), null, 60, 30, 5, true, true, "dispatched"));
+    }
+
+    @Test
     void oneBadOrderRefusesTheWholeBatchUpFront() {
         orders("A", null, "B", null);
         when(sim.check(eq(new OrderSimulation.Params("B", null, null, 60, 30, 5, true, true, 20)), eq(false)))

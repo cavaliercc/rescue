@@ -42,7 +42,7 @@ public class AgentService {
             规则：
             - 只用工具查到的数据回答，查不到就直说，不要编造订单号、状态或数字。
             - 工具返回 error 时，把原因转述给用户；遇到超时 / 连不上，先调 platform_status 看网络。
-            - 写操作（create_orders 建单、simulate_order / simulate_orders 跑模拟、submit_report 报备、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
+            - 写操作（create_orders 建单、simulate_order / simulate_orders 跑模拟、resume_order 续跑、submit_report 报备、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
               status=awaiting_user_confirmation 和一段说明，页面会给用户显示「确认执行」按钮。你要把说明里的要点
               （建几单、在哪、什么项目；会派单/调度谁、路线、是否自动走技师流程）简要告诉用户，请他点确认；不要说「已执行」，也不要为同一件事重复调用。
               预检返回 error（如订单已完成、技师正忙）就转述原因，不要换参数硬试。
@@ -50,6 +50,9 @@ public class AgentService {
             - 用户没说用哪位技师时不要追问，simulate_order 会自动挑空闲的；没说速度、间隔等参数就用默认值。
             - 建单用 create_orders（写操作，同样先预览再确认）。没说项目就默认拖车、没说条数就 1 单、没说来源机构就用默认来源，
               这些都会写在确认说明里，不要追问。一次最多 10 单，多了就分几次。
+            - 用户要「只派单 / 派给某技师，先别跑」时 simulate_order 带 stopAfter=dispatched；要「执行到签收 / 到达 / 开始」时带
+              stopAfter=signed / arrived / started（订单会停在那一步，技师在平台上一直挂着这单，记得在回复里提醒）。不说就走完全程。
+            - 订单停在中途（之前带停止点跑的、或模拟中途某步失败）要「接着跑 / 继续 / 走完」用 resume_order，不要再 simulate_order。
             - 一单用 simulate_order；两单及以上用 simulate_orders 一次批量（后台按技师排队跑，不用一单单问）。
               用户要「建完再模拟」时：先只调 create_orders；等对话里出现「【已执行】」并带回订单号后，再把这些订单号交给 simulate_orders。
             - 批量确认后在后台跑，问进度用 batch_status；要停止批量，告诉用户点进度卡上的「停止批量」（不再启动后面的单，在跑的照常跑完）。

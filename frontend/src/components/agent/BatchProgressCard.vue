@@ -26,7 +26,7 @@
           </span>
           <span v-if="it.photoMessage" class="bp-photo">{{ it.photoMessage }}</span>
         </div>
-        <div v-if="it.message && it.state !== 'done'" class="bp-msg" :class="{ 'bp-msg--error': it.state === 'failed' }">{{ it.message }}</div>
+        <div v-if="it.message && (it.state !== 'done' || it.stopAfter || !it.taskId)" class="bp-msg" :class="{ 'bp-msg--error': it.state === 'failed' }">{{ it.message }}</div>
       </div>
     </div>
     <div v-else-if="error" class="bp-msg bp-msg--error">{{ error }}</div>

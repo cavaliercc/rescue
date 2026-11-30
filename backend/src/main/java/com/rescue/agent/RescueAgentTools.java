@@ -50,6 +50,7 @@ public class RescueAgentTools {
     private final BatchSimulation batches;
     private final ReportFiling reportFiling;
     private final ActionLog actionLog;
+    private final OrderResume resume;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -63,6 +64,7 @@ public class RescueAgentTools {
                             BatchSimulation batches,
                             ReportFiling reportFiling,
                             ActionLog actionLog,
+                            OrderResume resume,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -75,6 +77,7 @@ public class RescueAgentTools {
         this.batches = batches;
         this.reportFiling = reportFiling;
         this.actionLog = actionLog;
+        this.resume = resume;
         this.mapper = mapper;
     }
 
@@ -213,6 +216,9 @@ public class RescueAgentTools {
         simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
         simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
         simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
+        simProps.put("stopAfter", enumOf("走到哪一步就停：dispatched 只派单调度、不启动模拟；signed 技师签收；arrived 技师到达；"
+                + "started 开始救援；completed 走完全程（默认）。停在中途时订单就留在那一步，技师在平台上仍挂着这单",
+                "dispatched", "signed", "arrived", "started", "completed"));
         list.add(new AgentTool("simulate_order",
                 "给一单跑完整的 GPS 模拟（写操作，需用户确认）：按需派单给救援机构、调度技师（救援项目保持订单原项目）、"
                         + "规划驾车路线（没有目的地就随机一个终点，只用于轨迹）、启动模拟任务并自动走技师流程。"
@@ -228,11 +234,24 @@ public class RescueAgentTools {
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
-                            20);
+                            20,
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
                     OrderSimulation.Plan plan = simulation.plan(params);
                     // 执行时用确认卡上那条路线（随机终点不重抽）
                     return new PendingActions.Proposal("模拟订单 " + params.caseId(), plan.summary(),
                             () -> simulation.run(params, plan.route()));
+                }));
+
+        list.add(new AgentTool("resume_order",
+                "续跑（写操作，需用户确认）：本系统模拟停在中途的单（停在签收 / 到达 / 开始，或中途某一步失败）接着往下走，"
+                        + "用同一个模拟任务、派单技师自己的账号，剩下的路线接着报、步骤照常触发、照片照常传。默认走到完成。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "stopAfter", enumOf("这次走到哪停：signed 签收 / arrived 到达 / started 开始 / completed 完成（默认）",
+                                "signed", "arrived", "started", "completed")), "caseId"), true,
+                args -> {
+                    OrderResume.Plan plan = resume.plan(requireStr(args, "caseId"), strArg(args, "stopAfter", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
                 }));
 
         list.add(new AgentTool("task_control",
@@ -283,6 +302,8 @@ public class RescueAgentTools {
         batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
         batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5"));
         batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
+        batchProps.put("stopAfter", enumOf("每单走到哪一步就停，取值同 simulate_order；停在中途时每位技师只能分到一单",
+                "dispatched", "signed", "arrived", "started", "completed"));
         list.add(new AgentTool("simulate_orders",
                 "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，两位技师并行；"
                         + "已调度的单只给派单技师，其余轮流分。确认后在后台跑，立刻返回批次号，用 batch_status 看进度。"
@@ -297,7 +318,8 @@ public class RescueAgentTools {
                             (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
-                            boolArg(args, "uploadPhotos", true));
+                            boolArg(args, "uploadPhotos", true),
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
                     BatchSimulation.Plan plan = batches.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(),
                             () -> batches.start(plan, AgentController.currentUser()));

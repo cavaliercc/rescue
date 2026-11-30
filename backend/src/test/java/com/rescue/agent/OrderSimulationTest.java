@@ -275,6 +275,58 @@ class OrderSimulationTest {
         assertTrue(summary.contains("个上报点，签收→完成会在约"), summary);
     }
 
+    private static OrderSimulation.Params stopAt(String tech, String stop) {
+        return new OrderSimulation.Params(CASE, tech, null, 60, 30, 5, true, true, 20, OrderSimulation.normalizeStop(stop));
+    }
+
+    @Test
+    void dispatchOnlyAssignsAndDispatchesButStartsNoSimulation() {
+        order(0, "3", false);
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+
+        OrderSimulation.Plan plan = sim.plan(stopAt("hu", "dispatched"));
+        assertTrue(plan.summary().contains("只派单 / 调度，不启动 GPS 模拟"), plan.summary());
+        verify(amap, never()).pickDestination(any(), anyDouble());
+
+        OrderSimulation.Result r = sim.run(stopAt("hu", "dispatched"));
+
+        verify(cases).agentAssign(CASE, 1057, "operator-token");
+        verify(cases).dispatchTechnician(eq(CASE), any(), eq("operator-token"));
+        verify(tasks, never()).start(any(), anyList());
+        assertEquals(null, r.taskId());
+        assertEquals("W9", r.workId());
+    }
+
+    @Test
+    void dispatchOnlyIsRefusedForAnOrderAlreadyDispatched() {
+        order(22, "3", true);
+        rescueTask("101", "W1");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(stopAt(null, "dispatched")));
+        assertTrue(e.getMessage().contains("不需要再派"));
+    }
+
+    @Test
+    void stoppingAtArrivalIsPassedToTheTaskAndExplainedOnTheCard() {
+        order(22, "3", true);
+        rescueTask("101", "W1");
+
+        OrderSimulation.Plan plan = sim.plan(stopAt(null, "arrived"));
+        assertTrue(plan.summary().contains("自动 签收→到达"), plan.summary());
+        assertTrue(plan.summary().contains("走到「技师已到达」就结束模拟"), plan.summary());
+        assertTrue(plan.summary().contains("接不了别的单"));
+
+        sim.run(stopAt(null, "arrived"), plan.route());
+
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("arrived", req.getValue().getStopAfter());
+        assertThrows(IllegalArgumentException.class, () -> OrderSimulation.normalizeStop("下班"));
+        assertEquals(null, OrderSimulation.normalizeStop("completed"));
+    }
+
     @Test
     void resampleKeepsTheFirstPointAndStepsEvenly() {
         // 经线上 0.01° ≈ 1112 m，按 500 m 步长应得 起点 + 2 个点

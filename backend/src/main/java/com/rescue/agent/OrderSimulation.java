@@ -67,8 +67,48 @@ public class OrderSimulation {
         this.companyName = companyName == null ? "" : companyName.trim();
     }
 
+    /**
+     * @param stopAfter 走到哪一步就停：dispatched 只派单调度不启动模拟；signed / arrived / started 自动技师流程走到这一步收尾；
+     *                  null / completed 走完全程
+     */
     public record Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
-                         double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur) {
+                         double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur,
+                         String stopAfter) {
+        public Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
+                      double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur) {
+            this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, estArrDur, null);
+        }
+
+        boolean dispatchOnly() {
+            return "dispatched".equals(stopAfter);
+        }
+
+        /** 走到停止点大约占全程的比例（签收 0%，到达 25%，开始 50%，与 TaskService 的触发点一致） */
+        double flowShare() {
+            String f = flowStop();
+            if (f == null || !autoTechnicianFlow) return 1.0;
+            return switch (f) { case "signed" -> 0.0; case "arrived" -> 0.25; default -> 0.5; };
+        }
+
+        /** signed / arrived / started；其它（null、completed、dispatched）返回 null */
+        String flowStop() {
+            return stopAfter != null && STOP_LABEL.containsKey(stopAfter) && !"dispatched".equals(stopAfter)
+                    && !"completed".equals(stopAfter) ? stopAfter : null;
+        }
+    }
+
+    /** 停止点 → 平台上停留的状态（给确认卡 / 结果用） */
+    static final Map<String, String> STOP_LABEL = Map.of(
+            "dispatched", "已调度（不启动模拟）", "signed", "技师已签收", "arrived", "技师已到达",
+            "started", "开始救援", "completed", "救援完成");
+
+    static String normalizeStop(String v) {
+        if (v == null || v.isBlank()) return null;
+        String s = v.trim().toLowerCase();
+        if (!STOP_LABEL.containsKey(s)) {
+            throw new IllegalArgumentException("stopAfter 只能是 dispatched / signed / arrived / started / completed，收到「" + v + "」");
+        }
+        return "completed".equals(s) ? null : s;
     }
 
     /** 技师 App 登录结果；token 只在 run 时现取（同一设备再登录会挤掉旧会话） */
@@ -101,18 +141,36 @@ public class OrderSimulation {
             } else {
                 lines.add("· 已调度给 " + tech.name() + "，不再派单/调度");
             }
+            if (params.dispatchOnly()) {
+                lines.add("· 只派单 / 调度，不启动 GPS 模拟，订单停在「已调度」，等技师签收");
+                for (String w : warnings) lines.add("⚠ " + w);
+                return String.join("\n", lines);
+            }
             if (route != null) {
                 lines.add("· 路线：" + str(order.get("rescueAddress")) + " → " + route.destAddress()
                         + (route.random() ? "（随机终点，只用于 GPS 轨迹，不回传平台）" : ""));
-                lines.add("· 驾车 " + route.km() + " km，" + route.points().size() + " 个上报点，约 "
-                        + route.minutes(params.intervalSeconds()) + " 分钟跑完");
+                int full = route.minutes(params.intervalSeconds());
+                int part = (int) Math.ceil(Math.max(1, Math.ceil(route.points().size() * params.flowShare()))
+                        * (double) params.intervalSeconds() / 60);
+                lines.add("· 驾车 " + route.km() + " km，" + route.points().size() + " 个上报点，"
+                        + (params.flowStop() == null ? "约 " + full + " 分钟跑完" : "约 " + part + " 分钟走到「" + STOP_LABEL.get(params.flowStop()) + "」"));
             } else {
                 lines.add("· 路线：" + str(order.get("rescueAddress")) + " → "
                         + (destination == null ? "随机终点（约 " + params.randomDestKm() + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress));
             }
+            String flow = params.flowStop() == null ? "签收→到达→开始→完成"
+                    : switch (params.flowStop()) {
+                        case "signed" -> "签收";
+                        case "arrived" -> "签收→到达";
+                        default -> "签收→到达→开始";
+                    };
             lines.add("· GPS 上报：" + (int) params.speedKmh() + " km/h，每 " + params.intervalSeconds() + " 秒一次"
-                    + (params.autoTechnicianFlow() ? "；自动 签收→到达→开始→完成" : "；不自动走技师流程")
+                    + (params.autoTechnicianFlow() ? "；自动 " + flow : "；不自动走技师流程")
                     + (params.autoTechnicianFlow() && params.uploadPhotos() ? "，过程中传照片" : ""));
+            if (params.flowStop() != null) {
+                lines.add("· 走到「" + STOP_LABEL.get(params.flowStop()) + "」就结束模拟，平台上订单停在这一步；"
+                        + tech.name() + " 在平台上仍挂着这单，完成或取消前接不了别的单");
+            }
             for (String w : warnings) lines.add("⚠ " + w);
             if (route != null) for (String w : route.warnings()) lines.add("⚠ " + w);
             return String.join("\n", lines);
@@ -161,7 +219,8 @@ public class OrderSimulation {
         // 自动技师流程从签收开始，>22（25 救援中 / 36 已完成 / 38 空驶 / 40 已取消 …）的单 jisSign 必然失败
         if (status < 0 || status > 22) {
             throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
-                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单");
+                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单"
+                    + (status == 36 || status == 38 || status == 40 ? "" : "；如果是本系统模拟停在中途的单，用续跑（resume_order）"));
         }
         AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
         if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");
@@ -184,6 +243,13 @@ public class OrderSimulation {
         if (!busyTech.isEmpty()) {
             throw new IllegalStateException("技师 " + tech.name() + " 正在跑 " + busyTech.get(0)
                     + "（平台规定一位技师同时只能有一个执行中任务），等它跑完或换一位技师");
+        }
+
+        if (p.dispatchOnly() && !needDispatch) {
+            throw new IllegalStateException("订单 " + caseId + " 已经调度给 " + tech.name() + " 了，不需要再派");
+        }
+        if (p.flowStop() != null && !p.autoTechnicianFlow()) {
+            throw new IllegalArgumentException("要停在「" + STOP_LABEL.get(p.flowStop()) + "」得开自动技师流程");
         }
 
         int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
@@ -211,7 +277,7 @@ public class OrderSimulation {
     /** 预检 + 路线预览（只读，会调高德）：给确认卡用 */
     public Plan plan(Params p) {
         Plan plan = check(p);
-        return plan.withRoute(previewRoute(plan));
+        return p.dispatchOnly() ? plan : plan.withRoute(previewRoute(plan));
     }
 
     /** 定终点（没有就随机）→ 规划 → 重采样；里程远低于目标或点太少时给出提示 */
@@ -324,13 +390,12 @@ public class OrderSimulation {
         String caseId = p.caseId();
         try {
             // 1. 终点 + 路线：放在动平台之前
-            RoutePreview route = preview != null ? preview : previewRoute(plan);
-            String destAddress = route.destAddress();
-            boolean randomDest = route.random();
-            List<AmapService.Point> points = route.points();
-            if (randomDest) done.add("随机终点：" + destAddress);
-            done.add("路线规划：" + route.km() + " km，" + points.size() + " 个上报点");
-            for (String w : route.warnings()) done.add("⚠ " + w);
+            RoutePreview route = p.dispatchOnly() ? null : preview != null ? preview : previewRoute(plan);
+            if (route != null) {
+                if (route.random()) done.add("随机终点：" + route.destAddress());
+                done.add("路线规划：" + route.km() + " km，" + route.points().size() + " 个上报点");
+                for (String w : route.warnings()) done.add("⚠ " + w);
+            }
 
             // 2. 技师现登录（token 要最新的）
             Tech tech = login(plan.tech().key());
@@ -360,9 +425,18 @@ public class OrderSimulation {
                 Map<String, Object> t = firstRescueTask(caseId);
                 if (t != null) workId = workIdOf(t);
             }
+            if (p.dispatchOnly()) {
+                done.add("按要求停在「已调度」，没有启动模拟" + (workId.isBlank() ? "" : "（救援任务号 " + workId + "）"));
+                return new Result(null, workId, tech.name(), 0, 0, 0, false, false, false, done);
+            }
+            String destAddress = route.destAddress();
+            boolean randomDest = route.random();
+            List<AmapService.Point> points = route.points();
             boolean autoFlow = p.autoTechnicianFlow() && !workId.isBlank();
             boolean photos = p.uploadPhotos() && autoFlow;
-            if (p.autoTechnicianFlow() && !autoFlow) done.add("没取到救援任务号，自动技师流程和传照片已关闭");
+            if (p.autoTechnicianFlow() && !autoFlow) {
+                done.add("没取到救援任务号，自动技师流程和传照片已关闭" + (p.flowStop() == null ? "" : "，不会自动走到「" + STOP_LABEL.get(p.flowStop()) + "」"));
+            }
 
             // 5. 启动 GPS 任务
             TaskStartRequest req = new TaskStartRequest();
@@ -383,12 +457,16 @@ public class OrderSimulation {
             req.setRescueType(intOrNull(plan.order().get("rescueType")));
             req.setRescueCategoryName(str(plan.order().get("rescueCategoryName")));
             req.setReportEnabled(false);
+            req.setStopAfter(autoFlow ? p.flowStop() : null);
             List<TaskService.RoutePoint> rp = new ArrayList<>();
             for (AmapService.Point pt : points) rp.add(new TaskService.RoutePoint(pt.lon(), pt.lat()));
             TaskService.StartResult started = taskService.start(req, rp);
-            done.add("已启动模拟任务 " + started.getTaskId() + "（终点：" + destAddress + "）");
+            done.add("已启动模拟任务 " + started.getTaskId() + "（终点：" + destAddress + "）"
+                    + (autoFlow && p.flowStop() != null ? "，走到「" + STOP_LABEL.get(p.flowStop()) + "」就结束" : ""));
 
-            int minutes = (int) Math.ceil(points.size() * (double) p.intervalSeconds() / 60);
+            // 停在中途时预计时长按那一步的进度算
+            double share = autoFlow ? p.flowShare() : 1.0;
+            int minutes = (int) Math.ceil(Math.max(1, Math.ceil(points.size() * share)) * (double) p.intervalSeconds() / 60);
             return new Result(started.getTaskId(), workId, tech.name(), points.size(),
                     route.km(), minutes, randomDest, autoFlow, photos, done);
         } catch (RuntimeException e) {

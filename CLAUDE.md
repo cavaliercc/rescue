@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -295,6 +295,21 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   `agent.create.case-from-org-id` ← `AGENT_CASE_FROM_ORG_ID`（1069）；故障描述按项目给默认（`defaultDesc`）。
   随机车主 / 车牌表和救援项目字典在 `OrderMock`，是 `utils/mock.ts` / `constants/rescue.ts` 的照抄，两边改动要同步。
   「建完再模拟」靠确认后的「【已执行】…订单号」随历史回传，模型下一轮再对单号调 `simulate_order`。
+- **停止点 `stopAfter`**（`simulate_order` / `simulate_orders` 参数）：`dispatched` 只派单 + 调度、不启动模拟（已调度的单拒）；
+  `signed` / `arrived` / `started` 让自动技师流程走到那一步（且该步照片传完）就把任务收成 completed，后面的 jis* 不点；
+  不传 / `completed` 走完全程。存在 `rescue_task.stop_after`（`TaskService.init` 启动时 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`，
+  老库不用手工迁移；`/api/task/start` 也收 `stopAfter`），重启恢复照样生效。⚠️ 停在中途后**技师在平台上一直挂着这单**
+  （一人同时只能一个执行中任务），所以批量带中途停止点时每位技师只能分一单；之后用 `resume_order` 续跑。
+- **`resume_order`**（`OrderResume` + `TaskService.latestFlow` / `continueFlow`）：停在中途（停止点或某个 jis* 失败）的单接着走。
+  **不新建任务**，而是让这单最近一次的模拟任务原地复活：同一个 taskId、日志接着记、`stop_after` 换成新的（默认走到完成）、
+  状态改回 running 后走 `restoreTask` 重新调度——剩下的点照常上报，步骤照常按 25/50/100% 和照片闸门触发；
+  路线已用完就每一拍推一步（`reportTick` 的 idx ≥ size 分支）；还没签收的先补签收。预检：平台 36/38/40 拒、
+  本系统没记录拒、还在跑 / 暂停中拒（暂停用 task_control）、H5 通道拒、没开自动技师流程拒、技师不是 hu/chen 拒、
+  技师手上有别的活跃任务拒、停止点不在当前步骤之后拒。执行时技师**现登录**换新 token 再 `continueFlow`（停下期间旧 token 可能被挤掉）。
+  `simulate_order` 拒 >22 的单时会提示改用续跑。
+  **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台，全程经对话 + 确认接口）：建单 2611302700008（南京搭电）→
+  「派给胡伟，执行到已到达」（自动匹配车 879，4.5 km / 10 点）→ 签收、到达、到场照 3/3 后在第 4 点收尾，**平台 25 救援中** →
+  「接着跑完」→ 同一任务从第 5 点接着报，开始 + 施救照 5/5 + 完成，平台 36 已完成。
 - **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
   每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
   两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
@@ -354,7 +369,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 | `10` | 已派单，等待救援 |
 | `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
 | `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
-| `25` | 救援中（2026-11-29 在订单列表里看到） |
+| `25` | 救援中（2026-11-29 在订单列表里看到；2026-11-30 实测技师签收 + 到达后就是 25） |
 | `36` | 已完成 |
 | `38` | 空驶（2026-11-29 在订单列表里看到） |
 | `40` | 已取消 |
