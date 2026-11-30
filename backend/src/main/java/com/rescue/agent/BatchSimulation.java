@@ -41,6 +41,8 @@ public class BatchSimulation {
 
     private final OrderSimulation sim;
     private final TaskService taskService;
+    /** 技师在平台上被别的单占着就不分给他；单测里可以是 null（不查） */
+    private final TechBusy techBusy;
     private final long pollMs;
     private final long taskTimeoutMs;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
@@ -52,13 +54,18 @@ public class BatchSimulation {
     private final Map<String, Batch> batches = new ConcurrentHashMap<>();
 
     @Autowired
-    public BatchSimulation(OrderSimulation sim, TaskService taskService) {
-        this(sim, taskService, DEFAULT_POLL_MS, DEFAULT_TASK_TIMEOUT_MS);
+    public BatchSimulation(OrderSimulation sim, TaskService taskService, TechBusy techBusy) {
+        this(sim, taskService, techBusy, DEFAULT_POLL_MS, DEFAULT_TASK_TIMEOUT_MS);
     }
 
     BatchSimulation(OrderSimulation sim, TaskService taskService, long pollMs, long taskTimeoutMs) {
+        this(sim, taskService, null, pollMs, taskTimeoutMs);
+    }
+
+    BatchSimulation(OrderSimulation sim, TaskService taskService, TechBusy techBusy, long pollMs, long taskTimeoutMs) {
         this.sim = sim;
         this.taskService = taskService;
+        this.techBusy = techBusy;
         this.pollMs = pollMs;
         this.taskTimeoutMs = taskTimeoutMs;
     }
@@ -181,11 +188,25 @@ public class BatchSimulation {
             throw new IllegalStateException("有 " + errors.size() + " 单不能模拟，去掉后再试：\n" + String.join("\n", errors));
         }
 
-        // 已调度的单绑定派单技师；其余按队列长度轮流分
-        Map<String, Integer> load = new LinkedHashMap<>();
-        for (String t : techs) load.put(t, 0);
-        List<PlannedItem> items = new ArrayList<>();
+        // 技师在平台上被这批以外的单占着（本系统可能查不到）：签收必然失败，不分给他
         List<String> warnings = new ArrayList<>();
+        Map<String, TechBusy.Holding> platformBusy = new LinkedHashMap<>();
+        if (techBusy != null && p.autoTechnicianFlow() && !"dispatched".equals(p.stopAfter())) {
+            for (String t : techs) {
+                techBusy.blockingFor(sim.techOf(t).jisId(), 14).stream()
+                        .filter(h -> !ids.contains(h.caseId())).findFirst()
+                        .ifPresent(h -> platformBusy.put(t, h));
+            }
+        }
+        for (Map.Entry<String, TechBusy.Holding> e : platformBusy.entrySet()) {
+            warnings.add(sim.techOf(e.getKey()).name() + " 在平台上被 " + e.getValue().caseId() + "（任务" + e.getValue().taskStatusName()
+                    + "）占着，这批不分给他");
+        }
+
+        // 已调度的单绑定派单技师；其余按队列长度轮流分（只分给平台上空着的技师）
+        Map<String, Integer> load = new LinkedHashMap<>();
+        for (String t : techs) if (!platformBusy.containsKey(t)) load.put(t, 0);
+        List<PlannedItem> items = new ArrayList<>();
         List<OrderSimulation.Plan> free = new ArrayList<>();
         for (OrderSimulation.Plan c : checks) {
             if (!c.needDispatch()) {
@@ -194,11 +215,19 @@ public class BatchSimulation {
                     throw new IllegalStateException("订单 " + c.params().caseId() + " 已调度给 " + c.tech().name()
                             + "，但这批只用 " + techs + "，把他加上或去掉这单");
                 }
+                if (platformBusy.containsKey(key)) {
+                    throw new IllegalStateException("订单 " + c.params().caseId() + " 已调度给 " + c.tech().name() + "，但他在平台上被 "
+                            + platformBusy.get(key).caseId() + " 占着，签收不了；先处理那单（撤回 / 空驶）或去掉这单");
+                }
                 load.merge(key, 1, Integer::sum);
                 items.add(new PlannedItem(c.params().caseId(), key, c.tech().name(), true, noteOf(c)));
             } else {
                 free.add(c);
             }
+        }
+        if (!free.isEmpty() && load.isEmpty()) {
+            throw new IllegalStateException("这批能用的技师在平台上都被别的单占着：" + String.join("；", warnings)
+                    + "。先处理那些单（撤回 / 空驶），用 tech_busy 可以看详情");
         }
         for (OrderSimulation.Plan c : free) {
             String key = load.entrySet().stream().min(Map.Entry.comparingByValue()).orElseThrow().getKey();

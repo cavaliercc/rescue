@@ -22,7 +22,7 @@ import java.util.Set;
  * 平台没有「按技师查任务」的接口，只能按报案日期扫订单：在途的单（caseStatus 20/22/25/30）逐个查救援任务，
  * 看 {@code dispatchJisId}。救援任务状态（实测）：22 已调度 / 30 已签收 / 32 已到达 / 38 空驶 / 40 已取消 / 44 已结束；
  * <b>≥30 且不是 38/40/44 的算「执行中」</b>（会挡签收），22 只算「已派未签收」（不挡，但这单也是他的）。
- * 一次扫描要十几秒（近 14 天约 250 单 + 几十次任务查询），结果缓存 60 秒。
+ * 在途单的任务查询 6 路并发（串行时一次要十几秒），结果缓存 60 秒；单单模拟预览时和路线规划同时跑（{@link #prefetch}）。
  */
 @Slf4j
 @Component
@@ -37,6 +37,11 @@ public class TechBusy {
     private final OrderSimulation sim;
     private final TaskService taskService;
     private volatile Scan cache;
+    private final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(6, r -> {
+        Thread t = new Thread(r, "tech-busy-scan");
+        t.setDaemon(true);
+        return t;
+    });
 
     @Autowired
     public TechBusy(ExternalOrderController orders, OrderSimulation sim, TaskService taskService) {
@@ -103,6 +108,17 @@ public class TechBusy {
         return out;
     }
 
+    /** 提前在后台开始扫描（预览时和路线规划并行），之后的 {@link #blockingFor} 直接用缓存 */
+    public java.util.concurrent.CompletableFuture<Void> prefetch(int days) {
+        return java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                scan(days);
+            } catch (RuntimeException e) {
+                log.warn("[agent] 预扫描技师占用失败: {}", e.getMessage());
+            }
+        });
+    }
+
     /** 某位技师是否被平台上的单占着（给模拟预检用）；查询失败返回空，不挡流程 */
     public List<Holding> blockingFor(String jisId, int days) {
         try {
@@ -118,7 +134,8 @@ public class TechBusy {
         if (c != null && c.days() >= days && System.currentTimeMillis() - c.at() < CACHE_MS) return c;
         LocalDate today = PlatformTime.now().toLocalDate();
         int scanned = 0;
-        Map<String, List<Holding>> byJis = new LinkedHashMap<>();
+        Map<String, List<Holding>> byJis = new java.util.concurrent.ConcurrentHashMap<>();
+        List<java.util.concurrent.Future<?>> jobs = new ArrayList<>();
         for (int start = 0; start < MAX_ORDERS; start += PAGE) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("beginDate", today.minusDays(days - 1L).toString());
@@ -132,18 +149,28 @@ public class TechBusy {
             for (Object r : rows) {
                 if (!(r instanceof Map<?, ?> o) || !IN_FLIGHT.contains(String.valueOf(o.get("caseStatus")))) continue;
                 String caseId = String.valueOf(o.get("caseId"));
-                for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
-                    if (!(t instanceof Map<?, ?> m) || m.get("dispatchJisId") == null) continue;
-                    Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
-                    int s = st == null ? 0 : st;
-                    if (s == 38 || s == 40 || s == 44) continue;
-                    byJis.computeIfAbsent(String.valueOf(m.get("dispatchJisId")), k -> new ArrayList<>()).add(new Holding(
-                            caseId, OrderSimulation.str(o.get("caseStatusName")), OrderSimulation.str(o.get("rescueCategoryName")),
-                            OrderSimulation.str(m.get("taskId")), s, taskStatusName(s), blocking(s),
-                            OrderSimulation.str(m.get("jisSignTime")), taskService.activeTaskIds(caseId, null)));
-                }
+                jobs.add(pool.submit(() -> {
+                    for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
+                        if (!(t instanceof Map<?, ?> m) || m.get("dispatchJisId") == null) continue;
+                        Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
+                        int s = st == null ? 0 : st;
+                        if (s == 38 || s == 40 || s == 44) continue;
+                        byJis.computeIfAbsent(String.valueOf(m.get("dispatchJisId")),
+                                k -> java.util.Collections.synchronizedList(new ArrayList<>())).add(new Holding(
+                                caseId, OrderSimulation.str(o.get("caseStatusName")), OrderSimulation.str(o.get("rescueCategoryName")),
+                                OrderSimulation.str(m.get("taskId")), s, taskStatusName(s), blocking(s),
+                                OrderSimulation.str(m.get("jisSignTime")), taskService.activeTaskIds(caseId, null)));
+                    }
+                }));
             }
             if (rows.size() < PAGE) break;
+        }
+        for (java.util.concurrent.Future<?> j : jobs) {
+            try {
+                j.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception e) {
+                throw new IllegalStateException("查救援任务失败：" + e.getMessage(), e);
+            }
         }
         Scan fresh = new Scan(days, System.currentTimeMillis(), scanned, byJis);
         cache = fresh;
