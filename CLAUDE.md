@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (only a few: ExternalCallerTest, ExternalOrderControllerCaseListTest, ExternalRetCodeTest)
+mvn test                              # Run all tests (~76; most cover com.rescue.agent and TaskService stop/resume)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `cancel_task` `empty_run` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -310,6 +310,22 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台，全程经对话 + 确认接口）：建单 2611302700008（南京搭电）→
   「派给胡伟，执行到已到达」（自动匹配车 879，4.5 km / 10 点）→ 签收、到达、到场照 3/3 后在第 4 点收尾，**平台 25 救援中** →
   「接着跑完」→ 同一任务从第 5 点接着报，开始 + 施救照 5/5 + 完成，平台 36 已完成。
+- **`cancel_task` / `empty_run`**（`OrderClosing`）：不想跑完的单把技师放出来。语义照平台前端 v3.0，都用坐席令牌：
+  - **取消救援任务** = `rescue-info.vue` 任务行「取消任务」**`POST rms/taskCancel {caseId, taskId}`**：任务变 40、技师撤回，
+    **订单回到 20 供应商已签收**，之后能重新派技师 / 重新模拟（2611302700011 实测）。**到达后不行**：平台回
+    `[已到达->已取消：错误的操作流程]`，所以救援任务状态 ≥ 32 时预检直接拒、让用 `empty_run`。
+  - **技师空驶** = `intervene-modal.vue` 客服介入 **`POST rms/jisEmptyDriver`**（`caseId` + `taskId`=救援任务号 +
+    `jsStatue:"jisEmptyDriver"` + `handleReason`（字符串，字典 `EMPTY_DRIVER_REASON`，默认「1 用户取消」）+ `remark` + `dataTransMethod:0`）：
+    订单变 **38 空驶**、这单结束（2611302700010 / 011 在 25 救援中实测）。
+  - **整单取消做不了**：代理商 `rms/agentStaffCancel` 回「该订单无投诉，您没有取消该订单的权限」，供应商（1057 账号）
+    `rms/supplierCancel` 回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单。用户说「取消订单」时模型先说明，再按状态建议撤回或空驶。
+  - **救援任务状态**（`queryRescueTaskListByCaseId` 的 `list[].taskStatus`，任务号在 `taskId` 字段）：22 已调度 / 30 已签收 / 32 已到达 /
+    38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
+    拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
+  - 两者执行前重新预检（任务号变了就拒）、成功后停掉本系统这单还在跑的模拟任务并回查平台状态；平台拒绝就抛、不停本地任务。
+- **签收失败立刻停**：`simulate_order` 启动后若自动流程的签收没成（典型是平台回「技师已经有执行中的任务」——技师在平台上还挂着别的单，
+  本系统查不到），马上停掉任务并把平台原话报给用户，不再空跑 GPS。`TaskService` 记下每个 jis* 最近一次的失败原因（`flowError`，只在内存），
+  任务状态和进度卡都会显示。
 - **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
   每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
   两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
@@ -348,7 +364,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   调度胡伟 + 自动匹配车 879 → jisSign / jisArrive / jisStart / jisComplete 全部一次成功，到场照 3/3、施救照 5/5，
   平台 36 已完成。⚠️ 随机终点只跑出 3 个上报点（目标 5 km，实际约 1 km——起点在钟山风景区，几个方向都规划不出像样的路，
   `pickDestination` 退而取最接近的那个），四步在 1.5 分钟内走完；平台照收，但轨迹不像真实救援。
-  已修：后端 `pickDestination` 一个方向缩放到头仍不在 ±15% 内就换方向，最多 `DEST_ROUNDS`=3 个方向（前端 `utils/amap.ts` 还是单方向）；
+  已修：`pickDestination` 一个方向缩放到头仍不在 ±15% 内就换方向，最多 `DEST_ROUNDS`=3 个方向（后端 `AmapService` 与前端 `utils/amap.ts` 同一算法，前端版同一起点实测 5 次 5.1~5.6 km）；
   同一起点重测 5 次全部 4.6~5.7 km / 10~12 个点，预览耗时 4~8 s。另外**路线挪到了预检**：确认卡写真实里程 / 上报点数 / 预计分钟，
   里程不到目标一半或少于 6 个点时加 ⚠；`run(params, plan.route())` 原样用确认卡那条（随机终点不重抽，所见即所得）。
   `create_orders`（2026-11-30，grok-4.7 + 真实高德 + 真实平台）：南京 2 单搭电 / 苏州 1 单拖车 10 km（实际 9.7 km）/
@@ -405,7 +421,8 @@ Per row:
 2. **目的地** — target km = `里程` × (1 ± `里程浮动`). Starts from a straight-line offset of
    `target / 1.3` on a random bearing, then calls driving-route planning and rescales until the actual
    driving distance is within ±15% of target (max 4 tries, keeps the closest; a bearing with no drivable
-   route is rotated away). The displayed 里程 is the **driving** distance, not straight-line.
+   route is rotated away; a bearing that stays far off after 4 tries is abandoned for another one, up to 3 bearings).
+   The displayed 里程 is the **driving** distance, not straight-line.
 3. **车主信息** — `随机车主信息` on (default) gives each row its own random plate/name/phone; the plate prefix comes
    from `utils/mock.ts`'s city table (苏A/浙B/…, fallback 省简称+A) and stays editable. Off = fixed form values.
 

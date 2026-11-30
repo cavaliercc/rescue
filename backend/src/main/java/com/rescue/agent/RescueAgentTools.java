@@ -51,6 +51,7 @@ public class RescueAgentTools {
     private final ReportFiling reportFiling;
     private final ActionLog actionLog;
     private final OrderResume resume;
+    private final OrderClosing closing;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -65,6 +66,7 @@ public class RescueAgentTools {
                             ReportFiling reportFiling,
                             ActionLog actionLog,
                             OrderResume resume,
+                            OrderClosing closing,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -78,6 +80,7 @@ public class RescueAgentTools {
         this.reportFiling = reportFiling;
         this.actionLog = actionLog;
         this.resume = resume;
+        this.closing = closing;
         this.mapper = mapper;
     }
 
@@ -126,7 +129,7 @@ public class RescueAgentTools {
                         "page", integer("页码，从 1 开始，默认 1"),
                         "pageSize", integer("每页条数，默认 20，最多 50"))), false,
                 args -> {
-                    String today = LocalDate.now().toString();
+                    String today = com.rescue.util.PlatformTime.now().toLocalDate().toString();
                     int page = Math.max(1, intArg(args, "page", 1));
                     int size = Math.min(50, Math.max(1, intArg(args, "pageSize", 20)));
                     Map<String, Object> body = new LinkedHashMap<>();
@@ -252,6 +255,31 @@ public class RescueAgentTools {
                 args -> {
                     OrderResume.Plan plan = resume.plan(requireStr(args, "caseId"), strArg(args, "stopAfter", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
+                }));
+
+        list.add(new AgentTool("cancel_task",
+                "取消救援任务（写操作，需用户确认）：技师到达之前把已派的技师撤回，订单本身不取消、回到「供应商已签收」，之后可重新派技师 / 重新模拟。"
+                        + "技师已到达后平台不让撤回，只能 empty_run。"
+                        + "用来放出被一张单占着的技师。整单取消平台不让我们的账号做。会顺手停掉本系统这单还在跑的模拟任务。",
+                schema(Map.of("caseId", str("订单号")), "caseId"), true,
+                args -> {
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_TASK, requireStr(args, "caseId"), null, null);
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
+                }));
+
+        list.add(new AgentTool("empty_run",
+                "技师空驶（写操作，需用户确认）：客服介入把已调度 / 救援中的单标成技师空驶（平台「客服介入 → 空驶」），技师就此结束这单。"
+                        + "会顺手停掉本系统这单还在跑的模拟任务。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "reason", str("空驶原因编号或名称：1 用户取消（默认），2 用户离开，4 联系不上车主，6 车辆信息不符，7 事故车辆，"
+                                + "8 被救援车辆在限行路段，9 搭电后车辆启动但无法行驶，10 无施救空间，11 救援不成功，"
+                                + "12 工具不充分，13 搭电设备电量不足，5 其他"),
+                        "remark", str("备注，不给自动写一句")), "caseId"), true,
+                args -> {
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.EMPTY, requireStr(args, "caseId"),
+                            strArg(args, "reason", null), strArg(args, "remark", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
 
         list.add(new AgentTool("task_control",

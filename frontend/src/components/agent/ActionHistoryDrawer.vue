@@ -68,7 +68,7 @@ defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; authLost: [] }>()
 
 const TOOL_LABEL: Record<string, string> = {
-  create_orders: '建单', simulate_order: '模拟', simulate_orders: '批量模拟', resume_order: '续跑', submit_report: '报备', task_control: '任务控制',
+  create_orders: '建单', simulate_order: '模拟', simulate_orders: '批量模拟', resume_order: '续跑', cancel_task: '撤回技师', empty_run: '空驶', submit_report: '报备', task_control: '任务控制',
 }
 const STATUS_LABEL: Record<string, string> = {
   done: '已执行', failed: '执行失败', cancelled: '已取消', expired: '已过期', pending: '待确认',

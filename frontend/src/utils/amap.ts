@@ -251,42 +251,53 @@ const MILEAGE_TOLERANCE = 0.15
 const AMAP_GAP_MS = 120
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** 随机终点最多换几个方向（每个方向最多 4 次规划），与后端 AmapService.DEST_ROUNDS 一致 */
+const DEST_ROUNDS = 3
+
 /**
  * 从起点按目标里程反推一个目的地，用驾车路径规划校正到 ±15% 以内，返回点、实际驾车里程和逆地理结果。
  * 多订单发起的 pickDestination 与 H5 模拟给无目的地的单（搭电/换胎等）造随机终点都共用它。
+ * 一个方向缩放到头仍差得远（起点在景区 / 湖边 / 路网稀疏，实测钟山风景区 5 km 只找到 1 km），换个方向重来，
+ * 最多 DEST_ROUNDS 个方向，取全程最接近目标的——与后端 AmapService.pickDestination 同一算法。
  */
 export async function pickDestination(
   origin: { lon: string; lat: string },
   targetKm: number,
 ): Promise<{ point: { lon: string; lat: string }; km: number; geo: RegeoResult }> {
-  let straightMeters = (targetKm * 1000) / ROAD_FACTOR
   let bearing = Math.random() * 360
   let best: { point: { lon: string; lat: string }; km: number } | null = null
+  const close = (km: number) => km > 0 && Math.abs(km - targetKm) / targetKm <= MILEAGE_TOLERANCE
 
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const candidate = offsetPoint(origin.lon, origin.lat, straightMeters, bearing)
-    let actualKm: number
-    try {
-      const route = await planDrivingRoute(origin, candidate)
-      actualKm = route.distance / 1000
-    } catch {
-      // 该方向无可行驾车路线（跨江、越界等），换个方位角再试
-      bearing = (bearing + 90 + Math.random() * 90) % 360
+  for (let round = 0; round < DEST_ROUNDS; round++) {
+    let straightMeters = (targetKm * 1000) / ROAD_FACTOR
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const candidate = offsetPoint(origin.lon, origin.lat, straightMeters, bearing)
+      let actualKm: number
+      try {
+        const route = await planDrivingRoute(origin, candidate)
+        actualKm = route.distance / 1000
+      } catch {
+        // 该方向无可行驾车路线（跨江、越界等），换个方位角再试
+        bearing = (bearing + 90 + Math.random() * 90) % 360
+        await sleep(AMAP_GAP_MS)
+        continue
+      }
       await sleep(AMAP_GAP_MS)
-      continue
-    }
-    await sleep(AMAP_GAP_MS)
 
-    if (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm)) {
-      best = { point: candidate, km: actualKm }
-    }
-    if (Math.abs(actualKm - targetKm) / targetKm <= MILEAGE_TOLERANCE) break
+      if (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm)) {
+        best = { point: candidate, km: actualKm }
+      }
+      if (close(actualKm)) break
 
-    const ratio = Math.min(Math.max(targetKm / actualKm, 0.3), 3)
-    straightMeters = Math.max(300, straightMeters * ratio)
+      const ratio = actualKm > 0 ? Math.min(Math.max(targetKm / actualKm, 0.3), 3) : 2
+      // 直线放到目标的 3 倍还不够，这个方向没救了
+      straightMeters = Math.min(targetKm * 3000, Math.max(300, straightMeters * ratio))
+    }
+    if (best && close(best.km)) break
+    bearing = (bearing + 100 + Math.random() * 160) % 360
   }
 
-  if (!best) throw new Error('目的地生成失败：该起点四个方向都规划不出驾车路线')
+  if (!best) throw new Error('目的地生成失败：该起点几个方向都规划不出驾车路线')
 
   const geo = await regeoPoint(best.point.lon, best.point.lat)
   await sleep(AMAP_GAP_MS)

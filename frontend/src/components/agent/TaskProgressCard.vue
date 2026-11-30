@@ -23,6 +23,7 @@
         <span v-if="!finished && status.remainingTime">剩余约 {{ formatLeft(status.remainingTime) }}</span>
         <span v-if="status.photoMessage" class="tp-photo">{{ status.photoMessage }}</span>
       </div>
+      <div v-if="status.flowError" class="tp-error">技师步骤失败：{{ status.flowError }}</div>
       <div v-if="status.lastReportSuccess === false && status.lastReportMsg" class="tp-error">
         最近一次上报失败：{{ status.lastReportMsg }}
       </div>
