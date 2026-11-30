@@ -29,6 +29,8 @@ public class RescueTask {
     private Boolean arrived;
     private Boolean started;
     private Boolean completed;
+    /** 自动技师流程走到哪一步就收尾：signed / arrived / started；空 = 走到完成（rescue_task.stop_after，启动时自动加列） */
+    private String stopAfter;
     
     private String jisId;
     private String jisName;

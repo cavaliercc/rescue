@@ -71,6 +71,7 @@ export interface BatchItem {
   started?: boolean
   completed?: boolean
   photoMessage?: string
+  stopAfter?: string | null
 }
 
 export interface BatchStatus {

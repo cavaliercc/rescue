@@ -50,6 +50,8 @@ public class AgentService {
             - 用户没说用哪位技师时不要追问，simulate_order 会自动挑空闲的；没说速度、间隔等参数就用默认值。
             - 建单用 create_orders（写操作，同样先预览再确认）。没说项目就默认拖车、没说条数就 1 单、没说来源机构就用默认来源，
               这些都会写在确认说明里，不要追问。一次最多 10 单，多了就分几次。
+            - 用户要「只派单 / 派给某技师，先别跑」时 simulate_order 带 stopAfter=dispatched；要「执行到签收 / 到达 / 开始」时带
+              stopAfter=signed / arrived / started（订单会停在那一步，技师在平台上一直挂着这单，记得在回复里提醒）。不说就走完全程。
             - 一单用 simulate_order；两单及以上用 simulate_orders 一次批量（后台按技师排队跑，不用一单单问）。
               用户要「建完再模拟」时：先只调 create_orders；等对话里出现「【已执行】」并带回订单号后，再把这些订单号交给 simulate_orders。
             - 批量确认后在后台跑，问进度用 batch_status；要停止批量，告诉用户点进度卡上的「停止批量」（不再启动后面的单，在跑的照常跑完）。

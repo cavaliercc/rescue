@@ -65,7 +65,12 @@ public class BatchSimulation {
 
     /** 每单共用的模拟参数（技师由批量分配，不在这里） */
     public record Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
-                         int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos) {
+                         int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos,
+                         String stopAfter) {
+        public Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
+                      int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos) {
+            this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, null);
+        }
     }
 
     /** 预览里的一单：分给哪位技师、是不是因为已调度而绑定 */
@@ -94,6 +99,10 @@ public class BatchSimulation {
                     + params.intervalSeconds() + " 秒一次"
                     + (params.autoTechnicianFlow() ? "，自动 签收→到达→开始→完成" : "，不自动走技师流程")
                     + (params.autoTechnicianFlow() && params.uploadPhotos() ? "，过程中传照片" : ""));
+            if (params.stopAfter() != null) {
+                lines.add("· 每单只走到「" + OrderSimulation.STOP_LABEL.get(params.stopAfter()) + "」"
+                        + ("dispatched".equals(params.stopAfter()) ? "，不启动模拟" : "就结束，订单停在这一步，技师在平台上仍挂着这单"));
+            }
             lines.add("· 确认后在后台跑，可以随时「停止批量」（不再启动后面的单，在跑的照常跑完）");
             for (String w : warnings) lines.add("⚠ " + w);
             return String.join("\n", lines);
@@ -204,8 +213,17 @@ public class BatchSimulation {
                 warnings.add(sim.techOf(key).name() + " 手上还有任务在跑，他的第一单会等那个任务跑完再启动");
             }
         }
+        // 停在中途（签收 / 到达 / 开始）时技师在平台上一直挂着这单，他的下一单 jisSign 必然失败；只派单不占技师
+        if (p.stopAfter() != null && !"dispatched".equals(p.stopAfter())) {
+            for (Map.Entry<String, Integer> e : load.entrySet()) {
+                if (e.getValue() > 1) {
+                    throw new IllegalStateException("停在「" + OrderSimulation.STOP_LABEL.get(p.stopAfter()) + "」时技师在平台上会一直挂着这单，"
+                            + "每位技师只能分一单；这批 " + sim.techOf(e.getKey()).name() + " 分到了 " + e.getValue() + " 单，减少单数或走完全程");
+                }
+            }
+        }
         return new Plan(new Params(ids, techs, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(), p.randomDestKm(),
-                p.autoTechnicianFlow(), p.uploadPhotos()), List.copyOf(items), warnings);
+                p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter()), List.copyOf(items), warnings);
     }
 
     private static String noteOf(OrderSimulation.Plan c) {
@@ -214,7 +232,7 @@ public class BatchSimulation {
 
     private static OrderSimulation.Params singleParams(Params p, String caseId, String tech) {
         return new OrderSimulation.Params(caseId, tech, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(),
-                p.randomDestKm(), p.autoTechnicianFlow(), p.uploadPhotos(), 20);
+                p.randomDestKm(), p.autoTechnicianFlow(), p.uploadPhotos(), 20, p.stopAfter());
     }
 
     // ── 执行 ────────────────────────────────────────────────────
@@ -277,6 +295,12 @@ public class BatchSimulation {
             it.state = ItemState.STARTING;
             it.message = "派单 / 调度 / 规划路线…";
             OrderSimulation.Result r = sim.run(singleParams(batch.params, it.caseId, it.techKey));
+            if (r.taskId() == null) {
+                // 只派单调度：没有模拟任务，派完就算这单完成
+                it.state = ItemState.DONE;
+                it.message = "已调度给 " + it.techName + "，没有启动模拟";
+                return;
+            }
             it.taskId = r.taskId();
             it.state = ItemState.RUNNING;
             it.message = r.routeKm() + " km，" + r.totalPoints() + " 个上报点，约 " + r.estimatedMinutes() + " 分钟";
@@ -289,9 +313,16 @@ public class BatchSimulation {
                 return;
             }
             TaskService.TaskStatus st = taskService.getStatus(taskId);
-            boolean ok = "completed".equals(String.valueOf(st.getState())) && (!st.isAutoTechnicianFlow() || st.isCompleted());
+            boolean reached = st.getStopAfter() == null ? st.isCompleted() : switch (st.getStopAfter()) {
+                case "signed" -> st.isSigned();
+                case "arrived" -> st.isArrived();
+                default -> st.isStarted();
+            };
+            boolean ok = "completed".equals(String.valueOf(st.getState())) && (!st.isAutoTechnicianFlow() || reached);
+            String goal = st.getStopAfter() == null ? "完成" : OrderSimulation.STOP_LABEL.get(st.getStopAfter());
             it.state = ok ? ItemState.DONE : ItemState.FAILED;
-            it.message = ok ? "已跑完" : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「完成」，看任务日志");
+            it.message = ok ? (st.getStopAfter() == null ? "已跑完" : "已停在「" + goal + "」")
+                    : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「" + goal + "」，看任务日志");
         } catch (RuntimeException e) {
             it.state = ItemState.FAILED;
             it.message = e.getMessage();
@@ -364,6 +395,7 @@ public class BatchSimulation {
                     row.put("started", st.isStarted());
                     row.put("completed", st.isCompleted());
                     row.put("photoMessage", st.getPhotoMessage());
+                    row.put("stopAfter", st.getStopAfter());
                 } catch (RuntimeException ignored) {
                     // 任务记录没了：只回批次自己的状态
                 }

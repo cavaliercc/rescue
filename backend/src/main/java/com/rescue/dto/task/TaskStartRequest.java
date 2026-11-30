@@ -36,6 +36,8 @@ public class TaskStartRequest {
 
     private Boolean autoTechnicianFlow;
     private Boolean uploadPhotos;
+    /** 自动技师流程停在哪一步：signed / arrived / started；空或 completed = 走到完成 */
+    private String stopAfter;
 
     // 订单信息（模拟报备匹配场景 / 渲染报备客户模板用）
     private Integer rescueType;

@@ -295,6 +295,12 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   `agent.create.case-from-org-id` ← `AGENT_CASE_FROM_ORG_ID`（1069）；故障描述按项目给默认（`defaultDesc`）。
   随机车主 / 车牌表和救援项目字典在 `OrderMock`，是 `utils/mock.ts` / `constants/rescue.ts` 的照抄，两边改动要同步。
   「建完再模拟」靠确认后的「【已执行】…订单号」随历史回传，模型下一轮再对单号调 `simulate_order`。
+- **停止点 `stopAfter`**（`simulate_order` / `simulate_orders` 参数）：`dispatched` 只派单 + 调度、不启动模拟（已调度的单拒）；
+  `signed` / `arrived` / `started` 让自动技师流程走到那一步（且该步照片传完）就把任务收成 completed，后面的 jis* 不点；
+  不传 / `completed` 走完全程。存在 `rescue_task.stop_after`（`TaskService.init` 启动时 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`，
+  老库不用手工迁移；`/api/task/start` 也收 `stopAfter`），重启恢复照样生效。⚠️ 停在中途后**技师在平台上一直挂着这单**
+  （一人同时只能一个执行中任务），所以批量带中途停止点时每位技师只能分一单；这单之后怎么继续（接着走完 / 取消）还没做，
+  而 `simulate_order` 只收 caseStatus ≤ 22 的单，续跑不了。
 - **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
   每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
   两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；

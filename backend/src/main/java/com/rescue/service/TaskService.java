@@ -70,6 +70,8 @@ public class TaskService {
         /** 救援过程中按步骤传照片：是否开启 + 当前进度说明（只在内存里，重启后为空） */
         private boolean uploadPhotos;
         private String photoMessage;
+        /** 自动技师流程的停止点（signed / arrived / started），空 = 走到完成 */
+        private String stopAfter;
     }
 
     @Data
@@ -101,6 +103,7 @@ public class TaskService {
     private final RescueTaskMapper taskMapper;
     private final ThreadPoolTaskScheduler taskScheduler;
     private final ObjectMapper objectMapper;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     // 内存中的任务句柄集合
     private final Map<String, TaskContext> activeTasks = new ConcurrentHashMap<>();
@@ -131,6 +134,12 @@ public class TaskService {
 
     @PostConstruct
     public void init() {
+        // stop_after 是后加的列：MyBatis-Plus 会 SELECT 实体的所有字段，老库缺列连恢复任务都会失败，所以先补上
+        try {
+            jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS stop_after VARCHAR(16)");
+        } catch (RuntimeException e) {
+            log.warn("rescue_task.stop_after 加列失败: {}", e.getMessage());
+        }
         log.info("初始化 TaskService，准备从数据库恢复运行中的任务...");
         List<RescueTask> runningTasks = taskMapper.selectList(
             new LambdaQueryWrapper<RescueTask>().eq(RescueTask::getStatus, "running")
@@ -194,6 +203,7 @@ public class TaskService {
         entity.setIntervalSeconds(req.getInterval());
         entity.setAutoTechnicianFlow(autoTechnicianFlow);
         entity.setUploadPhotos(Boolean.TRUE.equals(req.getUploadPhotos()));
+        entity.setStopAfter(autoTechnicianFlow ? normalizeStopAfter(req.getStopAfter()) : null);
         entity.setSigned(false);
         entity.setArrived(false);
         entity.setStarted(false);
@@ -442,7 +452,7 @@ public class TaskService {
         if (idx >= ctx.getPoints().size()) {
             // 路线已跑完，只剩照片 / 技师完成没走完
             advanceTechnicianFlow(ctx, 1.0);
-            if (waitingForPhotos(ctx)) {
+            if (waitingForPhotos(ctx) && !stopPointReached(ctx)) {
                 scheduleNext(ctx);
             } else {
                 ctx.setState(TaskState.completed);
@@ -501,6 +511,12 @@ public class TaskService {
         
         updateTaskProgressInDb(ctx);
 
+        if (ctx.getState() == TaskState.running && stopPointReached(ctx)) {
+            log.info("任务 [{}] 已走到停止点 {}，模拟结束", entity.getTaskId(), entity.getStopAfter());
+            ctx.setState(TaskState.completed);
+            updateTaskStatusInDb(ctx);
+            return;
+        }
         if (ctx.getState() == TaskState.running
                 && (entity.getCurrentPointIndex() < ctx.getPoints().size() || waitingForPhotos(ctx))) {
             scheduleNext(ctx);
@@ -640,17 +656,54 @@ public class TaskService {
         RescueTask entity = ctx.getEntity();
         if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || ctx.getPoints().isEmpty()) return;
         if (!photosIdle(ctx)) return;
-        if (progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
+        int limit = stepIndex(entity.getStopAfter());
+        if (limit >= 2 && progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
             triggerArrive(ctx);
             if (!photosIdle(ctx)) return;
         }
-        if (progress >= 0.50 && Boolean.TRUE.equals(entity.getArrived()) && !Boolean.TRUE.equals(entity.getStarted())) {
+        if (limit >= 3 && progress >= 0.50 && Boolean.TRUE.equals(entity.getArrived()) && !Boolean.TRUE.equals(entity.getStarted())) {
             triggerStart(ctx);
             if (!photosIdle(ctx)) return;
         }
-        if (progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
+        if (limit >= 4 && progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
             triggerComplete(ctx);
         }
+    }
+
+    /** 停止点：signed 1 / arrived 2 / started 3 / 其它（空、completed）4 = 走到完成 */
+    static int stepIndex(String stopAfter) {
+        if (stopAfter == null) return 4;
+        return switch (stopAfter) {
+            case "signed" -> 1;
+            case "arrived" -> 2;
+            case "started" -> 3;
+            default -> 4;
+        };
+    }
+
+    static String normalizeStopAfter(String v) {
+        if (v == null) return null;
+        String s = v.trim().toLowerCase();
+        return switch (s) {
+            case "signed", "arrived", "started" -> s;
+            default -> null;
+        };
+    }
+
+    /**
+     * 设了停止点、且那一步已成功、它的照片也传完了：模拟到此为止。平台上订单就停在这一步，
+     * 技师在平台上仍挂着这单（一位技师同时只能有一个执行中任务）
+     */
+    private boolean stopPointReached(TaskContext ctx) {
+        RescueTask e = ctx.getEntity();
+        if (e.getStopAfter() == null || !Boolean.TRUE.equals(e.getAutoTechnicianFlow())) return false;
+        boolean done = switch (stepIndex(e.getStopAfter())) {
+            case 1 -> Boolean.TRUE.equals(e.getSigned());
+            case 2 -> Boolean.TRUE.equals(e.getArrived());
+            case 3 -> Boolean.TRUE.equals(e.getStarted());
+            default -> false;
+        };
+        return done && photosIdle(ctx);
     }
 
     private static boolean photosIdle(TaskContext ctx) {
@@ -835,6 +888,7 @@ public class TaskService {
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
         s.setUploadPhotos(Boolean.TRUE.equals(entity.getUploadPhotos()));
         s.setPhotoMessage(ctx.getPhotoMessage());
+        s.setStopAfter(entity.getStopAfter());
         fillReportStatus(s, entity);
         return s;
     }
@@ -875,6 +929,7 @@ public class TaskService {
         s.setArrived(Boolean.TRUE.equals(entity.getArrived()));
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
+        s.setStopAfter(entity.getStopAfter());
         fillReportStatus(s, entity);
         return s;
     }

@@ -13,8 +13,9 @@
       <el-progress :percentage="Math.round(status.progress || 0)" :stroke-width="6"
                    :status="state === 'completed' ? 'success' : undefined" />
       <div v-if="status.autoTechnicianFlow" class="tp-flow">
-        <span v-for="n in FLOW" :key="n.key" class="tp-node" :class="{ 'tp-node--on': status[n.key] }">
-          <span class="tp-node-dot"></span>{{ n.label }}
+        <span v-for="(n, i) in FLOW" :key="n.key" class="tp-node"
+              :class="{ 'tp-node--on': status[n.key], 'tp-node--skip': i > stopIndex }">
+          <span class="tp-node-dot"></span>{{ n.label }}<span v-if="i > stopIndex" class="tp-skip">不走</span>
         </span>
       </div>
       <div class="tp-meta">
@@ -25,8 +26,11 @@
       <div v-if="status.lastReportSuccess === false && status.lastReportMsg" class="tp-error">
         最近一次上报失败：{{ status.lastReportMsg }}
       </div>
-      <div v-if="finished && status.autoTechnicianFlow && !status.completed" class="tp-error">
-        路线跑完了但没走到「完成」，技师步骤可能失败了，去任务大盘看日志
+      <div v-if="finished && status.autoTechnicianFlow && reachedStop && status.stopAfter" class="tp-note">
+        已按要求停在「{{ FLOW[stopIndex].label }}」，平台上订单停在这一步，技师仍挂着这单
+      </div>
+      <div v-if="finished && status.autoTechnicianFlow && !reachedStop" class="tp-error">
+        模拟结束了但没走到「{{ FLOW[stopIndex].label }}」，技师步骤可能失败了，去任务大盘看日志
       </div>
     </template>
     <div v-else-if="error" class="tp-error">{{ error }}</div>
@@ -65,6 +69,12 @@ const status = ref<TaskStatus | null>(null)
 const error = ref('')
 const state = computed(() => String(status.value?.state || ''))
 const finished = computed(() => state.value === 'completed' || state.value === 'stopped')
+/** 停止点在 FLOW 里的下标：signed 0 / arrived 1 / started 2 / 走完全程 3 */
+const stopIndex = computed(() => {
+  const i = FLOW.findIndex((n) => n.key === status.value?.stopAfter)
+  return i >= 0 ? i : FLOW.length - 1
+})
+const reachedStop = computed(() => !!status.value?.[FLOW[stopIndex.value].key])
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let failures = 0
@@ -122,5 +132,8 @@ onActivated(() => {
 .tp-node--on .tp-node-dot { background: var(--rc-success); }
 .tp-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--rc-text-2); }
 .tp-photo { color: var(--rc-text); }
+.tp-node--skip { opacity: 0.45; }
+.tp-skip { margin-left: 3px; font-size: 11px; }
+.tp-note { font-size: 12px; color: var(--rc-text-2); }
 .tp-error { font-size: 12px; color: var(--rc-danger); }
 </style>
