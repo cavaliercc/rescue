@@ -45,7 +45,8 @@ public class AgentController {
             for (Object o : list) if (o instanceof Map<?, ?> m) messages.add((Map<String, Object>) m);
         }
         try {
-            return ApiResponse.ok(agentService.chat(messages, currentUser()));
+            boolean autoConfirm = body != null && Boolean.TRUE.equals(body.get("autoConfirm"));
+            return ApiResponse.ok(agentService.chat(messages, currentUser(), autoConfirm));
         } catch (AgentException e) {
             return ApiResponse.fail(e.getMessage());
         } catch (RuntimeException e) {

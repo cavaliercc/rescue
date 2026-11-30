@@ -129,12 +129,21 @@ public class OrderSimulation {
             return statusOf(order);
         }
 
+        /** 要改派时原来那家（名称 + 编号）；全新派单返回 null */
+        public String reassignFrom() {
+            if (!needAssign || statusOf(order) < 10 || order.get("caseToOrgId") == null) return null;
+            return str(order.get("caseToOrgName")) + "（" + order.get("caseToOrgId") + "）";
+        }
+
         /** 给用户确认用的一段话：这一步会动平台的哪些东西 */
         public String summary() {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + params.caseId() + "（" + str(order.get("caseStatusName")) + "，"
                     + str(order.get("rescueCategoryName")) + "，" + str(order.get("vehNo")) + "）");
-            if (needAssign) lines.add("· 派单给救援机构 " + rescueOrgId);
+            if (needAssign) {
+                lines.add(reassignFrom() == null ? "· 派单给救援机构 " + rescueOrgId
+                        : "· 改派：从「" + reassignFrom() + "」改派给救援机构 " + rescueOrgId + "（平台自动派过去的，还没签收）");
+            }
             if (needDispatch) {
                 lines.add("· 调度技师 " + tech.name() + "（" + tech.jisId() + "），救援项目保持订单原项目「"
                         + str(order.get("rescueCategoryName")) + "」，车辆：" + vehNote);
@@ -236,6 +245,15 @@ public class OrderSimulation {
         String workId = firstTask == null ? "" : workIdOf(firstTask);
         boolean needAssign = status < 10;
         boolean needDispatch = status < 22;
+        int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
+        Integer toOrg = intOrNull(order.get("caseToOrgId"));
+        // 平台建单后常自动派给别家（2026-11-30 起新单约 50 秒后自动派到 1030 三盟）。还停在「已派单」(10) 就先改派给
+        // 本系统的救援机构（agentAssign 对 10 的单同样有效，2611302700017 实测）；别家已签收（20）改不了，本系统技师也调度不了
+        if (status == 10 && toOrg != null && toOrg != orgId) needAssign = true;
+        if (status == 20 && toOrg != null && toOrg != orgId) {
+            throw new IllegalStateException("订单 " + caseId + " 已被「" + str(order.get("caseToOrgName")) + "」（" + toOrg
+                    + "）签收，改派不了，本系统的技师（属于 " + orgId + "）也调度不了这单");
+        }
 
         Tech tech = chooseTech(p.tech(), needDispatch ? "" : dispatchedJisId,
                 firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
@@ -252,9 +270,7 @@ public class OrderSimulation {
             throw new IllegalArgumentException("要停在「" + STOP_LABEL.get(p.flowStop()) + "」得开自动技师流程");
         }
 
-        int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
-        // 已派单的单属于 caseToOrgId 那家，调度 / 查车都按它；本系统的技师账号都在默认机构下
-        Integer toOrg = intOrNull(order.get("caseToOrgId"));
+        // 已派单的单属于 caseToOrgId 那家，调度 / 查车都按它；要派 / 改派的按派给的那家
         int ownerOrg = needAssign || toOrg == null ? orgId : toOrg;
         List<String> warnings = new ArrayList<>();
         if (!needAssign && needDispatch && toOrg != null && toOrg != defaultRescueOrgId) {
@@ -405,7 +421,8 @@ public class OrderSimulation {
             // 3. 派单 / 调度
             if (plan.needAssign()) {
                 rescueCases.agentAssign(caseId, plan.rescueOrgId(), operatorToken);
-                done.add("已派单给救援机构 " + plan.rescueOrgId());
+                done.add(plan.reassignFrom() == null ? "已派单给救援机构 " + plan.rescueOrgId()
+                        : "已从「" + plan.reassignFrom() + "」改派给救援机构 " + plan.rescueOrgId());
             }
             if (plan.needDispatch()) {
                 DispatchTechnicianRequest d = new DispatchTechnicianRequest();

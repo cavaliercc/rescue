@@ -40,6 +40,7 @@ class OrderDispatchTest {
     private PreDispatchController preDispatch;
     private VehicleManageController companies;
     private OrderDispatch dispatch;
+    private OrderClosing closing;
 
     @BeforeEach
     void setUp() {
@@ -52,7 +53,8 @@ class OrderDispatchTest {
         OrderSimulation sim = mock(OrderSimulation.class);
         when(sim.techOf("hu")).thenReturn(new OrderSimulation.Tech("hu", "18110199000001", "胡伟", "t"));
         when(sim.techOf("chen")).thenReturn(new OrderSimulation.Tech("chen", "23090182000001", "陈123456", "t"));
-        dispatch = new OrderDispatch(orders, cases, auth, preDispatch, companies, sim, 1057);
+        closing = mock(OrderClosing.class);
+        dispatch = new OrderDispatch(orders, cases, auth, preDispatch, companies, sim, closing, 1057);
         when(preDispatch.vehicles(eq(1057L), anyString())).thenReturn(ApiResponse.ok(List.of(
                 Map.of("vehId", 879, "vehNo", "苏A88888", "jisId", "18110199000001", "jisName", "胡伟"),
                 Map.of("vehId", 120, "vehNo", "苏A98C32", "jisId", "19021999000001", "jisName", "技师王"),
@@ -124,6 +126,29 @@ class OrderDispatchTest {
         dispatch.run(onlyAssign);
         verify(cases).agentAssign(CASE, 1057, "op");
         verify(cases, never()).dispatchTechnician(anyString(), any(), anyString());
+    }
+
+    @Test
+    void changingTheTechnicianRecallsTheCurrentTaskFirst() {
+        order(22, 1057, "123");
+        when(closing.currentTask(CASE)).thenReturn(new OrderClosing.RescueTask("W1", "胡伟", 22));
+        OrderClosing.Plan recall = new OrderClosing.Plan(OrderClosing.Kind.CANCEL_TASK, CASE, "供应商已调度", "W1", "胡伟", null, null, List.of());
+        when(closing.plan(OrderClosing.Kind.CANCEL_TASK, CASE, null, null)).thenReturn(recall);
+
+        OrderDispatch.Plan plan = dispatch.plan(CASE, null, "技师王");
+        assertEquals("胡伟", plan.recallFrom());
+        assertFalse(plan.assign());
+        assertTrue(plan.summary().contains("换技师：先撤回 胡伟"), plan.summary());
+
+        dispatch.run(plan);
+        InOrder seq = inOrder(closing, cases);
+        seq.verify(closing).run(recall);
+        seq.verify(cases).dispatchTechnician(eq(CASE), any(), eq("op"));
+
+        assertThrows(IllegalStateException.class, () -> dispatch.plan(CASE, null, "胡伟"), "已经是他");
+        assertThrows(IllegalStateException.class, () -> dispatch.plan(CASE, "3317", "技师王"), "调度后不能改派公司");
+        when(closing.currentTask(CASE)).thenReturn(new OrderClosing.RescueTask("W1", "胡伟", 32));
+        assertThrows(IllegalStateException.class, () -> dispatch.plan(CASE, null, "技师王"), "到达后撤不回");
     }
 
     @Test

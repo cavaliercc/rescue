@@ -86,8 +86,19 @@ public class AgentService {
         this.maxRounds = Math.max(1, maxRounds);
     }
 
-    /** {@code owner}：当前登录用户名，待确认的写操作只能由他本人确认 */
+    /** 免确认模式下一轮最多自动执行几个写操作，超过的照常等确认（防止模型理解错了连着动平台） */
+    static final int MAX_AUTO_ACTIONS = 3;
+
     public Reply chat(List<Map<String, Object>> history, String owner) {
+        return chat(history, owner, false);
+    }
+
+    /**
+     * {@code owner}：当前登录用户名，待确认的写操作只能由他本人确认。
+     * {@code autoConfirm}：页面打开了「免确认」——写操作预检通过就直接执行（照样走 PendingActions 登记 + 确认，操作记录不缺），
+     * 执行结果交给模型和页面；一轮最多 {@link #MAX_AUTO_ACTIONS} 个，多出来的照常等确认。
+     */
+    public Reply chat(List<Map<String, Object>> history, String owner, boolean autoConfirm) {
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(msg("system", SYSTEM_PROMPT.formatted(
                 com.rescue.util.PlatformTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", java.util.Locale.CHINA)))));
@@ -95,6 +106,10 @@ public class AgentService {
 
         List<Step> steps = new ArrayList<>();
         List<Action> actions = new ArrayList<>();
+        int autoRun = 0;
+        if (autoConfirm) {
+            messages.get(0).put("content", messages.get(0).get("content") + AUTO_CONFIRM_NOTE);
+        }
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
             Map<String, Object> answer = llm.chat(messages, toolDefs);
@@ -112,14 +127,34 @@ public class AgentService {
                 long took = System.currentTimeMillis() - start;
                 log.info("[agent] tool={} ok={} took={}ms args={}", name, r.ok(), took, args);
                 Object payload = r.payload();
-                if (r.ok() && r.data() instanceof PendingActions.Proposal proposal) {
+                if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
+                    autoRun++;
                     PendingActions.Pending p = pendingActions.register(owner, name, proposal);
-                    actions.add(new Action(p.id(), name, proposal.title(), proposal.summary()));
+                    Map<String, Object> outcome = new LinkedHashMap<>();
+                    outcome.put("title", proposal.title());
+                    try {
+                        Object result = pendingActions.confirm(p.id(), owner);
+                        actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "done", result, null));
+                        outcome.put("status", "executed");
+                        outcome.put("note", "用户开了免确认，已经直接执行完毕，下面是执行结果");
+                        outcome.put("result", result);
+                    } catch (RuntimeException e) {
+                        String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                        actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "failed", null, err));
+                        outcome.put("status", "failed");
+                        outcome.put("error", err);
+                    }
+                    payload = outcome;
+                } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal) {
+                    PendingActions.Pending p = pendingActions.register(owner, name, proposal);
+                    actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "pending", null, null));
                     Map<String, Object> waiting = new LinkedHashMap<>();
                     waiting.put("status", "awaiting_user_confirmation");
                     waiting.put("title", proposal.title());
                     waiting.put("summary", proposal.summary());
-                    waiting.put("note", "已生成待确认操作，用户在页面上点「确认执行」后才会执行，现在还没有执行");
+                    waiting.put("note", autoConfirm
+                            ? "这一轮自动执行的操作已达上限（" + MAX_AUTO_ACTIONS + " 个），这个要用户在页面上点「确认执行」，现在还没有执行"
+                            : "已生成待确认操作，用户在页面上点「确认执行」后才会执行，现在还没有执行");
                     payload = waiting;
                 }
                 String json = toJson(payload);
@@ -201,9 +236,18 @@ public class AgentService {
     public record Reply(String reply, List<Step> steps, List<Action> actions) {
     }
 
-    /** 这一轮生成的待确认写操作，前端渲染成「确认执行 / 取消」 */
-    public record Action(String id, String tool, String title, String summary) {
+    /**
+     * 这一轮的写操作。state：pending 等用户确认（前端渲染「确认执行 / 取消」）；
+     * done / failed 免确认模式下已经直接执行了，带 result / error
+     */
+    public record Action(String id, String tool, String title, String summary, String state, Object result, String error) {
     }
+
+    private static final String AUTO_CONFIRM_NOTE = """
+
+            当前用户开了「免确认」：写操作工具预检通过后会**直接执行**，tool 结果里 status=executed 带执行结果、failed 带原因。
+            所以只在用户明确要求时才调用写操作工具，不要为了「看看预览」去调；把执行结果如实告诉用户（不要再让他点确认）。
+            一轮最多自动执行 3 个写操作，超出的仍会变成待确认（status=awaiting_user_confirmation）。""";
 
     /** 这一轮里执行过的一次工具调用，前端折叠展示 */
     public record Step(String tool, String arguments, boolean ok, String error, String preview, long tookMs) {

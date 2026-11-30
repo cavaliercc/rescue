@@ -14,12 +14,15 @@ export interface AgentStep {
   tookMs: number
 }
 
-/** 对话里生成、等用户确认的写操作 */
+/** 对话里的写操作：pending 等用户确认；done / failed 是「免确认」模式下后端已经直接执行了 */
 export interface AgentAction {
   id: string
   tool: string
   title: string
   summary: string
+  state?: 'pending' | 'done' | 'failed'
+  result?: unknown
+  error?: string | null
 }
 
 export interface AgentReply {
@@ -114,7 +117,8 @@ export class AgentAuthError extends Error {
 export const agentApi = {
   config: () => call<AgentConfig>('get', '/api/agent/config'),
   /** 一轮里可能串好几次工具 + 平台调用，给足 3 分钟 */
-  chat: (messages: AgentMessage[]) => call<AgentReply>('post', '/api/agent/chat', { messages }, 180000),
+  chat: (messages: AgentMessage[], autoConfirm = false) =>
+    call<AgentReply>('post', '/api/agent/chat', { messages, autoConfirm }, 180000),
   /** 模拟一单：随机终点 + 路线规划 + 派单调度 + 启动，十几到几十秒 */
   confirm: (id: string) => call<unknown>('post', `/api/agent/actions/${id}/confirm`, undefined, 180000),
   cancel: (id: string) => call<null>('post', `/api/agent/actions/${id}/cancel`),

@@ -163,6 +163,52 @@ class AgentServiceTest {
     }
 
     @Test
+    void withAutoConfirmAWriteToolRunsRightAwayAndTheModelSeesTheResult() {
+        answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("已启动"));
+        int[] runs = {0};
+        AgentService svc = service(8, new AgentTool("simulate_order", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("模拟订单 1", "会调度胡伟", () -> { runs[0]++; return Map.of("taskId", "TASK_1"); })));
+
+        AgentService.Reply reply = svc.chat(ask("跑一下 1"), "admin", true);
+
+        assertEquals(1, runs[0], "免确认：对话里就执行了");
+        AgentService.Action a = reply.actions().get(0);
+        assertEquals("done", a.state());
+        assertEquals(Map.of("taskId", "TASK_1"), a.result());
+        String toolContent = String.valueOf(seen.get(1).get(3).get("content"));
+        assertTrue(toolContent.contains("executed") && toolContent.contains("TASK_1"), toolContent);
+        assertTrue(String.valueOf(seen.get(0).get(0).get("content")).contains("免确认"), "系统提示里告诉模型");
+        assertThrows(AgentException.class, () -> pending.confirm(a.id(), "admin"), "已经执行过，不能再确认一次");
+    }
+
+    @Test
+    void anAutoRunFailureIsReportedNotThrown() {
+        answers(toolCallAnswer("c1", "cancel_task", "{}"), textAnswer("撤不回"));
+        AgentService svc = service(8, new AgentTool("cancel_task", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("撤回", "s", () -> { throw new IllegalStateException("[已到达->已取消：错误的操作流程]"); })));
+
+        AgentService.Reply reply = svc.chat(ask("撤回"), "admin", true);
+
+        assertEquals("failed", reply.actions().get(0).state());
+        assertTrue(reply.actions().get(0).error().contains("错误的操作流程"));
+        assertTrue(String.valueOf(seen.get(1).get(3).get("content")).contains("failed"));
+    }
+
+    @Test
+    void atMostThreeWritesRunAutomaticallyPerTurn() {
+        answers(toolCallAnswer("c", "w", "{}"), toolCallAnswer("c", "w", "{}"), toolCallAnswer("c", "w", "{}"),
+                toolCallAnswer("c", "w", "{}"), textAnswer("好了"));
+        int[] runs = {0};
+        AgentService svc = service(8, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("写", "s", () -> ++runs[0])));
+
+        AgentService.Reply reply = svc.chat(ask("连着做四次"), "admin", true);
+
+        assertEquals(3, runs[0]);
+        assertEquals(List.of("done", "done", "done", "pending"), reply.actions().stream().map(AgentService.Action::state).toList());
+    }
+
+    @Test
     void aCancelledActionCannotBeConfirmed() {
         PendingActions.Pending p = pending.register("admin", "task_control",
                 new PendingActions.Proposal("停止任务", "x", () -> { throw new AssertionError("不该执行"); }));
