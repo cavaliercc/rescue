@@ -22,7 +22,8 @@ mybatis-plus:
 app:
   jwt:
     secret: ${JWT_SECRET:rescue-secret-key-change-in-production-min-256-bits-long}
-    expiration: 86400000
+    # 登录有效期（毫秒），默认 30 天
+    expiration: ${JWT_EXPIRATION_MS:2592000000}
 
 external:
   # 一体化事故订单发起（openApi/claim/allotOrder）只在内网，地址单独配
