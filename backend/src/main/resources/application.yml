@@ -38,6 +38,10 @@ external:
     supplier-auth:
       login-name: ${EXTERNAL_RESCUE_SUPPLIER_LOGIN_NAME:}
       password: ${EXTERNAL_RESCUE_SUPPLIER_PASSWORD:}
+    # 客服账号：整单取消（rms/agentStaffCancel）用，坐席只有「投诉取消」权限；密码不填用坐席密码
+    cs-auth:
+      login-name: ${EXTERNAL_RESCUE_CS_LOGIN_NAME:kefugm@1000}
+      password: ${EXTERNAL_RESCUE_CS_PASSWORD:}
     # 其它救援公司的调度账号（多任务预派单）：账号:密码;账号:密码 —— 所属机构登录后自动识别
     supplier-accounts: ${EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS:}
     app-login:

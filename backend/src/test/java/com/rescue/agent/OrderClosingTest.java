@@ -18,6 +18,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,16 +49,23 @@ class OrderClosingTest {
         RestTemplate http = mock(RestTemplate.class);
         ExternalCaller caller = mock(ExternalCaller.class);
         when(caller.call(anyString(), any())).thenAnswer(inv -> ((ExternalCaller.Attempt<?>) inv.getArgument(1)).run("op-token"));
+        when(caller.callAsCustomerService(anyString(), any())).thenAnswer(inv -> ((ExternalCaller.Attempt<?>) inv.getArgument(1)).run("cs-token"));
         when(http.exchange(anyString(), any(HttpMethod.class), any(HttpEntity.class), eq(Map.class))).thenAnswer(inv -> {
             String url = inv.getArgument(0);
             Object body = ((HttpEntity<?>) inv.getArgument(2)).getBody();
             Map<String, Object> resp;
-            if (url.endsWith("/getDictItemList") && body instanceof Map<?, ?> m && OrderClosing.RETRACT_REASON_DICT.equals(m.get("dictType"))) {
+            if (url.contains("/getSubDictItemList/AGENT_CANCEL_REASON/5")) {
+                resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "20", "label", "其他平台重复录单"), Map.of("key", "21", "label", "误操作")));
+            } else if (url.contains("/getSubDictItemList/")) {
+                resp = Map.of("retCode", 4098, "retMsg", "未查询到满足条件的数据");
+            } else if (url.endsWith("/getDictItemList") && body instanceof Map<?, ?> m && "AGENT_CANCEL_REASON#0".equals(m.get("dictType"))) {
+                resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "5", "label", "重复报案"), Map.of("key", "6", "label", "费用问题")));
+            } else if (url.endsWith("/getDictItemList") && body instanceof Map<?, ?> m && OrderClosing.RETRACT_REASON_DICT.equals(m.get("dictType"))) {
                 resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "1", "label", "联系不上服务商"), Map.of("key", "99", "label", "其他")));
             } else if (url.endsWith("/getDictItemList")) {
                 resp = Map.of("retCode", 1, "list", List.of(Map.of("key", "1", "label", "用户取消"), Map.of("key", "11", "label", "救援不成功")));
             } else {
-                posted.add(new Object[]{url, body});
+                posted.add(new Object[]{url, body, ((HttpEntity<?>) inv.getArgument(2)).getHeaders().getFirst("esb-token")});
                 resp = writeResponse;
             }
             return ResponseEntity.ok((Map) resp);
@@ -146,6 +154,47 @@ class OrderClosingTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void cancellingTheOrderGoesOutWithTheCustomerServiceToken() {
+        OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_ORDER, CASE, null, null, null);
+        assertEquals(5, plan.reason().key(), "默认重复报案");
+        assertEquals(21, plan.subReason().key(), "默认误操作");
+        assertTrue(plan.summary().contains("重复报案 / 误操作") && plan.summary().contains("W9（技师 胡伟）随订单一起结束"), plan.summary());
+
+        Map<String, Object> out = closing.run(plan);
+        Object[] call = posted.get(0);
+        assertTrue(((String) call[0]).endsWith("/api/rms/agentStaffCancel"));
+        assertEquals("cs-token", call[2], "坐席没有取消权限，必须用客服账号");
+        Map<String, Object> body = (Map<String, Object>) call[1];
+        assertEquals(5, body.get("handleReason"));
+        assertEquals(21, body.get("handleSubReason"));
+        assertEquals(0, body.get("cancelType"));
+        assertEquals(0, body.get("dataTransMethod"));
+        assertEquals("【AI助手】测试单取消", body.get("remark"));
+        verify(tasks).stop("TASK_9");
+        assertTrue(String.valueOf(out.get("done")).contains("平台已取消订单"), String.valueOf(out.get("done")));
+
+        // 没有子原因的原因不带 handleSubReason；还没派技师的单也能取消
+        posted.clear();
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(Map.of("retCode", 4098)));
+        order(0, "未派单");
+        OrderClosing.Plan fee = closing.plan(OrderClosing.Kind.CANCEL_ORDER, CASE, "费用", "客户嫌贵", null);
+        assertNull(fee.subReason());
+        assertTrue(fee.summary().contains("还没派技师"), fee.summary());
+        closing.run(fee);
+        Map<String, Object> feeBody = (Map<String, Object>) posted.get(0)[1];
+        assertEquals(6, feeBody.get("handleReason"));
+        assertFalse(feeBody.containsKey("handleSubReason"));
+        assertEquals("客户嫌贵", feeBody.get("remark"));
+
+        IllegalArgumentException bad = assertThrows(IllegalArgumentException.class,
+                () -> closing.plan(OrderClosing.Kind.CANCEL_ORDER, CASE, "5", null, "下雨"));
+        assertTrue(bad.getMessage().contains("21 误操作"), bad.getMessage());
+        order(40, "已取消");
+        assertThrows(IllegalStateException.class, () -> closing.plan(OrderClosing.Kind.CANCEL_ORDER, CASE, null, null, null));
+    }
+
+    @Test
     void refusesFinishedOrdersAndOrdersWithoutATechnician() {
         order(36, "已完成");
         assertThrows(IllegalStateException.class, () -> closing.plan(OrderClosing.Kind.CANCEL_TASK, CASE, null, null));
@@ -153,7 +202,7 @@ class OrderClosingTest {
         when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(Map.of("retCode", 4098)));
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> closing.plan(OrderClosing.Kind.EMPTY, CASE, null, null));
-        assertTrue(e.getMessage().contains("迪迪客服"), e.getMessage());
+        assertTrue(e.getMessage().contains("cancel_order"), e.getMessage());
     }
 
     @Test

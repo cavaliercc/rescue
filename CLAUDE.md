@@ -266,7 +266,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -339,9 +339,14 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
     （2611302700023 / 024，接口来自 `ai-control` 清单）——到达后想重来不用空驶。收回的单这次没有被平台再自动派走（等了几分钟仍是 0）。
     `simulate_order` 遇到**别家已签收 / 已调度**（20 / 22 且 `caseToOrgId` 不是要派的机构）的单不再拒，而是 `retractFirst`：
     确认卡写「先收回」，执行时 `OrderClosing.retractForReassign` → agentAssign → 调度（024 被 3497 签收后实测）。
-  - **整单取消做不了**：代理商 `rms/agentStaffCancel` 回「该订单无投诉，您没有取消该订单的权限」，供应商（1057 账号）
-    `rms/supplierCancel` 回「你无权取消该订单，请联系迪迪客服」——平台只让供应商取消它自己建的单；前端里的通用取消
-    `order/cancelOrder` 平台后端没有（404）。用户说「取消订单」时模型先说明，再推荐收回（想就此结束的才空驶）。
+  - **取消订单**（`cancel_order`）= 订单详情「取消订单」弹窗（`cancel-order-modal.vue`）的代理商分支
+    **`POST rms/agentStaffCancel {caseId, handleReason, handleSubReason, remark, dataTransMethod:0, cancelType:0}`**，
+    **必须用客服账号**（`kefugm@1000`，`external.rescue.cs-auth.*` ← `EXTERNAL_RESCUE_CS_LOGIN_NAME` / `EXTERNAL_RESCUE_CS_PASSWORD`，
+    密码不填用坐席密码；`ExternalCaller.callAsCustomerService`）：坐席 admin@1000 只有「投诉取消」权限，没投诉的单回
+    「该订单无投诉，您没有取消该订单的权限」；供应商 `rms/supplierCancel` 只能取消自己建的单；通用取消 `order/cancelOrder` 平台后端没有（404）。
+    原因字典 `AGENT_CANCEL_REASON#0`（来源 1351 / 4944 用 `#1351` / `#4944`），原因 1~5 有子原因
+    （`GET oms/getSubDictItemList/AGENT_CANCEL_REASON/{原因}`，6 及以后回 4098），默认「5 重复报案 / 21 误操作」。
+    订单变 **40 已取消**，36 / 38 / 40 预检拒。用户说「取消订单」就出取消卡；想重来（回到未派单）用收回。
   - **救援任务状态**（`queryRescueTaskListByCaseId` 的 `list[].taskStatus`，任务号在 `taskId` 字段）：22 已调度 / 30 已签收 / 32 已到达 /
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。

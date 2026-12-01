@@ -340,7 +340,7 @@ public class RescueAgentTools {
         list.add(new AgentTool("cancel_task",
                 "取消救援任务（写操作，需用户确认）：技师到达之前把已派的技师撤回，订单本身不取消、回到「供应商已签收」，之后可重新派技师 / 重新模拟。"
                         + "技师已到达后平台不让撤回，只能 empty_run。"
-                        + "用来放出被一张单占着的技师。整单取消平台不让我们的账号做。会顺手停掉本系统这单还在跑的模拟任务。",
+                        + "用来放出被一张单占着的技师。要整单取消用 cancel_order。会顺手停掉本系统这单还在跑的模拟任务。",
                 schema(Map.of("caseId", str("订单号")), "caseId"), true,
                 args -> {
                     OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_TASK, requireStr(args, "caseId"), null, null);
@@ -362,10 +362,29 @@ public class RescueAgentTools {
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
 
+        list.add(new AgentTool("cancel_order",
+                "取消订单（写操作，需用户确认）：用客服账号在平台上整单取消（订单详情的「取消订单」），订单变「已取消」、这单结束，"
+                        + "有救援任务的随订单结束、技师放出来；未派单 / 已派单 / 已调度 / 救援中都能取消，已完成 / 空驶 / 已取消的不行。"
+                        + "用户说「取消订单 / 不要了 / 作废」时用它。想重来（订单回到未派单再跑）用 retract_order。"
+                        + "会顺手停掉本系统这单还在跑的模拟任务。",
+                schema(Map.of(
+                        "caseId", str("订单号"),
+                        "reason", str("取消原因编号或名称：1 客户自解产生空驶费，2 等待时间长，3 无法施救，4 联系不上客户，"
+                                + "5 重复报案（默认），6 费用问题，10 客户位置在管制路段，11 车辆类型无法施救，12 非正常路面无法施救"),
+                        "subReason", str("子原因编号或名称（原因 1~5 才有）：1 客户自行解决 / 2 车辆恢复正常 / 3 暂时不需要；"
+                                + "7 技师告知到达时间太长 / 8 联系太晚；11 交警管控路段 / 12 车身情况 / 13 非免费救援项目；"
+                                + "16 无法接通 / 17 号码有误；20 其他平台重复录单 / 21 误操作（默认）。不给用默认"),
+                        "remark", str("备注，不给自动写一句")), "caseId"), true,
+                args -> {
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_ORDER, requireStr(args, "caseId"),
+                            strArg(args, "reason", null), strArg(args, "remark", null), strArg(args, "subReason", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
+                }));
+
         list.add(new AgentTool("retract_order",
                 "收回订单（写操作，需用户确认）：把订单从救援公司收回（平台订单详情的「收回」），订单回到「未派单」，"
                         + "当前救援任务一起取消、技师放出来；已派单 / 已签收 / 已调度 / 技师已到达（救援中）都能收。"
-                        + "用户说「取消订单 / 重来 / 收回」时用它（整单取消平台不让做）。收回后平台约 50 秒后可能又自动派给别家，"
+                        + "用户说「重来 / 收回 / 拿回来」时用它；用户说「取消订单」用 cancel_order。收回后平台约 50 秒后可能又自动派给别家，"
                         + "要接着跑直接 simulate_order（会先改派）。会顺手停掉本系统这单还在跑的模拟任务。",
                 schema(Map.of(
                         "caseId", str("订单号"),
