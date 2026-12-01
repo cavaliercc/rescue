@@ -144,4 +144,32 @@ router.beforeEach((to) => {
   }
 })
 
+// 重新部署后，还开着的旧页面再切路由会去拉旧文件名的页面代码，服务器回 404，跳转静默失败——
+// 曾经登录过期后跳不回 /welcome，人一直停在 AI助手页、令牌却已清空，发什么都 401。
+// 发现页面代码拉不到就整页加载目标地址，拿到新版本；10 秒内只重载一次，避免文件真的缺失时死循环。
+const STALE_RELOAD_KEY = 'staleChunkReloadAt'
+const STALE_CHUNK = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i
+
+function reloadOnce(target: string): boolean {
+  let last = 0
+  try {
+    last = Number(sessionStorage.getItem(STALE_RELOAD_KEY) || 0)
+    sessionStorage.setItem(STALE_RELOAD_KEY, String(Date.now()))
+  } catch {
+    // 存储不可用时照样重载一次
+  }
+  if (Date.now() - last < 10_000) return false
+  window.location.assign(target)
+  return true
+}
+
+router.onError((err, to) => {
+  if (STALE_CHUNK.test(String(err?.message ?? err))) reloadOnce(to.fullPath)
+})
+
+// 已加载的页面里再按需拉的依赖（预加载）失败同理
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadOnce(window.location.href)) event.preventDefault()
+})
+
 export default router
