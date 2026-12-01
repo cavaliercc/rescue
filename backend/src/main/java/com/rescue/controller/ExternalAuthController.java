@@ -64,6 +64,16 @@ public class ExternalAuthController {
     private String supplierPassword;
 
     /**
+     * 客服账号，专门用来<b>整单取消</b>（{@code rms/agentStaffCancel}）：坐席 admin@1000 只有「投诉取消」权限，
+     * 没投诉的单回「该订单无投诉，您没有取消该订单的权限」；客服 kefugm@1000 能直接取消（2026-11-30 实测）。
+     * 密码不填就用坐席密码（两个账号同一个密码）。
+     */
+    @Value("${external.rescue.cs-auth.login-name:kefugm@1000}")
+    private String csLoginName;
+    @Value("${external.rescue.cs-auth.password:}")
+    private String csPassword;
+
+    /**
      * 其它救援公司的调度账号（多任务预派单用）：`账号:密码`，多个用分号隔开。
      * 平台的预派单接单只认被预派公司自己的调度账号，所以每家要报的公司都得有一个。
      * 不用写机构编号——登录返回的 `user.acctOrg.id` 就是。上面的报备账号也算一个。
@@ -213,6 +223,17 @@ public class ExternalAuthController {
         String manual = manualTokens.get(ManualTokenService.SUPPLIER);
         if (manual != null) return manual;
         return hasSupplierAccount() ? cachedToken(supplierLoginName, supplierPassword, forceRefresh) : null;
+    }
+
+    /** 客服账号名，用于失败说明 */
+    public String csLoginName() {
+        return csLoginName;
+    }
+
+    /** 客服账号的 token（缓存 / 自动登录，不走手动令牌）；登录失败返回 null */
+    public String getCsToken(boolean forceRefresh) {
+        String pwd = csPassword == null || csPassword.isBlank() ? defaultPassword : csPassword;
+        return cachedToken(csLoginName, pwd, forceRefresh);
     }
 
     // ── 手动令牌（自动登录不可用时用）──────────────────────────────────

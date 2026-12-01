@@ -30,6 +30,20 @@ public class ExternalCaller {
         if (token == null || token.isBlank()) {
             return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置；自动登录不可用时可在顶栏「令牌」里手动填写 esb-token");
         }
+        return run(failLabel, token, true, attempt);
+    }
+
+    /** 同 {@link #call}，但用客服账号的令牌（整单取消用，见 {@link ExternalAuthController#getCsToken}） */
+    public <T> ApiResponse<T> callAsCustomerService(String failLabel, Attempt<T> attempt) {
+        String token = externalAuthController.getCsToken(false);
+        if (token == null || token.isBlank()) {
+            return ApiResponse.fail("客服账号 " + externalAuthController.csLoginName()
+                    + " 登录失败，请检查 EXTERNAL_RESCUE_CS_LOGIN_NAME / EXTERNAL_RESCUE_CS_PASSWORD");
+        }
+        return run(failLabel, token, false, attempt);
+    }
+
+    private <T> ApiResponse<T> run(String failLabel, String token, boolean operator, Attempt<T> attempt) {
         try {
             return attempt.run(token);
         } catch (HttpStatusCodeException e) {
@@ -37,14 +51,14 @@ public class ExternalCaller {
                 log.error("{} HTTP 错误 status={}: {}", failLabel, e.getStatusCode(), e.getMessage());
                 return ApiResponse.fail(failLabel + ": " + e.getMessage());
             }
-            if (externalAuthController.usingManualToken()) {
+            if (operator && externalAuthController.usingManualToken()) {
                 // 手动令牌没法自动刷新，再试一次还是同一个令牌，直接让人去换
                 externalAuthController.markManualTokenRejected(token);
                 log.warn("{} 401，手动填写的令牌被平台拒绝", failLabel);
                 return ApiResponse.fail(failLabel + ": 平台拒绝了手动填写的 esb-token（401），可能已过期，请在顶栏「令牌」里重新填写");
             }
             log.warn("{} 401，刷新 token 后重试", failLabel);
-            String fresh = externalAuthController.getCachedToken(true);
+            String fresh = operator ? externalAuthController.getCachedToken(true) : externalAuthController.getCsToken(true);
             if (fresh == null || fresh.isBlank()) {
                 return ApiResponse.fail("刷新外部认证 token 失败");
             }
