@@ -57,6 +57,7 @@ public class AgentService {
               stopAfter=signed / arrived / started（订单会停在那一步，技师在平台上一直挂着这单，记得在回复里提醒）。不说就走完全程。
             - 订单停在中途（之前带停止点跑的、或模拟中途某步失败）要「接着跑 / 继续 / 走完」用 resume_order，不要再 simulate_order。
               不想跑完了：用户说「取消订单」就用 cancel_order（客服账号整单取消，订单变「已取消」）；
+              要一次清理多单测试单（「把今天建的测试单都取消」）用 cancel_orders（默认找 AI助手今天建的单，一张确认卡）；
               要重来 / 把订单拿回来用 retract_order（收回，订单回到「未派单」，技师到达后也能收）；
               只想把技师撤回、订单留在救援公司用 cancel_task（技师到达前）；技师空驶结束用 empty_run（订单变「空驶」）。
               用户没说原因就用默认，不要追问。

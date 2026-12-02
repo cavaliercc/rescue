@@ -356,6 +356,12 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
     原因字典 `AGENT_CANCEL_REASON#0`（来源 1351 / 4944 用 `#1351` / `#4944`），原因 1~5 有子原因
     （`GET oms/getSubDictItemList/AGENT_CANCEL_REASON/{原因}`，6 及以后回 4098），默认「5 重复报案 / 21 误操作」。
     订单变 **40 已取消**，36 / 38 / 40 预检拒。用户说「取消订单」就出取消卡；想重来（回到未派单）用收回。
+  - **批量取消**（`cancel_orders`，`OrderBatchCancel`）：清理测试单。候选三选一——`caseIds`；`source=agent`（默认）= 操作记录里
+    `create_orders` 成功结果中的「订单号 xxx」，按确认日期（北京时间）过滤，不会碰到别人的单；`source=platform` = 平台订单列表按报案日期找
+    （可加 `caseFromOrgId`，平台不认这个条件也会在本地再滤一遍，最多翻 300 行，已结束的直接略过）。逐单走 `OrderClosing` 的取消预检
+    （4 路并发），一张卡列出要取消的 + 跳过的（已结束 / 预检失败 / **本系统模拟还在跑或暂停**——默认跳过，`includeRunning=true` 才取消）；
+    原因 / 单号写错整批报错。确认后逐单 `OrderClosing.run`（执行前各自再预检），单个失败记下接着下一单；一次最多 30 单。
+    工具用 setter 注入（`RescueAgentTools.setBatchCancel`）。2026-12-02 实测：建 2612022700005 / 006 →「把今天建的测试单都取消掉」→ 两单 40。
   - **救援任务状态**（`queryRescueTaskListByCaseId` 的 `list[].taskStatus`，任务号在 `taskId` 字段）：22 已调度 / 30 已签收 / 32 已到达 /
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
