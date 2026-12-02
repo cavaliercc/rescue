@@ -78,6 +78,37 @@ class TaskServiceStopAfterTest {
     }
 
     @Test
+    void aTechnicianWithoutAnAppAccountIsWalkedThroughByCustomerService() {
+        KefuIntervene kefu = mock(KefuIntervene.class);
+        service.setKefu(kefu);
+        TaskStartRequest req = new TaskStartRequest();
+        req.setCaseId("2612020000001");
+        req.setWorkId("W2");
+        req.setInterval(30);
+        req.setSpeed(60.0);
+        req.setJisId("555");
+        req.setJisName("技师王");
+        req.setChannel(TaskService.CHANNEL_KEFU);
+        req.setAutoTechnicianFlow(true);
+        req.setUploadPhotos(false);
+        List<TaskService.RoutePoint> pts = new ArrayList<>();
+        for (int i = 0; i < 4; i++) pts.add(new TaskService.RoutePoint("118.70" + i, "32.00"));
+        String id = service.start(req, pts).getTaskId();
+
+        runAllTicks();
+
+        TaskService.TaskStatus st = service.getStatus(id);
+        assertTrue(st.isCompleted());
+        assertEquals(TaskService.CHANNEL_KEFU, st.getChannel());
+        org.mockito.InOrder seq = org.mockito.Mockito.inOrder(kefu);
+        for (String step : List.of("jisSign", "jisArrive", "jisStart", "jisComplete")) {
+            seq.verify(kefu).step(step, "2612020000001", "W2");
+        }
+        verify(api, never()).technicianSign(anyString(), any(), any());
+        verify(api, never()).technicianComplete(anyString(), any(), any());
+    }
+
+    @Test
     void stopsRightAfterArrivingWithoutStartingOrCompleting() {
         String id = start("arrived", 8);
 

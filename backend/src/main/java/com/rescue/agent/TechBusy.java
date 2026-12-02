@@ -117,10 +117,10 @@ public class TechBusy {
     /** tech 为空 = 本系统全部技师；deep = 不走快路，按报案日期扫最近 days 天（慢，但能查到调度时没带车的单） */
     public Map<String, Object> check(String tech, int days, boolean deep) {
         int d = Math.max(1, Math.min(60, days));
-        List<String> keys = tech == null || tech.isBlank() ? OrderSimulation.TECHS : List.of(tech.trim());
-        for (String k : keys) {
-            if (!OrderSimulation.TECHS.contains(k)) throw new IllegalArgumentException("没有这个技师：" + k + "，可选 " + OrderSimulation.TECHS);
-        }
+        // 不指定 = hu / chen + 救援公司里其他绑了车的技师；指定的可以是 key、姓名或技师编号
+        List<String> keys = tech == null || tech.isBlank()
+                ? sim.candidates().stream().map(OrderSimulation.Tech::key).toList()
+                : List.of(sim.techOf(tech.trim()).key());
         if (!deep) {
             Map<String, List<Holding>> quick = new LinkedHashMap<>();
             for (String k : keys) {

@@ -93,8 +93,11 @@ class OrderResumeTest {
         when(tasks.latestFlow(CASE)).thenReturn(snap("running", "101", true, false, false, null));
         assertThrows(IllegalStateException.class, () -> resume.plan(CASE, null), "还在跑");
 
+        // 没有 App 账号的技师：客服代点，照样能续跑
         when(tasks.latestFlow(CASE)).thenReturn(snap("completed", "999", true, true, false, "arrived"));
-        assertTrue(assertThrows(IllegalStateException.class, () -> resume.plan(CASE, null)).getMessage().contains("不是本系统"));
+        OrderResume.Plan kefu = resume.plan(CASE, null);
+        assertEquals("999", kefu.techKey());
+        assertTrue(kefu.summary().contains("客服账号代点"), kefu.summary());
 
         when(tasks.latestFlow(CASE)).thenReturn(snap("completed", "101", true, true, false, "arrived"));
         when(tasks.activeTaskIds(isNull(), eq("101"))).thenReturn(List.of("TASK_other"));

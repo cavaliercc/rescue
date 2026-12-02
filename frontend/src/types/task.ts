@@ -25,7 +25,7 @@ export interface TaskStartParams {
   autoTechnicianFlow?: boolean
   uploadPhotos?: boolean
   /** H5 模拟：通道 + 链接 id + 技师手机号 + 签收短信验证码及其 sno */
-  channel?: 'APP' | 'H5'
+  channel?: 'APP' | 'H5' | 'KEFU'
   h5Id?: string
   jisPhone?: string
   verifyCode?: string

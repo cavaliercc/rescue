@@ -3,7 +3,7 @@
     <!-- 头部：订单号 + 通道剪影 + 状态轮廓徽标 -->
     <div class="tcard-head">
       <div class="tcard-id">
-        <span class="tcard-chan" :class="isH5 ? 'is-h5' : 'is-app'" :title="isH5 ? 'H5 线下技师通道' : '技师 App 通道'">
+        <span class="tcard-chan" :class="isH5 ? 'is-h5' : 'is-app'" :title="isH5 ? 'H5 线下技师通道' : isKefu ? '技师没有 App 账号，步骤由客服账号代点' : '技师 App 通道'">
           <svg v-if="isH5" viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M6.5 9.5l3-3M5 7l-1.5 1.5a2.1 2.1 0 003 3L8 10m1-6l1.5-1.5a2.1 2.1 0 013 3L12 7" stroke-linecap="round"/>
           </svg>
@@ -11,7 +11,7 @@
             <rect x="4" y="1.5" width="8" height="13" rx="1.6"/>
             <line x1="7" y1="12" x2="9" y2="12" stroke-linecap="round"/>
           </svg>
-          {{ isH5 ? 'H5' : 'APP' }}
+          {{ isH5 ? 'H5' : isKefu ? '客服' : 'APP' }}
         </span>
         <span class="tcard-id-val rc-mono">{{ task.caseId }}</span>
       </div>
@@ -120,6 +120,7 @@ function handleUpload() {
 }
 
 const isH5 = computed(() => (props.task.channel || 'APP').toUpperCase() === 'H5')
+const isKefu = computed(() => (props.task.channel || '').toUpperCase() === 'KEFU')
 
 /** 金字塔结论先行：把常见静默失败提炼成一句话 */
 const anomalyReason = computed(() => {

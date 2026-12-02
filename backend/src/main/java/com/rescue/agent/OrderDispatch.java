@@ -56,7 +56,7 @@ public class OrderDispatch {
     }
 
     /**
-     * simulatable：技师是本系统有 App 账号的（hu / chen），之后能用 simulate_order 跑技师流程；
+     * simulatable：技师是本系统有 App 账号的（hu / chen）；别的技师也能 simulate_order，技师步骤由客服账号代点；
      * recallFrom：已调度给别的技师、要先撤回的那位（换技师），没有为 null
      */
     public record Plan(String caseId, String statusName, Company from, Company to, boolean assign, Technician tech,
@@ -82,7 +82,7 @@ public class OrderDispatch {
                 lines.add("· 调度技师 " + tech.name() + "（" + tech.jisId() + "），车辆 " + tech.vehNo() + "（" + tech.vehId()
                         + "），救援项目保持「" + categoryName + "」");
                 lines.add("· 只派单调度、不启动模拟，订单停在「已调度」等技师签收"
-                        + (simulatable ? "；之后可以说「模拟这单」跑技师流程" : "；" + tech.name() + " 不是本系统的技师账号，签收 / 到达等要他在 App 上操作"));
+                        + (simulatable ? "；之后可以说「模拟这单」跑技师流程" : "；之后也可以说「模拟这单」，" + tech.name() + " 没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点"));
             } else {
                 lines.add("· 只派单，不调度技师，订单停在「已派单，等待救援」");
             }
@@ -242,7 +242,7 @@ public class OrderDispatch {
         }
         if (fresh.tech() != null) {
             done.add(fresh.simulatable() ? "要跑技师流程可以接着说「模拟这单」"
-                    : fresh.tech().name() + " 不是本系统的技师账号，签收 / 到达等要他在 App 上操作，本系统模拟不了");
+                    : "要跑技师流程也可以接着说「模拟这单」（" + fresh.tech().name() + " 没有 App 账号，签收到完成由客服账号代点）");
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("done", done);

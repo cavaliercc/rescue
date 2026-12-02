@@ -52,7 +52,9 @@ public class OrderResume {
             lines.add(left > 0
                     ? "· 剩余 " + left + " 个上报点接着报（每 " + snap.intervalSeconds() + " 秒一次），步骤按原来的进度点触发"
                     : "· 路线已经跑完，每 " + snap.intervalSeconds() + " 秒推一步");
-            lines.add("· 同一个模拟任务接着跑，技师用 " + techName + " 自己的 App 账号（执行时重新登录）");
+            lines.add(OrderSimulation.TECHS.contains(techKey)
+                    ? "· 同一个模拟任务接着跑，技师用 " + techName + " 自己的 App 账号（执行时重新登录）"
+                    : "· 同一个模拟任务接着跑，" + techName + " 没有 App 账号，技师步骤由客服账号代点");
             if (targetStep < 4) lines.add("⚠ 停下后 " + techName + " 在平台上仍挂着这单，完成或取消前接不了别的单");
             return String.join("\n", lines);
         }
@@ -76,7 +78,7 @@ public class OrderResume {
         if ("running".equals(snap.state()) || "paused".equals(snap.state())) {
             throw new IllegalStateException("订单 " + id + " 的模拟 " + snap.taskId() + " 还在" + ("paused".equals(snap.state()) ? "暂停中，用 task_control 继续" : "跑") + "，不用续跑");
         }
-        if (!"APP".equalsIgnoreCase(snap.channel())) throw new IllegalStateException("H5 通道的模拟不支持续跑");
+        if ("H5".equalsIgnoreCase(snap.channel())) throw new IllegalStateException("H5 通道的模拟不支持续跑");
         if (!snap.autoFlow() || snap.workId() == null || snap.workId().isBlank()) {
             throw new IllegalStateException("上次模拟 " + snap.taskId() + " 没开自动技师流程（多半是没取到救援任务号），续跑不了");
         }
@@ -91,7 +93,11 @@ public class OrderResume {
             }
         }
         if (techKey == null) {
-            throw new IllegalStateException("上次模拟的技师 " + snap.jisName() + "（" + snap.jisId() + "）不是本系统配置的技师账号，签收不了");
+            // 没有 App 账号的技师：上次就是客服代点的，这次照旧
+            if (snap.jisId() == null || snap.jisId().isBlank()) {
+                throw new IllegalStateException("上次模拟 " + snap.taskId() + " 没记下技师编号，续跑不了");
+            }
+            techKey = snap.jisId();
         }
         List<String> busy = new ArrayList<>(taskService.activeTaskIds(null, snap.jisId()));
         busy.remove(snap.taskId());
@@ -111,15 +117,21 @@ public class OrderResume {
     public Map<String, Object> run(Plan plan) {
         // 重新预检：停下到确认之间状态可能变了（别人在页面上点了、技师接了别的单）
         Plan fresh = plan(plan.caseId(), plan.stopAfter());
-        OrderSimulation.Tech tech = sim.login(fresh.techKey());
-        if (!tech.jisId().equals(fresh.snap().jisId())) throw new IllegalStateException("技师账号 acctId 变了，请重试");
-        TaskService.TaskStatus st = taskService.continueFlow(fresh.snap().taskId(), fresh.stopAfter(), tech.token());
+        String token = null;
+        String name = fresh.techName();
+        if (OrderSimulation.TECHS.contains(fresh.techKey())) {
+            OrderSimulation.Tech tech = sim.login(fresh.techKey());
+            if (!tech.jisId().equals(fresh.snap().jisId())) throw new IllegalStateException("技师账号 acctId 变了，请重试");
+            token = tech.token();
+            name = tech.name();
+        }
+        TaskService.TaskStatus st = taskService.continueFlow(fresh.snap().taskId(), fresh.stopAfter(), token);
 
         int left = Math.max(0, fresh.snap().total() - fresh.snap().reported());
         int ticks = Math.max(left, fresh.targetStep() - fresh.snap().step());
         int minutes = (int) Math.ceil(ticks * (double) fresh.snap().intervalSeconds() / 60);
         List<String> done = new ArrayList<>();
-        done.add("已续跑模拟任务 " + st.getTaskId() + "（" + tech.name() + "），从「" + STEP_NAME[fresh.snap().step()] + "」接着走到「"
+        done.add("已续跑模拟任务 " + st.getTaskId() + "（" + name + (token == null ? "，客服代点" : "") + "），从「" + STEP_NAME[fresh.snap().step()] + "」接着走到「"
                 + STEP_NAME[fresh.targetStep()] + "」");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("taskId", st.getTaskId());

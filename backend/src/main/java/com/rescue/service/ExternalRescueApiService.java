@@ -87,6 +87,22 @@ public class ExternalRescueApiService {
         return post("/api/rms/jis/jisComplete", buildTechBody(caseId, req), esbToken);
     }
 
+    /**
+     * 客服「调度介入」代技师点签收 / 到达 / 开始 / 完成（平台前端 v3.0 {@code intervene-modal.vue}，客服账号）：
+     * {@code POST rms/{jisSign|jisArrive|jisStart|jisComplete}}，body 只要 caseId + 救援任务号 + jsStatue。
+     * 和技师 App 的 {@code rms/jis/*} 不是同一组接口，不校验签收人，所以没有 App 账号的技师也能走完流程
+     * （2026-12-02 用 2612022700001 / 技师王 实测：22→30→32→34→36）。
+     */
+    public Map<String, Object> intervene(String step, String caseId, String taskId, String token) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("caseId", caseId);
+        body.put("taskId", taskId);
+        body.put("dataTransMethod", 0);
+        body.put("jsStatue", step);
+        body.put("remark", "客服介入（模拟）");
+        return post("/api/rms/" + step, body, token);
+    }
+
     private Map<String, Object> buildTechBody(String caseId, TechnicianActionRequest req) {
         Map<String, Object> body = new HashMap<>();
         body.put("caseId", caseId);

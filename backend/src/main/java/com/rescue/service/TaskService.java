@@ -98,6 +98,8 @@ public class TaskService {
     }
 
     public static final String CHANNEL_H5 = "H5";
+    /** 技师没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号「调度介入」代点（{@link KefuIntervene}），其余与 APP 相同 */
+    public static final String CHANNEL_KEFU = "KEFU";
 
     private final ExternalRescueApiService externalApi;
     private final H5RescueApiService h5Api;
@@ -117,6 +119,14 @@ public class TaskService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setStepLanded(StepLanded stepLanded) {
         this.stepLanded = stepLanded;
+    }
+
+    /** KEFU 通道的技师步骤；单测里可以直接设 */
+    private KefuIntervene kefu;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setKefu(KefuIntervene kefu) {
+        this.kefu = kefu;
     }
 
     @Data
@@ -145,6 +155,20 @@ public class TaskService {
 
     private static boolean isH5(RescueTask entity) {
         return CHANNEL_H5.equalsIgnoreCase(entity.getChannel());
+    }
+
+    private static boolean isKefu(RescueTask entity) {
+        return CHANNEL_KEFU.equalsIgnoreCase(entity.getChannel());
+    }
+
+    /** 非 H5 的技师动作：KEFU 通道走客服介入，APP 通道用技师自己的 App token */
+    private Runnable techStep(TaskContext ctx, String step, Runnable app) {
+        RescueTask e = ctx.getEntity();
+        if (!isKefu(e)) return app;
+        return () -> {
+            if (kefu == null) throw new IllegalStateException("客服介入未启用");
+            kefu.step(step, e.getCaseId(), e.getWorkId());
+        };
     }
 
     @PostConstruct
@@ -232,7 +256,7 @@ public class TaskService {
         entity.setAppVersion(req.getAppVersion());
         entity.setEsbToken(req.getEsbToken());
         boolean h5 = CHANNEL_H5.equalsIgnoreCase(req.getChannel());
-        entity.setChannel(h5 ? CHANNEL_H5 : "APP");
+        entity.setChannel(h5 ? CHANNEL_H5 : CHANNEL_KEFU.equalsIgnoreCase(req.getChannel()) ? CHANNEL_KEFU : "APP");
         entity.setH5Id(req.getH5Id());
         entity.setJisPhone(req.getJisPhone());
         // H5 设备号：任务级生成一个并绑定，之后每步都用它
@@ -670,7 +694,7 @@ public class TaskService {
                     h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
                     h5Api.jisSign(e.getH5Id(), e.getCaseId(), e.getJisName(), e.getJisPhone(), p[0], p[1]);
                 }
-                : () -> externalApi.technicianSign(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+                : techStep(ctx, "jisSign", () -> externalApi.technicianSign(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisSign", ctx, action)) {
             e.setSigned(true);
             updateTaskProgressInDb(ctx);
@@ -687,7 +711,7 @@ public class TaskService {
                     h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
                     h5Api.jisArrive(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
                 }
-                : () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+                : techStep(ctx, "jisArrive", () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisArrive", ctx, action)) {
             e.setArrived(true);
             updateTaskProgressInDb(ctx);
@@ -704,7 +728,7 @@ public class TaskService {
                     h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
                     h5Api.jisStart(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
                 }
-                : () -> externalApi.technicianStart(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+                : techStep(ctx, "jisStart", () -> externalApi.technicianStart(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisStart", ctx, action)) {
             e.setStarted(true);
             updateTaskProgressInDb(ctx);
@@ -721,7 +745,7 @@ public class TaskService {
                     h5Api.checkDevice(e.getCaseId(), e.getDeviceNumber());
                     h5Api.jisComplete(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1], resolveH5RescueCategory(ctx));
                 }
-                : () -> externalApi.technicianComplete(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken());
+                : techStep(ctx, "jisComplete", () -> externalApi.technicianComplete(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisComplete", ctx, action)) {
             e.setCompleted(true);
             updateTaskProgressInDb(ctx);

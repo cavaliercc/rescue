@@ -101,7 +101,7 @@
           >
             <div class="db-task-left">
               <span class="db-chan-chip" :class="t.channel === 'H5' ? 'is-h5' : 'is-app'">
-                {{ t.channel === 'H5' ? 'H5' : 'APP' }}
+                {{ t.channel === 'H5' ? 'H5' : t.channel === 'KEFU' ? '客服' : 'APP' }}
               </span>
               <span class="db-task-case rc-mono">{{ t.caseId }}</span>
               <span v-if="isTaskAnomalous(t)" class="rc-badge rc-badge--danger">异常</span>

@@ -218,7 +218,8 @@ public class RescueAgentTools {
 
         Map<String, Object> simProps = new LinkedHashMap<>();
         simProps.put("caseId", str("订单号 caseId"));
-        simProps.put("tech", enumOf("技师：hu=胡伟，chen=陈123456；不填自动挑空闲的。订单已调度给某位技师时只能用他", "hu", "chen"));
+        simProps.put("tech", str("技师：hu=胡伟、chen=陈123456（有 App 账号）；也可以写救援公司 1057 里别的技师姓名（如 技师王、岳京礼、张林林），"
+                + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点。不填自动挑空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
         simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
         simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
         simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
@@ -239,7 +240,7 @@ public class RescueAgentTools {
                         + "调用后只做预检并返回待确认说明，用户确认后才执行。",
                 schema(simProps, "caseId"), true,
                 args -> {
-                    OrderSimulation.Params params = new OrderSimulation.Params(
+                    OrderSimulation.Params first = new OrderSimulation.Params(
                             requireStr(args, "caseId"),
                             strArg(args, "tech", null),
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
@@ -251,10 +252,12 @@ public class RescueAgentTools {
                             20,
                             OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
                     // 技师占用要扫订单，和路线规划同时跑
-                    java.util.concurrent.CompletableFuture<Void> scan = params.autoTechnicianFlow() && !params.dispatchOnly()
+                    java.util.concurrent.CompletableFuture<Void> scan = first.autoTechnicianFlow() && !first.dispatchOnly()
                             ? techBusy.prefetch(14) : java.util.concurrent.CompletableFuture.completedFuture(null);
-                    OrderSimulation.Plan plan = simulation.plan(params);
+                    OrderSimulation.Plan planned = simulation.plan(first);
                     scan.join();
+                    OrderSimulation.Plan plan = swapBusyTech(planned);
+                    OrderSimulation.Params params = plan.params();
                     // 技师在平台上被别的单占着（本系统可能查不到）：签收必然失败，派单前就拦下
                     if (params.autoTechnicianFlow() && !params.dispatchOnly()) {
                         List<TechBusy.Holding> held = techBusy.blockingFor(plan.tech().jisId(), 14).stream()
@@ -437,8 +440,9 @@ public class RescueAgentTools {
         Map<String, Object> batchProps = new LinkedHashMap<>();
         batchProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
                 "description", "要模拟的订单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
-        batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string", "enum", OrderSimulation.TECHS),
-                "description", "用哪几位技师，默认全部（hu 胡伟，chen 陈）"));
+        batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
+                        + "步骤由客服账号代点）。默认 hu + chen"));
         batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
         batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
@@ -505,7 +509,7 @@ public class RescueAgentTools {
                         + "默认按技师绑定的车实时查（不到 1 秒）；用户要「全面扫描 / 查得全一点」时带 deep=true，按报案日期扫最近 days 天（十来秒）。"
                         + "不传 tech 查全部技师。",
                 schema(Map.of(
-                        "tech", enumOf("hu 胡伟 / chen 陈，不传查全部", "hu", "chen"),
+                        "tech", str("hu 胡伟 / chen 陈 / 技师姓名或编号（如 技师王），不传查救援公司 1057 全部绑了车的技师"),
                         "deep", bool("全面扫描：扫最近 days 天报案的在途订单，能查到调度时没带车的单，慢"),
                         "days", integer("deep 时扫最近几天报案的单，默认 14，最多 60"))), false,
                 args -> techBusy.check(strArg(args, "tech", null), intArg(args, "days", 14), boolArg(args, "deep", false))));
@@ -579,6 +583,29 @@ public class RescueAgentTools {
     }
 
     /** 模型有时把数组传成 "a,b" 字符串，两种都收 */
+    /**
+     * 没点名技师、默认挑的那位在平台上被别的单占着（本系统查不到的那种）：换一位本地和平台上都空着的技师，
+     * 先胡伟 / 陈，再救援公司里其他技师（客服代点）。点名了、已调度的单、只派单 / 不走技师流程的都不换。
+     */
+    OrderSimulation.Plan swapBusyTech(OrderSimulation.Plan plan) {
+        OrderSimulation.Params p = plan.params();
+        if (p.tech() != null || !plan.needDispatch() || !p.autoTechnicianFlow() || p.dispatchOnly()) return plan;
+        if (blockers(plan.tech().jisId(), p.caseId()).isEmpty()) return plan;
+        for (OrderSimulation.Tech t : simulation.candidates()) {
+            if (t.jisId().equals(plan.tech().jisId())) continue;
+            if (!taskService.activeTaskIds(null, t.jisId()).isEmpty() || !blockers(t.jisId(), p.caseId()).isEmpty()) continue;
+            OrderSimulation.Plan swapped = simulation.check(p.withTech(t.key())).withRoute(plan.route());
+            TechBusy.Holding h = blockers(plan.tech().jisId(), p.caseId()).get(0);
+            swapped.warnings().add(0, plan.tech().name() + " 在平台上被 " + h.caseId() + " 占着，自动换成 " + t.name());
+            return swapped;
+        }
+        return plan; // 都被占：照常走下面的拦截，报出原因
+    }
+
+    private List<TechBusy.Holding> blockers(String jisId, String caseId) {
+        return techBusy.blockingFor(jisId, 14).stream().filter(h -> !h.caseId().equals(caseId)).toList();
+    }
+
     static List<String> stringList(Object v) {
         List<String> out = new ArrayList<>();
         if (v instanceof Collection<?> c) {

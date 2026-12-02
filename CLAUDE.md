@@ -193,6 +193,10 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 - **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.
 - **Photo upload during the rescue**: `uploadPhotos=true` (column `rescue_task.upload_photos`) uploads each step's photos after jisSign/jisArrive/jisStart and gates the next jis* on them (see 救援中分步上传). Existing databases need `ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS upload_photos BOOLEAN DEFAULT FALSE;` — `db/*.sql` only runs on a fresh Postgres volume.
 - **Channel (APP / H5)**: `rescue_task.channel` picks how the technician side talks to the platform. `APP` (default) is everything above — App token, `ExternalRescueApiService`. `H5` reuses the exact same scheduler / route-walking / 25-50-100% triggers / photo gating / restart recovery, but位置上报 and the four jis* steps go through `H5RescueApiService` instead (see 「H5 模拟」). `isH5(entity)` is the one switch; nothing else in the loop changes.
+  `KEFU` is APP with the four jis* swapped for the customer-service 「调度介入」 (`KefuIntervene` → `POST rms/jisSign|jisArrive|jisStart|jisComplete`
+  `{caseId, taskId=workId, jsStatue, dataTransMethod:0, remark}` with the **客服账号** token, -999/401 → re-login once). Those endpoints do not
+  check the signer, so a technician without an App account can be walked 22→30→32→34→36 (2026-12-02, 2612022700001 / 技师王).
+  The task carries no technician token: GPS goes out tokenless, photos with the operator token.
 
 ### H5 模拟（TaskH5View `/task-h5` + TaskService 的 H5 通道）
 
@@ -283,7 +287,11 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
   只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
   要有救援坐标、该单和该技师都不能已有活跃任务（`TaskService.activeTaskIds`）；**已调度的单只能用派单技师**
-  （`dispatchJisId` 对不上 hu/chen 任何一位就拒，指定别人也拒）；未调度的单用指定技师，没指定挑第一位空闲的；
+  （指定别人就拒）；未调度的单用指定技师，没指定挑第一位空闲的（先 hu / chen，再 1057 别的技师）。
+  **技师不限 hu / chen**：`OrderSimulation.candidates()` = hu / chen + `VehicleTasks.bindings()`（1057 绑了车的技师），`tech` 可以是
+  key / 姓名（唯一包含也行）/ jisId。没有 App 账号的技师（`Tech.app()==false`，key=jisId）任务走 `KEFU` 通道、由客服账号代点，确认卡会写；
+  已调度给非 hu/chen 的单也照此跑。没点名技师、默认那位在平台上被别的单占着时，`RescueAgentTools.swapBusyTech` 自动换一位本地和平台都空着的
+  （路线不重算，确认卡第一条 ⚠ 写明换人）。`resume_order` / `tech_busy` / `simulate_orders(techs)` 同样认这些技师（批量不点名仍只用 hu / chen）。
   车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
   **平台自动派给别家的单先改派**：2026-11-30 起平台新单约 50 秒后自动派到 1030 三盟。订单还在「已派单」(10) 且 `caseToOrgId`
   不是要派的机构（默认 1057）时 `needAssign=true`，确认卡写「改派：从「三盟（1030）」改派给救援机构 1057」，执行时照样 `agentAssign`
@@ -326,7 +334,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   此时给了别的公司就是改派（status 10 才行，≥20 已被签收拒）。已调度（22）的单再给一位技师就是**换技师**：先撤回当前救援任务
   （`OrderClosing` 的 taskCancel，技师到达即任务状态 ≥32 后不行）、订单回到 20，再调度新技师；调度后不能改派公司。技师按那家公司监控中心里
   **在线且绑了技师的车**按姓名匹配（`PreDispatchController.vehicles`，要那家的调度账号），车一起带上——1057 除了胡伟 / 陈还有
-  技师王 / 岳京礼 / 张林林；只有 hu / chen 之后能 `simulate_order`（确认卡会说明）。
+  技师王 / 岳京礼 / 张林林；他们之后也能 `simulate_order`（没有 App 账号，客服代点，确认卡会说明）。
 - **`cancel_task` / `empty_run`**（`OrderClosing`）：不想跑完的单把技师放出来。语义照平台前端 v3.0，都用坐席令牌：
   - **取消救援任务** = `rescue-info.vue` 任务行「取消任务」**`POST rms/taskCancel {caseId, taskId}`**：任务变 40、技师撤回，
     **订单回到 20 供应商已签收**，之后能重新派技师 / 重新模拟（2611302700011 实测）。**到达后不行**：平台回

@@ -106,7 +106,7 @@ class OrderDispatchTest {
         OrderDispatch.Plan plan = dispatch.plan(CASE, null, "技师王");
         assertFalse(plan.assign(), "已经是 1057 的单不用再派");
         assertFalse(plan.simulatable());
-        assertTrue(plan.summary().contains("不是本系统的技师账号"));
+        assertTrue(plan.summary().contains("客服账号代点"), plan.summary());
 
         assertEquals("胡伟", dispatch.plan(CASE, null, "hu").tech().name(), "hu / chen 也认");
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> dispatch.plan(CASE, null, "李四"));
