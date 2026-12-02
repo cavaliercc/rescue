@@ -90,6 +90,14 @@ public class RescueAgentTools {
         this.mapper = mapper;
     }
 
+    /** 批量取消测试单；单测里可以不设（不设就不注册 cancel_orders） */
+    private OrderBatchCancel batchCancel;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setBatchCancel(OrderBatchCancel batchCancel) {
+        this.batchCancel = batchCancel;
+    }
+
     public List<AgentTool> all() {
         List<AgentTool> list = new ArrayList<>();
 
@@ -383,6 +391,36 @@ public class RescueAgentTools {
                             strArg(args, "reason", null), strArg(args, "remark", null), strArg(args, "subReason", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
+
+        if (batchCancel != null) {
+            Map<String, Object> bcProps = new LinkedHashMap<>();
+            bcProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "要取消的订单号；给了就只看这些，不给按 source + 日期找"));
+            bcProps.put("source", enumOf("不给 caseIds 时去哪找：agent = AI助手 create_orders 建的单（默认，不会碰别人的单）；"
+                    + "platform = 平台订单列表按报案日期找（含多订单发起页等别处建的单，可配 caseFromOrgId）", "agent", "platform"));
+            bcProps.put("beginDate", str("开始日期 yyyy-MM-dd，默认今天（北京时间）"));
+            bcProps.put("endDate", str("结束日期 yyyy-MM-dd，默认今天"));
+            bcProps.put("caseFromOrgId", integer("source=platform 时只取这个来源机构的单，如 1069"));
+            bcProps.put("includeRunning", bool("本系统还有模拟在跑 / 暂停的单也取消，默认 false（跳过，可能有人在用）"));
+            bcProps.put("reason", str("取消原因，同 cancel_order，默认 5 重复报案"));
+            bcProps.put("subReason", str("子原因，同 cancel_order，默认 21 误操作"));
+            bcProps.put("remark", str("备注，不给自动写一句"));
+            list.add(new AgentTool("cancel_orders",
+                    "批量取消订单（写操作，需用户确认）：清理测试单用。挑出候选单逐单预检，一张确认卡列出要取消的和跳过的（已结束、"
+                            + "本系统模拟还在跑的默认跳过），确认后用客服账号逐单整单取消，单个失败不影响其它单；一次最多 "
+                            + OrderBatchCancel.MAX_ORDERS + " 单。"
+                            + "用户说「把今天建的测试单都取消 / 清理一下测试单」就用它（默认找 AI助手今天建的单）；只取消一单用 cancel_order。",
+                    schema(bcProps), true,
+                    args -> {
+                        Integer org = args.get("caseFromOrgId") == null ? null : intArg(args, "caseFromOrgId", 0);
+                        OrderBatchCancel.Plan plan = batchCancel.plan(new OrderBatchCancel.Params(
+                                stringList(args.get("caseIds")), strArg(args, "source", "agent"),
+                                strArg(args, "beginDate", null), strArg(args, "endDate", null), org,
+                                boolArg(args, "includeRunning", false), strArg(args, "reason", null),
+                                strArg(args, "subReason", null), strArg(args, "remark", null)));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> batchCancel.run(plan));
+                    }));
+        }
 
         list.add(new AgentTool("retract_order",
                 "收回订单（写操作，需用户确认）：把订单从救援公司收回（平台订单详情的「收回」），订单回到「未派单」，"
