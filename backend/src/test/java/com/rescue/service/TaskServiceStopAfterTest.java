@@ -32,6 +32,7 @@ import static org.mockito.Mockito.when;
 class TaskServiceStopAfterTest {
 
     private ExternalRescueApiService api;
+    private RescueTaskMapper mapper;
     private TaskService service;
     /** 调度器收到的每一拍，测试里手动一拍一拍地跑 */
     private final Deque<Runnable> ticks = new ArrayDeque<>();
@@ -46,8 +47,9 @@ class TaskServiceStopAfterTest {
             return mock(ScheduledFuture.class);
         });
         when(api.reportLocation(anyDouble(), anyDouble(), anyString(), any())).thenReturn(Map.of("code", 200));
+        mapper = mock(RescueTaskMapper.class);
         service = new TaskService(api, mock(H5RescueApiService.class), mock(CaseFileService.class),
-                mock(ReportSceneService.class), mock(ReportSimulationService.class), mock(RescueTaskMapper.class),
+                mock(ReportSceneService.class), mock(ReportSimulationService.class), mapper,
                 scheduler, new ObjectMapper().findAndRegisterModules(), mock(JdbcTemplate.class));
     }
 
@@ -164,6 +166,8 @@ class TaskServiceStopAfterTest {
 
         TaskService.TaskStatus st = service.continueFlow(id, null, "tok-fresh");
         assertEquals(TaskService.TaskState.running, st.getState());
+        // 库里的停止点也要清掉，否则重启恢复后又在「到达」收尾
+        verify(mapper).update(org.mockito.ArgumentMatchers.isNull(), any());
         runAllTicks();
 
         st = service.getStatus(id);

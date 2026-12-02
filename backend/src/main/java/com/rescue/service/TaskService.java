@@ -501,6 +501,12 @@ public class TaskService {
         e.setStatus(TaskState.running.name());
         e.setUpdatedAt(LocalDateTime.now());
         taskMapper.updateById(e);
+        if (stop == null) {
+            // updateById 不写 null 字段（MyBatis-Plus 默认 NOT_NULL）：不显式清掉的话库里还是旧停止点，
+            // 后端一重启恢复出来就又在那一步收尾了（2026-12-02 2612022700003 续跑到完成时发现）
+            taskMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<RescueTask>()
+                    .eq("task_id", taskId).set("stop_after", null));
+        }
         try {
             restoreTask(e);
         } catch (Exception ex) {
