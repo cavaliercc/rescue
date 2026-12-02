@@ -20,6 +20,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -117,11 +118,61 @@ class OrderSimulationTest {
     }
 
     @Test
-    void anOrderDispatchedToSomeoneElseIsRefused() {
+    void anOrderDispatchedToATechnicianWithoutAnAppAccountIsDrivenByCustomerService() {
         order(22, "3", true);
         rescueTask("999", "W1");
-        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params(null)));
-        assertTrue(e.getMessage().contains("不是本系统配置的技师账号"));
+        OrderSimulation.Plan plan = sim.plan(params(null));
+        assertEquals("999", plan.tech().jisId());
+        assertFalse(plan.tech().app());
+        assertTrue(plan.summary().contains("客服账号代点"), plan.summary());
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        assertTrue(e.getMessage().contains("签收人必须是他"), e.getMessage());
+
+        sim.run(params(null));
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals(TaskService.CHANNEL_KEFU, req.getValue().getChannel());
+        assertNull(req.getValue().getEsbToken(), "没有 App 账号，任务不带技师 token");
+        assertEquals("W1", req.getValue().getWorkId());
+        verify(cases, never()).dispatchTechnician(anyString(), any(), anyString());
+    }
+
+    @Test
+    void aTechnicianOfTheRescueCompanyCanBeNamedAndIsDispatchedWithHisCar() {
+        VehicleTasks fleet = mock(VehicleTasks.class);
+        when(fleet.bindings()).thenReturn(List.of(
+                new VehicleTasks.Binding("879", "苏A879", "101", "胡伟"),
+                new VehicleTasks.Binding("120", "苏A98C32", "555", "技师王")));
+        sim.setVehicleTasks(fleet);
+        when(preDispatch.vehicles(anyLong(), anyString())).thenReturn(ApiResponse.ok(List.of(
+                Map.of("vehId", 120, "vehNo", "苏A98C32", "jisId", "555"))));
+        order(0, "3", true);
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W5", "dispatchJisId", "555"))));
+
+        assertEquals(List.of("胡伟", "陈123456", "技师王"), sim.candidates().stream().map(OrderSimulation.Tech::name).toList(),
+                "先 App 账号，再救援公司其他技师，胡伟不重复");
+        assertEquals("555", sim.techOf("王").jisId(), "姓名包含也认");
+        assertThrows(IllegalArgumentException.class, () -> sim.techOf("李四"));
+
+        OrderSimulation.Plan plan = sim.plan(params("技师王"));
+        assertTrue(plan.summary().contains("客服账号代点"), plan.summary());
+        assertTrue(plan.vehNote().contains("苏A98C32"), plan.vehNote());
+
+        sim.run(params("技师王"));
+        ArgumentCaptor<DispatchTechnicianRequest> d = ArgumentCaptor.forClass(DispatchTechnicianRequest.class);
+        verify(cases).dispatchTechnician(eq(CASE), d.capture(), eq("operator-token"));
+        assertEquals("555", d.getValue().getRescueJsId());
+        assertEquals(120, d.getValue().getRescueVehId());
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals(TaskService.CHANNEL_KEFU, req.getValue().getChannel());
+        assertEquals("W5", req.getValue().getWorkId());
+        assertTrue(req.getValue().getAutoTechnicianFlow());
+        verify(auth, never()).appLogin("555");
     }
 
     @Test

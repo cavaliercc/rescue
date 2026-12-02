@@ -57,6 +57,14 @@ public class OrderSimulation {
         this.closing = closing;
     }
 
+    /** 1057 的车 ↔ 技师（没有 App 账号的技师从这里认）；单测里可以不设 */
+    private VehicleTasks vehicleTasks;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setVehicleTasks(VehicleTasks vehicleTasks) {
+        this.vehicleTasks = vehicleTasks;
+    }
+
     public OrderSimulation(ExternalOrderController orders, ExternalAuthController auth,
                            PreDispatchController preDispatch, RescueCaseService rescueCases,
                            TaskService taskService, AmapService amap,
@@ -90,6 +98,11 @@ public class OrderSimulation {
             return "dispatched".equals(stopAfter);
         }
 
+        Params withTech(String t) {
+            return new Params(caseId, t, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow,
+                    uploadPhotos, estArrDur, stopAfter);
+        }
+
         /** 走到停止点大约占全程的比例（签收 0%，到达 25%，开始 50%，与 TaskService 的触发点一致） */
         double flowShare() {
             String f = flowStop();
@@ -118,8 +131,14 @@ public class OrderSimulation {
         return "completed".equals(s) ? null : s;
     }
 
-    /** 技师 App 登录结果；token 只在 run 时现取（同一设备再登录会挤掉旧会话） */
+    /**
+     * 技师身份。hu / chen 是有 App 账号的（key 即 app-login 的 tech，token 只在 run 时现取——同一设备再登录会挤掉旧会话）；
+     * 其余是救援公司里没有 App 账号的技师（key = jisId，token 为空），签收 / 到达 / 开始 / 完成由客服账号代点。
+     */
     record Tech(String key, String jisId, String name, String token) {
+        boolean app() {
+            return TECHS.contains(key);
+        }
     }
 
     public record Plan(Params params, Map<String, Object> order, String workId, String dispatchedJisId,
@@ -164,6 +183,9 @@ public class OrderSimulation {
                         + str(order.get("rescueCategoryName")) + "」，车辆：" + vehNote);
             } else {
                 lines.add("· 已调度给 " + tech.name() + "，不再派单/调度");
+            }
+            if (!tech.app() && !params.dispatchOnly()) {
+                lines.add("· " + tech.name() + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点（客服「调度介入」），GPS 和照片照常");
             }
             if (params.dispatchOnly()) {
                 lines.add("· 只派单 / 调度，不启动 GPS 模拟，订单停在「已调度」，等技师签收");
@@ -232,9 +254,7 @@ public class OrderSimulation {
     Plan check(Params p, boolean requireIdleTech) {
         String caseId = p.caseId();
         if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
-        if (p.tech() != null && !TECHS.contains(p.tech())) {
-            throw new IllegalArgumentException("没有这个技师：" + p.tech() + "，可选 " + TECHS);
-        }
+        Tech wanted = p.tech() == null || p.tech().isBlank() ? null : resolve(p.tech());
         if (!amap.configured()) throw new IllegalStateException("后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），规划不了路线");
 
         Map<String, Object> order = unwrap(orders.queryOrder(caseId), "查订单");
@@ -279,7 +299,7 @@ public class OrderSimulation {
             workId = "";
         }
 
-        Tech tech = chooseTech(p.tech(), needDispatch ? "" : dispatchedJisId,
+        Tech tech = chooseTech(wanted, needDispatch ? "" : dispatchedJisId,
                 firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
         List<String> busyTech = requireIdleTech ? taskService.activeTaskIds(null, tech.jisId()) : List.of();
         if (!busyTech.isEmpty()) {
@@ -349,36 +369,84 @@ public class OrderSimulation {
     }
 
     /**
-     * 已调度的单：签收人必须是派单技师，只能用那一位（找不到对应账号就拒绝，省得跑到 jisSign 才报「技师编号不符」）。
-     * 未调度：用指定的，没指定就挑第一位手上没活的。
+     * 已调度的单：签收人必须是派单技师——有 App 账号的用他自己的账号，没有的由客服代点（指定了别人就拒）。
+     * 未调度：用指定的，没指定就先挑有 App 账号且手上没活的，再挑救援公司里其他没活的技师。
      */
-    private Tech chooseTech(String wanted, String dispatchedJisId, String dispatchedName) {
+    private Tech chooseTech(Tech wanted, String dispatchedJisId, String dispatchedName) {
         if (!dispatchedJisId.isBlank()) {
+            if (wanted != null && !wanted.jisId().equals(dispatchedJisId)) {
+                throw new IllegalStateException("这单已调度给 " + (dispatchedName.isBlank() ? dispatchedJisId : dispatchedName)
+                        + "，签收人必须是他，不能换成 " + wanted.name() + "（要换人先用 dispatch_order 换技师）");
+            }
             for (String key : TECHS) {
                 Tech t = identity(key);
-                if (dispatchedJisId.equals(t.jisId())) {
-                    if (wanted != null && !wanted.equals(key)) {
-                        throw new IllegalStateException("这单已调度给 " + t.name() + "，签收人必须是他，不能换成 " + wanted);
-                    }
-                    return t;
-                }
+                if (dispatchedJisId.equals(t.jisId())) return t;
             }
-            throw new IllegalStateException("这单已调度给 " + (dispatchedName.isBlank() ? "" : dispatchedName)
-                    + "（jisId=" + dispatchedJisId + "），不是本系统配置的技师账号，签收不了");
+            Tech t = new Tech(dispatchedJisId, dispatchedJisId,
+                    dispatchedName.isBlank() ? "技师 " + dispatchedJisId : dispatchedName, null);
+            identities.putIfAbsent(dispatchedJisId, t);
+            return t;
         }
-        if (wanted != null) return identity(wanted);
-        Tech first = null;
-        for (String key : TECHS) {
-            Tech t = identity(key);
-            if (first == null) first = t;
+        if (wanted != null) return wanted;
+        List<Tech> all = candidates();
+        for (Tech t : all) {
             if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) return t;
         }
-        return first;
+        return all.get(0);
+    }
+
+    /** 能用来模拟的技师：先 hu / chen（App 账号），再救援公司里其他绑了车的技师（客服代点） */
+    List<Tech> candidates() {
+        List<Tech> out = new ArrayList<>();
+        for (String key : TECHS) out.add(identity(key));
+        for (Tech t : roster()) {
+            if (out.stream().noneMatch(o -> o.jisId().equals(t.jisId()))) out.add(t);
+        }
+        return out;
+    }
+
+    /** 救援公司（默认 1057）里绑了车、没有 App 账号的技师；查不了返回空 */
+    List<Tech> roster() {
+        List<Tech> out = new ArrayList<>();
+        if (vehicleTasks == null) return out;
+        List<VehicleTasks.Binding> bindings;
+        try {
+            bindings = vehicleTasks.bindings();
+        } catch (RuntimeException e) {
+            log.info("[agent] 查车辆技师绑定失败: {}", e.getMessage());
+            return out;
+        }
+        if (bindings == null) return out;
+        for (VehicleTasks.Binding b : bindings) {
+            if (b.jisId() == null || b.jisId().isBlank()) continue;
+            if (out.stream().anyMatch(t -> t.jisId().equals(b.jisId()))) continue;
+            if (identities.values().stream().anyMatch(c -> c.app() && c.jisId().equals(b.jisId()))) continue;
+            Tech t = identities.computeIfAbsent(b.jisId(),
+                    id -> new Tech(id, id, b.jisName().isBlank() ? "技师 " + id : b.jisName(), null));
+            out.add(t);
+        }
+        return out;
+    }
+
+    /** hu / chen、技师编号或姓名（全名优先，唯一包含也行）→ 技师 */
+    Tech resolve(String wanted) {
+        String w = wanted.trim();
+        if (TECHS.contains(w.toLowerCase())) return identity(w.toLowerCase());
+        List<Tech> all = candidates();
+        for (Tech t : all) if (t.jisId().equals(w) || t.name().equals(w)) return t;
+        Tech cached = identities.get(w);
+        if (cached != null) return cached;
+        List<Tech> hits = all.stream().filter(t -> t.name().contains(w) || w.contains(t.name())).toList();
+        if (hits.size() == 1) return hits.get(0);
+        List<String> names = all.stream().map(Tech::name).toList();
+        throw new IllegalArgumentException(hits.isEmpty()
+                ? "没有这个技师：" + w + "，可选 " + names
+                : "「" + w + "」匹配到多位技师，说全名：" + hits.stream().map(Tech::name).toList());
     }
 
     /** 技师身份（缓存，不重新登录）：批量模拟要 jisId 判断技师空没空、要姓名展示 */
     Tech techOf(String key) {
-        return identity(key);
+        return TECHS.contains(key) ? identity(key) : resolve(key);
     }
 
     private Tech identity(String key) {
@@ -437,8 +505,8 @@ public class OrderSimulation {
                 for (String w : route.warnings()) done.add("⚠ " + w);
             }
 
-            // 2. 技师现登录（token 要最新的）
-            Tech tech = login(plan.tech().key());
+            // 2. 有 App 账号的技师现登录（token 要最新的）；没有的由客服代点，不用登录
+            Tech tech = plan.tech().app() ? login(plan.tech().key()) : plan.tech();
             if (!tech.jisId().equals(plan.tech().jisId())) throw new IllegalStateException("技师账号 acctId 变了，请重试");
             String operatorToken = auth.getCachedToken();
 
@@ -461,6 +529,7 @@ public class OrderSimulation {
                 d.setEstArrDur(p.estArrDur());
                 rescueCases.dispatchTechnician(caseId, d, operatorToken);
                 done.add("已调度技师 " + tech.name());
+                if (!tech.app()) done.add(tech.name() + " 没有 App 账号，技师步骤由客服账号代点");
             }
 
             // 4. workId：调度后平台才生成任务，稍等再取
@@ -497,7 +566,7 @@ public class OrderSimulation {
             req.setCompanyName(companyName.isEmpty() ? null : companyName);
             req.setCompanyId(intOrNull(plan.order().get("caseFromOrgId")));
             req.setEsbToken(tech.token());
-            req.setChannel("APP");
+            req.setChannel(tech.app() ? "APP" : TaskService.CHANNEL_KEFU);
             req.setAutoTechnicianFlow(autoFlow);
             req.setUploadPhotos(photos);
             req.setRescueType(intOrNull(plan.order().get("rescueType")));

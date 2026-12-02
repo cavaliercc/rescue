@@ -76,8 +76,11 @@ class VehicleTasksTest {
         ExternalOrderController orders = mock(ExternalOrderController.class);
         OrderSimulation sim = mock(OrderSimulation.class);
         TaskService tasks = mock(TaskService.class);
-        when(sim.techOf("hu")).thenReturn(new OrderSimulation.Tech("hu", "18110199000001", "胡伟", "t"));
-        when(sim.techOf("chen")).thenReturn(new OrderSimulation.Tech("chen", "23090182000001", "陈123456", "t"));
+        OrderSimulation.Tech huT = new OrderSimulation.Tech("hu", "18110199000001", "胡伟", "t");
+        OrderSimulation.Tech chenT = new OrderSimulation.Tech("chen", "23090182000001", "陈123456", "t");
+        when(sim.techOf("hu")).thenReturn(huT);
+        when(sim.techOf("chen")).thenReturn(chenT);
+        when(sim.candidates()).thenReturn(List.of(huT, chenT));
         when(tasks.activeTaskIds(anyString(), isNull())).thenReturn(List.of());
         when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of());
         TechBusy busy = new TechBusy(orders, sim, tasks, fast);

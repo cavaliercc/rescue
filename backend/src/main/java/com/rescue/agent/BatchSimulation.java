@@ -169,10 +169,9 @@ public class BatchSimulation {
         ids.removeIf(s -> s == null || s.isBlank());
         if (ids.size() < 2) throw new IllegalArgumentException("批量至少 2 单；只有一单用 simulate_order");
         if (ids.size() > MAX_ORDERS) throw new IllegalArgumentException("一批最多 " + MAX_ORDERS + " 单（收到 " + ids.size() + "）");
-        List<String> techs = p.techs() == null || p.techs().isEmpty() ? OrderSimulation.TECHS : p.techs();
-        for (String t : techs) {
-            if (!OrderSimulation.TECHS.contains(t)) throw new IllegalArgumentException("没有这个技师：" + t + "，可选 " + OrderSimulation.TECHS);
-        }
+        // 不指定只用 hu / chen（App 账号）；也可以点名救援公司里别的技师（姓名 / 编号），他们的步骤由客服代点
+        List<String> techs = p.techs() == null || p.techs().isEmpty() ? OrderSimulation.TECHS
+                : p.techs().stream().map(t -> sim.techOf(t.trim()).key()).distinct().toList();
 
         // 逐单只读预检（不要求技师此刻空闲，批量会排队等）；任何一单不行整批不出确认卡，免得跑一半才发现
         List<String> errors = new ArrayList<>();
@@ -213,7 +212,7 @@ public class BatchSimulation {
                 String key = c.tech().key();
                 if (!techs.contains(key)) {
                     throw new IllegalStateException("订单 " + c.params().caseId() + " 已调度给 " + c.tech().name()
-                            + "，但这批只用 " + techs + "，把他加上或去掉这单");
+                            + "，但这批只用 " + techs.stream().map(t -> sim.techOf(t).name()).toList() + "，把他加上或去掉这单");
                 }
                 if (platformBusy.containsKey(key)) {
                     throw new IllegalStateException("订单 " + c.params().caseId() + " 已调度给 " + c.tech().name() + "，但他在平台上被 "
