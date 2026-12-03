@@ -578,6 +578,11 @@ public class TaskService {
         if (!ctx.getLogs().isEmpty()) {
             ctx.setLastLog(ctx.getLogs().get(ctx.getLogs().size() - 1));
         }
+        try {
+            ctx.setStageNote(hookStore.latestNote(task.getTaskId()));
+        } catch (RuntimeException ex) {
+            log.warn("恢复任务 {} 的钩子提示失败: {}", task.getTaskId(), ex.getMessage());
+        }
         activeTasks.put(task.getTaskId(), ctx);
         log.info("恢复任务 {}, 当前进度 {}/{}", task.getTaskId(), task.getCurrentPointIndex(), ctx.getPoints().size());
         
@@ -930,24 +935,35 @@ public class TaskService {
         entity.setReportMessage(reportSceneService.scenePath(scene));
     }
 
-    /** 到了任务上配置的触发阶段就把报备交给 ReportSimulationService（异步），只提交一次 */
     // ── 步骤钩子 ─────────────────────────────────────────────────
 
-    /** taskId → stage → 钩子（返回一句结果说明）；只在内存，后端重启就丢 */
-    private final Map<String, Map<String, java.util.function.Supplier<String>>> stageHooks = new ConcurrentHashMap<>();
+    /** 钩子存哪：线上是 task_stage_hook 表（重启不丢），单测 / 没有库时是内存 */
+    private StageHookStore hookStore = new StageHookStore.Memory();
+    /** kind → 处理者；处理者构造时自己登记（见 {@link StageHookHandler}） */
+    private final Map<String, StageHookHandler> hookHandlers = new ConcurrentHashMap<>();
     private final java.util.concurrent.ExecutorService hookPool = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "task-stage-hook");
         t.setDaemon(true);
         return t;
     });
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setHookStore(StageHookStore hookStore) {
+        this.hookStore = hookStore;
+    }
+
+    public void registerHookHandler(StageHookHandler handler) {
+        hookHandlers.put(handler.kind(), handler);
+    }
+
     /**
      * 技师步骤成功后跑一次的钩子（signed / arrived / started / completed），异步执行，结果写进任务状态的 {@code stageNote}。
-     * 注册时那一步已经过了（签收在 {@code start()} 里同步做完）就马上跑。
+     * 钩子只存 kind + payload（落库），后端重启后照样在那一步触发。注册时那一步已经过了（签收在 {@code start()} 里同步做完）就马上跑。
      */
-    public void onStage(String taskId, String stage, java.util.function.Supplier<String> hook) {
+    public void onStage(String taskId, String stage, String kind, String payload) {
         TaskContext ctx = activeTasks.get(taskId);
         if (ctx == null) throw new IllegalArgumentException("任务不存在: " + taskId);
+        if (!hookHandlers.containsKey(kind)) throw new IllegalArgumentException("没有这种步骤钩子：" + kind);
         RescueTask e = ctx.getEntity();
         boolean passed = switch (stage) {
             case "signed" -> Boolean.TRUE.equals(e.getSigned());
@@ -956,25 +972,47 @@ public class TaskService {
             case "completed" -> Boolean.TRUE.equals(e.getCompleted());
             default -> throw new IllegalArgumentException("没有这个步骤：" + stage);
         };
+        String waiting = "等走到「" + stageLabel(stage) + "」";
+        hookStore.add(taskId, stage, kind, payload, waiting);
         if (passed) {
-            runHook(ctx, stage, hook);
+            runHooks(ctx, stage);
         } else {
-            stageHooks.computeIfAbsent(taskId, k -> new ConcurrentHashMap<>()).put(stage, hook);
-            ctx.setStageNote("等走到「" + stageLabel(stage) + "」");
+            ctx.setStageNote(waiting);
         }
     }
 
-    private void runHook(TaskContext ctx, String stage, java.util.function.Supplier<String> hook) {
-        ctx.setStageNote(stageLabel(stage) + "后：执行中…");
+    /** 把这一步登记的钩子逐个取走执行（取走是原子的，每个只跑一次） */
+    private void runHooks(TaskContext ctx, String stage) {
+        StageHookStore.Hook hook;
+        while ((hook = hookStore.claim(ctx.getEntity().getTaskId(), stage)) != null) {
+            runHook(ctx, hook);
+        }
+    }
+
+    private void runHook(TaskContext ctx, StageHookStore.Hook hook) {
+        String label = stageLabel(hook.stage());
+        StageHookHandler handler = hookHandlers.get(hook.kind());
+        if (handler == null) {
+            String note = label + "后：没有「" + hook.kind() + "」的处理者，没有执行";
+            ctx.setStageNote(note);
+            hookStore.note(hook.id(), note, true);
+            log.warn("[hook] 任务 {} {}", ctx.getEntity().getTaskId(), note);
+            return;
+        }
+        String running = label + "后：执行中…";
+        ctx.setStageNote(running);
+        hookStore.note(hook.id(), running, false);
         hookPool.submit(() -> {
             String note;
             try {
-                note = hook.get();
+                note = handler.run(hook.payload());
             } catch (RuntimeException ex) {
                 note = "失败：" + ex.getMessage();
             }
-            ctx.setStageNote(stageLabel(stage) + "后：" + note);
-            log.info("[hook] 任务 {} {} 钩子：{}", ctx.getEntity().getTaskId(), stage, note);
+            String text = label + "后：" + note;
+            ctx.setStageNote(text);
+            hookStore.note(hook.id(), text, true);
+            log.info("[hook] 任务 {} {} 钩子：{}", ctx.getEntity().getTaskId(), hook.stage(), note);
         });
     }
 
@@ -988,10 +1026,9 @@ public class TaskService {
         };
     }
 
+    /** 到了任务上配置的触发阶段就把报备交给 ReportSimulationService（异步），只提交一次；同时跑这一步登记的钩子 */
     private void fireReportIfDue(TaskContext ctx, String stage) {
-        Map<String, java.util.function.Supplier<String>> hooks = stageHooks.get(ctx.getEntity().getTaskId());
-        java.util.function.Supplier<String> hook = hooks == null ? null : hooks.remove(stage);
-        if (hook != null) runHook(ctx, stage, hook);
+        runHooks(ctx, stage);
         RescueTask entity = ctx.getEntity();
         if (entity.getReportSceneId() == null || Boolean.TRUE.equals(entity.getReportDone())) return;
         if (!stage.equals(entity.getReportTrigger())) return;

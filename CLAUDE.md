@@ -279,6 +279,10 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   执行失败不保留、要重来就再问一次。确认 / 取消后页面追加一条「【已执行】/【执行失败】/【已取消】…」的 assistant 消息，
   随历史回传，模型据此知道到底执行了没有。执行结果带 `taskId`（`simulate_order`）时，那条消息下挂 `components/agent/TaskProgressCard.vue`：
   每 5 s 拉 `/api/task/status`，显示进度 / 签收·到达·开始·完成 / 上报点数 / 照片进度，跑完或连续 3 次失败就停，keep-alive 切走时暂停。
+  **后端重启后确认卡照样能点**：执行动作是闭包只在内存，所以 `agent_action_log` 另存工具调用的原始参数（`args` 列，启动时 `ADD COLUMN IF NOT EXISTS`）。
+  内存里找不到时 `ActionLog.takeStored` 原子地把库里那条本人的 pending 标成 `executing` 取出，用同样的参数把工具**重新预检**一次，
+  说明和卡上一字不差才执行；不一样（建单的随机车牌地址、随机终点路线一重抽就变，或平台状态变了）就不执行、记失败并列出差异行，让用户重新发起。
+  取消不用重新预检；超过 10 分钟照样过期。
 - **免确认**（页面右上角开关，`localStorage.agentAutoConfirm`，默认关）：`POST /api/agent/chat` 带 `autoConfirm:true` 时，
   写工具预检通过就在这一轮里**直接执行**——仍然 `PendingActions.register` + `confirm`（操作记录照常），`Action.state` 回 done / failed
   带 `result` / `error`，tool 结果给模型的是 `status=executed` / `failed`；页面照手动确认的样子追加「【已执行】/【执行失败】」说明和进度卡。
@@ -383,7 +387,10 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **过程中报备**：`simulate_order` 带 `reportScene`（+ `reportAt` signed/arrived/started/completed，默认 arrived，+ 录入值）时，
   预览就用 `ReportFiling.plan(params, assignTo)` 把场景和录入值定好写进确认卡（订单还没派、模拟会先派给 1057 的也放行），
   执行后 `TaskService.onStage(taskId, stage, hook)` 挂钩子：那一步 jis* 成功时（`fireReportIfDue` 里）异步提交，结果进任务状态的
-  `stageNote`、进度卡显示「报备：到达后：…」。注册时那一步已过（签收在 `start()` 里同步做完）就马上跑。钩子只在内存，后端重启就丢。
+  `stageNote`、进度卡显示「报备：到达后：…」。注册时那一步已过（签收在 `start()` 里同步做完）就马上跑。钩子**落库**（`task_stage_hook`，`JdbcStageHookStore` 启动时建表）：
+  只存 `kind` + `payload`（报备是 `ReportStageHook` 把 `ReportFiling.Plan` 存成 JSON），处理者（`StageHookHandler`）构造时向 `TaskService.registerHookHandler` 登记；
+  每一步成功时按 (taskId, stage) 原子地取走（pending → running，只跑一次），进度卡的 `stageNote` 也存在行上、任务恢复时读回。
+  重启那一刻正在执行（running）的钩子启动时标结束、**不重做**（可能已提交到平台，重做就是重复报备）。
   ⚠️ **订单结束后不能报备**：已完成的单提交平台回「[-1] 订单已结束，中止报备操作！」，`ReportFiling` 预检对 36/38/40 直接拒。
   **平台上目前没有任何客户配了「补贴」类报备场景**（2026-11-30 扫 176 家客户 × 事故/故障都没有），补贴类报备走不到；
   1069 只有「转预约」下两个预约时间场景。预约时间类已实跑：到达时报「报备预约」→ 平台「已提交（预约时间），自动回复：收到，请自行转预约」。
@@ -406,7 +413,9 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   已调度的单（`!needDispatch`）绑派单技师，其余按队列长度轮流分。确认后**立刻返回 `batchId`**，后台跑；同一时间只允许一批。
   一单（含等技师）最长 60 分钟，超时放弃接着排。`GET /api/agent/batches/{id}`（`batch_status` 同源）回每单状态 + 任务进度 / 四个节点；
   `POST /api/agent/batches/{id}/stop` 只是不再启动后面的单，在跑的照常跑完（页面「停止批量」按钮，按钮本身即确认）。
-  批次只在内存：**后端重启后没启动的单不会再启动**（已启动的任务照常由 TaskService 恢复）。页面 `components/agent/BatchProgressCard.vue`
+  批次**落库**（`agent_batch` 表，一批一行存整批 JSON，`BatchStore` 启动时建表），每次单子状态变化都写一次；
+  后端起来后（`ApplicationReadyEvent`，任务已由 TaskService 恢复）`resumeSaved` 读回最近 20 批，没结束的接着排：已启动的单接着等它的任务，
+  没启动的照常启动；重启那一刻正在派单 / 调度 / 启动（STARTING）的单在本系统找得到活跃任务就认领，找不到就记失败、**不重做**（免得重复派单）。页面 `components/agent/BatchProgressCard.vue`
   每 5 s 拉一次。随机终点的路线在启动时才规划（预览要逐单查高德太慢），所以批量的确认卡没有里程，里程写在每单的状态里。
 - **`submit_report`**（`ReportFiling`）= 「新增报备」页 platform-submit 的同一条路（`ProblemReportRecordService.submitWithRecord`，
   救援公司账号提交、不写 `report_record`）。`plan()` 只读：查单 → **订单必须已派给 `agent.simulate.rescue-org-id`（1057，报备账号所属）**，

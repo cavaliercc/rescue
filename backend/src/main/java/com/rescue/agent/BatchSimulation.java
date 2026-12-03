@@ -3,6 +3,8 @@ package com.rescue.agent;
 import com.rescue.service.TaskService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
@@ -27,7 +29,9 @@ import java.util.function.BooleanSupplier;
  * <p>
  * 已调度给某位技师的单只能进他的队列；其余单按队列长度轮流分配。确认后立刻返回批次号，进度走
  * {@link #status}（页面每 5 s 拉一次）。停止只是不再启动后面的单，已经在跑的任务照常跑完（要停用 task_control）。
- * 批次只在内存里：后端重启后已启动的任务会照常恢复（TaskService 持久化），还没启动的单就不会再启动了。
+ * 批次落库（{@link BatchStore}，agent_batch 表）：后端重启后 {@link #resumeSaved} 把没跑完的批次接着排——
+ * 已启动的单接着等它的任务跑完（任务本身由 TaskService 恢复），没启动的照常启动；重启那一刻正在派单 / 调度 / 启动的单
+ * 结果不确定，能在本系统找到它的活跃任务就接着等，找不到就记失败、不重做（免得重复派单）。
  */
 @Slf4j
 @Component
@@ -52,6 +56,8 @@ public class BatchSimulation {
     });
     private static final AtomicInteger THREADS = new AtomicInteger();
     private final Map<String, Batch> batches = new ConcurrentHashMap<>();
+    /** 批次落库；单测里是 null（只在内存） */
+    private BatchStore store;
 
     @Autowired
     public BatchSimulation(OrderSimulation sim, TaskService taskService, TechBusy techBusy) {
@@ -68,6 +74,11 @@ public class BatchSimulation {
         this.techBusy = techBusy;
         this.pollMs = pollMs;
         this.taskTimeoutMs = taskTimeoutMs;
+    }
+
+    @Autowired(required = false)
+    void setStore(BatchStore store) {
+        this.store = store;
     }
 
     /** 每单共用的模拟参数（技师由批量分配，不在这里） */
@@ -128,17 +139,25 @@ public class BatchSimulation {
         volatile String message = "";
 
         Item(PlannedItem p) {
-            this.caseId = p.caseId();
-            this.techKey = p.techKey();
-            this.techName = p.techName();
-            this.bound = p.bound();
+            this(p.caseId(), p.techKey(), p.techName(), p.bound());
+        }
+
+        Item(String caseId, String techKey, String techName, boolean bound) {
+            this.caseId = caseId;
+            this.techKey = techKey;
+            this.techName = techName;
+            this.bound = bound;
+        }
+
+        boolean ended() {
+            return state == ItemState.DONE || state == ItemState.FAILED || state == ItemState.SKIPPED;
         }
     }
 
     static final class Batch {
         final String id;
         final String owner;
-        final LocalDateTime createdAt = com.rescue.util.PlatformTime.now();
+        final LocalDateTime createdAt;
         final Params params;
         final List<Item> items;
         final AtomicInteger workersLeft;
@@ -146,7 +165,12 @@ public class BatchSimulation {
         volatile LocalDateTime finishedAt;
 
         Batch(String id, String owner, Params params, List<Item> items, int workers) {
+            this(id, owner, params, items, workers, com.rescue.util.PlatformTime.now());
+        }
+
+        Batch(String id, String owner, Params params, List<Item> items, int workers, LocalDateTime createdAt) {
             this.id = id;
+            this.createdAt = createdAt;
             this.owner = owner;
             this.params = params;
             this.items = items;
@@ -278,6 +302,7 @@ public class BatchSimulation {
             Batch batch = new Batch(id, owner, plan.params(), items, queues.size());
             batches.put(id, batch);
             trim();
+            persist(batch);
             for (List<Item> q : queues.values()) pool.submit(() -> work(batch, q));
             log.info("[agent] 批量模拟 {} 启动 {} 单，{} 条技师队列，发起人 {}", id, items.size(), queues.size(), owner);
 
@@ -297,9 +322,14 @@ public class BatchSimulation {
     private void work(Batch batch, List<Item> queue) {
         try {
             for (Item it : queue) {
+                if (it.ended()) continue; // 重启前已经有结果
+                if (it.state == ItemState.RUNNING && it.taskId != null) {
+                    // 重启前已启动：接着等它跑完
+                    awaitTask(batch, it, System.currentTimeMillis() + taskTimeoutMs);
+                    continue;
+                }
                 if (batch.stopRequested) {
-                    it.state = ItemState.SKIPPED;
-                    it.message = "批量已停止，没有启动";
+                    set(batch, it, ItemState.SKIPPED, "批量已停止，没有启动");
                     continue;
                 }
                 runOne(batch, it);
@@ -309,6 +339,7 @@ public class BatchSimulation {
                 batch.finishedAt = com.rescue.util.PlatformTime.now();
                 log.info("[agent] 批量模拟 {} 结束：{}", batch.id, counts(batch));
             }
+            persist(batch);
         }
     }
 
@@ -321,24 +352,30 @@ public class BatchSimulation {
                 finishWaiting(batch, it, "等技师空闲超时");
                 return;
             }
-            it.state = ItemState.STARTING;
-            it.message = "派单 / 调度 / 规划路线…";
+            set(batch, it, ItemState.STARTING, "派单 / 调度 / 规划路线…");
             OrderSimulation.Result r = sim.run(singleParams(batch.params, it.caseId, it.techKey));
             if (r.taskId() == null) {
                 // 只派单调度：没有模拟任务，派完就算这单完成
-                it.state = ItemState.DONE;
-                it.message = "已调度给 " + it.techName + "，没有启动模拟";
+                set(batch, it, ItemState.DONE, "已调度给 " + it.techName + "，没有启动模拟");
                 return;
             }
             it.taskId = r.taskId();
-            it.state = ItemState.RUNNING;
-            it.message = r.routeKm() + " km，" + r.totalPoints() + " 个上报点，约 " + r.estimatedMinutes() + " 分钟";
-            String taskId = r.taskId();
+            set(batch, it, ItemState.RUNNING, r.routeKm() + " km，" + r.totalPoints() + " 个上报点，约 " + r.estimatedMinutes() + " 分钟");
+            awaitTask(batch, it, deadline);
+        } catch (RuntimeException e) {
+            set(batch, it, ItemState.FAILED, e.getMessage());
+            log.warn("[agent] 批量 {} 订单 {} 失败: {}", batch.id, it.caseId, e.getMessage());
+        }
+    }
+
+    /** 等已启动的这单跑完，按停止点判定成败 */
+    private void awaitTask(Batch batch, Item it, long deadline) {
+        try {
+            String taskId = it.taskId;
             // 停止批量不打断已启动的任务：这里不看 stopRequested，等它自己跑完
             boolean ended = waitUntil(() -> finished(taskId), null, deadline);
             if (!ended) {
-                it.state = ItemState.FAILED;
-                it.message = "跑了超过 " + taskTimeoutMs / 60_000 + " 分钟还没结束，不再等它，接着排下一单";
+                set(batch, it, ItemState.FAILED, "跑了超过 " + taskTimeoutMs / 60_000 + " 分钟还没结束，不再等它，接着排下一单");
                 return;
             }
             TaskService.TaskStatus st = taskService.getStatus(taskId);
@@ -349,23 +386,25 @@ public class BatchSimulation {
             };
             boolean ok = "completed".equals(String.valueOf(st.getState())) && (!st.isAutoTechnicianFlow() || reached);
             String goal = st.getStopAfter() == null ? "完成" : OrderSimulation.STOP_LABEL.get(st.getStopAfter());
-            it.state = ok ? ItemState.DONE : ItemState.FAILED;
-            it.message = ok ? (st.getStopAfter() == null ? "已跑完" : "已停在「" + goal + "」")
-                    : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「" + goal + "」，看任务日志");
+            set(batch, it, ok ? ItemState.DONE : ItemState.FAILED, ok ? (st.getStopAfter() == null ? "已跑完" : "已停在「" + goal + "」")
+                    : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「" + goal + "」，看任务日志"));
         } catch (RuntimeException e) {
-            it.state = ItemState.FAILED;
-            it.message = e.getMessage();
+            set(batch, it, ItemState.FAILED, e.getMessage());
             log.warn("[agent] 批量 {} 订单 {} 失败: {}", batch.id, it.caseId, e.getMessage());
         }
     }
 
+    private void set(Batch batch, Item it, ItemState state, String message) {
+        it.state = state;
+        it.message = message;
+        persist(batch);
+    }
+
     private void finishWaiting(Batch batch, Item it, String timeoutMsg) {
         if (batch.stopRequested) {
-            it.state = ItemState.SKIPPED;
-            it.message = "批量已停止，没有启动";
+            set(batch, it, ItemState.SKIPPED, "批量已停止，没有启动");
         } else {
-            it.state = ItemState.FAILED;
-            it.message = timeoutMsg;
+            set(batch, it, ItemState.FAILED, timeoutMsg);
         }
     }
 
@@ -398,7 +437,7 @@ public class BatchSimulation {
     /** batchId 为空 = 最近一批 */
     public Map<String, Object> status(String batchId) {
         Batch b = batchId == null || batchId.isBlank() ? latest() : batches.get(batchId);
-        if (b == null) throw new IllegalStateException(batchId == null || batchId.isBlank() ? "还没有批量模拟" : "没有批次 " + batchId + "（后端重启后批次记录会丢失）");
+        if (b == null) throw new IllegalStateException(batchId == null || batchId.isBlank() ? "还没有批量模拟" : "没有批次 " + batchId + "（只保留最近 " + KEEP_BATCHES + " 批）");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("batchId", b.id);
         out.put("state", b.finished() ? (b.stopRequested ? "stopped" : "finished") : (b.stopRequested ? "stopping" : "running"));
@@ -441,6 +480,7 @@ public class BatchSimulation {
         if (b == null) throw new IllegalStateException("没有在跑的批量模拟");
         if (b.finished()) throw new IllegalStateException("批次 " + b.id + " 已经结束了");
         b.stopRequested = true;
+        persist(b);
         log.info("[agent] 批量模拟 {} 请求停止", b.id);
         return status(b.id);
     }
@@ -467,6 +507,120 @@ public class BatchSimulation {
                 .limit(batches.size() - KEEP_BATCHES)
                 .map(b -> b.id).toList()
                 .forEach(batches::remove);
+    }
+
+    // ── 落库 / 重启恢复 ─────────────────────────────────────────
+
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private void persist(Batch b) {
+        if (store == null) return;
+        store.save(b.id, b.owner, b.finished(), snapshot(b));
+    }
+
+    static Map<String, Object> snapshot(Batch b) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", b.id);
+        m.put("owner", b.owner);
+        m.put("createdAt", b.createdAt.format(TS));
+        m.put("finishedAt", b.finishedAt == null ? null : b.finishedAt.format(TS));
+        m.put("stopRequested", b.stopRequested);
+        Params p = b.params;
+        Map<String, Object> pm = new LinkedHashMap<>();
+        pm.put("caseIds", p.caseIds());
+        pm.put("techs", p.techs());
+        pm.put("rescueOrgId", p.rescueOrgId());
+        pm.put("speedKmh", p.speedKmh());
+        pm.put("intervalSeconds", p.intervalSeconds());
+        pm.put("randomDestKm", p.randomDestKm());
+        pm.put("autoTechnicianFlow", p.autoTechnicianFlow());
+        pm.put("uploadPhotos", p.uploadPhotos());
+        pm.put("stopAfter", p.stopAfter());
+        m.put("params", pm);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Item it : b.items) {
+            Map<String, Object> im = new LinkedHashMap<>();
+            im.put("caseId", it.caseId);
+            im.put("techKey", it.techKey);
+            im.put("techName", it.techName);
+            im.put("bound", it.bound);
+            im.put("state", it.state.name());
+            im.put("taskId", it.taskId);
+            im.put("message", it.message);
+            items.add(im);
+        }
+        m.put("items", items);
+        return m;
+    }
+
+    @SuppressWarnings("unchecked")
+    static Batch fromSnapshot(Map<String, Object> m) {
+        Map<String, Object> pm = (Map<String, Object>) m.get("params");
+        Params p = new Params((List<String>) pm.get("caseIds"), (List<String>) pm.get("techs"),
+                pm.get("rescueOrgId") == null ? null : ((Number) pm.get("rescueOrgId")).intValue(),
+                ((Number) pm.get("speedKmh")).doubleValue(), ((Number) pm.get("intervalSeconds")).intValue(),
+                ((Number) pm.get("randomDestKm")).doubleValue(), Boolean.TRUE.equals(pm.get("autoTechnicianFlow")),
+                Boolean.TRUE.equals(pm.get("uploadPhotos")), (String) pm.get("stopAfter"));
+        List<Item> items = new ArrayList<>();
+        for (Map<String, Object> im : (List<Map<String, Object>>) m.get("items")) {
+            Item it = new Item((String) im.get("caseId"), (String) im.get("techKey"), (String) im.get("techName"),
+                    Boolean.TRUE.equals(im.get("bound")));
+            it.state = ItemState.valueOf((String) im.get("state"));
+            it.taskId = (String) im.get("taskId");
+            it.message = im.get("message") == null ? "" : (String) im.get("message");
+            items.add(it);
+        }
+        Batch b = new Batch((String) m.get("id"), (String) m.get("owner"), p, items, 0,
+                LocalDateTime.parse((String) m.get("createdAt"), TS));
+        b.stopRequested = Boolean.TRUE.equals(m.get("stopRequested"));
+        if (m.get("finishedAt") != null) b.finishedAt = LocalDateTime.parse((String) m.get("finishedAt"), TS);
+        return b;
+    }
+
+    /** 后端起来后（任务已由 TaskService 恢复）：读回最近的批次，没跑完的接着排 */
+    @EventListener(ApplicationReadyEvent.class)
+    public void resumeSaved() {
+        if (store == null) return;
+        for (Map<String, Object> m : store.recent(KEEP_BATCHES)) {
+            Batch b;
+            try {
+                b = fromSnapshot(m);
+            } catch (RuntimeException e) {
+                log.warn("[agent] 批次记录读不出来，跳过: {}", e.getMessage());
+                continue;
+            }
+            batches.put(b.id, b);
+            if (b.finishedAt == null) resume(b);
+        }
+    }
+
+    void resume(Batch b) {
+        Map<String, List<Item>> queues = new LinkedHashMap<>();
+        for (Item it : b.items) {
+            if (it.state == ItemState.STARTING) {
+                // 重启那一刻正在派单 / 调度 / 启动：找得到它的模拟任务就接着等，找不到不重做（免得重复派单）
+                List<String> tasks = taskService.activeTaskIds(it.caseId, null);
+                if (!tasks.isEmpty()) {
+                    it.taskId = tasks.get(0);
+                    it.state = ItemState.RUNNING;
+                    it.message = "后端重启前已启动，接着等它跑完";
+                } else {
+                    it.state = ItemState.FAILED;
+                    it.message = "后端重启时这单正在派单 / 调度 / 启动，结果不确定，没有重做；先查一下订单，再单独 simulate_order 或 resume_order";
+                }
+            }
+            if (!it.ended()) queues.computeIfAbsent(it.techKey, k -> new ArrayList<>()).add(it);
+        }
+        b.workersLeft.set(queues.size());
+        if (queues.isEmpty()) {
+            b.finishedAt = com.rescue.util.PlatformTime.now();
+            persist(b);
+            log.info("[agent] 批量模拟 {} 重启后没有要接着跑的单，记为结束：{}", b.id, counts(b));
+            return;
+        }
+        persist(b);
+        log.info("[agent] 批量模拟 {} 重启后接着跑：{} 条技师队列，{}", b.id, queues.size(), counts(b));
+        for (List<Item> q : queues.values()) pool.submit(() -> work(b, q));
     }
 
     Set<String> batchIds() {

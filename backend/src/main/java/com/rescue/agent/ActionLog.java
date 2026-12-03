@@ -1,5 +1,6 @@
 package com.rescue.agent;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -14,6 +15,18 @@ public interface ActionLog {
     void proposed(PendingActions.Pending p);
 
     void finished(String id, String status, Object result, String error, long durationMs);
+
+    /** 库里还在等确认的一条（后端重启后内存里没有了） */
+    record Stored(String id, String owner, String tool, String title, String summary, String args, Instant createdAt) {
+    }
+
+    /**
+     * 后端重启后找回待确认操作：只取本人的、还是 pending 的那条，并原子地标成 executing（重复点只有一次拿得到）；
+     * 没有 / 不能持久化时返回 null。
+     */
+    default Stored takeStored(String id, String owner) {
+        return null;
+    }
 
     /** 分页查询；owner / tool / status / keyword 为空表示不过滤，keyword 匹配标题和说明（订单号一般在里面） */
     Map<String, Object> list(String owner, String tool, String status, String keyword, int page, int size);

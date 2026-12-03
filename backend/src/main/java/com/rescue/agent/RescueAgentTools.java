@@ -312,7 +312,7 @@ public class RescueAgentTools {
                         if (reportPlan == null) return r;
                         List<String> done = new ArrayList<>(r.done());
                         if (r.taskId() != null && r.autoTechnicianFlow()) {
-                            taskService.onStage(r.taskId(), stage, () -> reportFiling.runText(reportPlan));
+                            taskService.onStage(r.taskId(), stage, ReportStageHook.KIND, ReportStageHook.payload(reportPlan));
                             done.add("已设好：走到「" + stage + "」时报备「" + reportPlan.scene().sceneName() + "」，结果看进度卡");
                         } else {
                             done.add("⚠ 没开成自动技师流程，过程中报备不会触发；需要的话单独用 submit_report");
