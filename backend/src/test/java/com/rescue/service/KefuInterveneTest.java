@@ -43,6 +43,22 @@ class KefuInterveneTest {
     }
 
     @Test
+    void stepsGoOutWithTheAdminAccountWhenOnlyItIsASeat() {
+        when(auth.csLoginName()).thenReturn("kefugm@1000");
+        when(auth.adminLoginName()).thenReturn("admin@1000");
+        when(auth.rolesOf(ExternalAuthController.Account.CS)).thenReturn(new ExternalAuthController.AccountRoles(
+                ExternalAuthController.Account.CS, "kefugm@1000", java.util.Set.of("1001"), java.util.List.of()));
+        when(auth.rolesOf(ExternalAuthController.Account.ADMIN)).thenReturn(new ExternalAuthController.AccountRoles(
+                ExternalAuthController.Account.ADMIN, "admin@1000", java.util.Set.of("100101"), java.util.List.of()));
+        when(auth.getAdminToken(false)).thenReturn("adm");
+        when(api.intervene("jisSign", "C1", "W1", "adm", null)).thenReturn(Map.of("retCode", 1));
+
+        kefu.step("jisSign", "C1", "W1");
+
+        verify(api).intervene("jisSign", "C1", "W1", "adm", null);
+    }
+
+    @Test
     void platformRefusalsAreNotRetriedAndBadInputIsRejected() {
         when(auth.getCsToken(false)).thenReturn("tok");
         when(api.intervene("jisSign", "C1", "W1", "tok", null)).thenThrow(new RuntimeException("外部接口返回错误 [10001]: 任务状态已变更"));

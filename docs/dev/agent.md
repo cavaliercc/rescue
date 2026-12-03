@@ -216,6 +216,11 @@
     （查询类接口仍用默认账号）；两个都没有就在预检拒绝，说缺哪个角色、改哪个环境变量。读不到角色（登录失败 / 没有 moduleIdList）
     的账号照用，交给平台判断。2026-12-03 实测：kefugm@1000（客服岗）只有 100101；admin@1000（系统管理员）有 100102 / 100103 / 100111、
     没有 100101——默认配置下各操作都不用换。对调两个账号后核算审核自动改用 admin@1000，两个都设成 kefugm@1000 时预检拒绝。
+    其余客服类操作同样预检（2026-12-03 起）：取消订单 / 修改服务项目 / 客服介入到达 / 坐席转预约要 **100101 坐席**
+    （v3.0 `use-case-permissions` 的 zuoxiCancel / zuoxiRescueCategory / diaodu2Order、rescue-info 的 zuoxiBtn；平台另要求是这单的指派客服，
+    由「未绑定先 bindCase」兜住），修改地址要 **100101 或 100108 供应商经理**；模拟里没有 App 账号的技师由客服代点（`KefuIntervene`）
+    也要 100101，每一步按角色挑账号，`simulate_order` 预检时就核对。对调账号实测：取消 / 改项目自动改用 kefugm@1000，
+    改地址留在 admin@1000（它有 100108）。
   - 所有工具的 caseId 都能直接填外部单号 / 报案号（如 HGDD2612010001），后端反查出唯一的平台单号再做。
 - **流式进度**：`POST /api/agent/chat/stream`（`SseEmitter`，240 s）推 `status`（阶段）/ `tool_start` / `tool_done`，最后 `reply`（出错 `error`）；页面边等边显示
   「正在理解指令… / ● 查询订单… / ✓ 查询订单 820ms」。nginx 对这个 location 关了缓冲（`proxy_buffering off`），`/api/` 读超时也放到 240 s；
