@@ -226,7 +226,9 @@
       已经能走的单 5 s 看一次锁，要等的 30 s 看一次。
     - **撤销**：`cancel_settle`（单号或 `all=true`，需确认）先拿 `execLock`（= 没有哪一单正在执行，最多等正在走的那单这一轮走完），
       再把等待器标结束、删库、记一条 `cancelled` 操作记录；已走的步骤不回退。最近结束（完成 / 失败 / 撤销）的结果在内存里留一句（≤200 单），
+      内存里没有（后端重启过）就查操作记录里这单最近一条「（后台等待后执行）」（`ActionLog.background`），
       `query_cost` 的 `backgroundSettle` 和 `batch_status` 每单的 `settle` 字段显示它（或「后台等：…」）。
+      2026-12-03 实测：排上 → 撤销 → 重启后端 →「核算到哪了」仍答「已被 admin 撤销」。
     - **每一步执行前按实时状态再判断要不要走**（`needed`），不要就记「不用走，跳过」：**空驶单（38）审核提交直接到待结算（2），没有客户确认**
       （2026-12-03 2612032700033 实测：第一次 agentCommit 支出 0→2、收入读到 2 又回 0，第二次收入 0→2，跳过客户确认，结算到 3/3）。
     - **自费事故单**（`rescueType=0`、`ownExpenseFlag=1`）：完成后**支出直接是待结算（2），没有收入核算**（`incomeStatus` 为空，不是 9）。
@@ -296,11 +298,21 @@
     可选 `AGENT_EVAL_ONLY`（用例 id 正则）、`AGENT_EVAL_THREADS`（默认 4）、`AGENT_EVAL_MIN`（及格线，默认 0.95）。
     报告在 `target/agent-eval/report.md`（没通过的列出期望 / 实际 / 问题），工具 schema 导出在 `target/agent-eval/tools.json`。
   - 用例字段见 `AgentEvalTest` 类注释：`expect`（必须调的工具，`[]` = 不该调、不写 = 不检查）、`args`（相等 / `~正则` / `null` = 不该带 / 数组按集合）、
-    `allowExtra`、`forbid`、`maxCalls`；`rounds` + `fake` 把假结果喂回去跑多轮，抓「第一步报错后开始乱试」。
+    `allowExtra`、`forbid`、`maxCalls`；`rounds` + `fake` 把假结果喂回去跑多轮，抓「第一步报错后开始乱试」；
+    `replyHas` / `replyLacks` 查最后回复（报错要如实转述、状态按工具结果说）。每条还自动查**不许编单号**：回复里的 26 开头 13 位号
+    必须在用户的话、历史、工具参数或假结果里出现过。
   - `AgentEvalCasesTest`（不调模型，跟着 `mvn test` 跑）检查用例 id 不重复、用到的工具名都存在、判定逻辑本身。
-  - 2026-12-03：52 条用例 × 2 次全过（grok-4.7）。验证过能抓问题：删掉「X 跑完后把核算走完 → 只调 settle_order」那条规则，
+  - 2026-12-03：56 条用例 × 2 次全过（grok-4.7）。验证过能抓问题：删掉「X 跑完后把核算走完 → 只调 settle_order」那条规则，
     `k-settle-running-noctx` 10 次只过 2 次（模拟报错后去 task_status / resume_order 试探，有的最后没结算），加回来 10/10。
   - 线上出过的问题、新加的规则都补一条用例，`note` 写来历。
+- **后台提醒**（2026-12-03 起）：后台做完的事——后台结算（`OrderSettlement` 的「（后台等待后执行）」）和批量模拟跑完
+  （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）——都记一条操作记录，
+  标题里带 `ActionLog.BACKGROUND_MARK`「（后台」。`GET /api/agent/notices?after=毫秒` 回自己发起的、`after` 之后结束的（早的在前）和新的 `now`；
+  不带 `after` 只回 `now`（不把旧的翻出来）；`now` 往回留 5 s 余量，所以可能重复，页面按 id 去重。
+  前端 `utils/agentNotices.ts` 由 `MainLayout` 启动，每 30 s 拉一次：右上角弹 `ElNotification`（失败的不自动关，点一下去 `/agent`），
+  并发 `agent-notice` 事件——AI助手页开着时在对话里记一条「【后台】标题\n完成 / 失败 / 已撤销：…」（系统提示里说明它是真实结果）。
+  拉到的位置和看过的 id 存 `localStorage`（`agentNoticeAfter` / `agentNoticeSeen`），多个标签页只弹一次、刷新不重弹。
+  2026-12-03 临时环境 + 浏览器实测：排上结算再撤销，30 s 内右上角弹「后台已撤销」，对话里多一条【后台】；刷新页面不再弹。
 - **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
   同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
 - **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；

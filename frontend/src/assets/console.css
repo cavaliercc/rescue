@@ -700,3 +700,7 @@ html.dark .el-message-box {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* AI助手后台提醒（utils/agentNotices.ts）：标题 + 结果两行，点一下去 AI助手页 */
+.agent-notice { cursor: pointer; }
+.agent-notice .el-notification__content { white-space: pre-line; word-break: break-all; }

@@ -209,6 +209,16 @@ async function chatStream(
   }
 }
 
+/** 后台做完的事（后台结算、批量模拟跑完）；status 是 done / failed / cancelled */
+export interface AgentNotice {
+  id: string
+  tool: string
+  title: string
+  status: 'done' | 'failed' | 'cancelled'
+  text: string
+  at: number
+}
+
 export const agentApi = {
   config: () => call<AgentConfig>('get', '/api/agent/config'),
   /** 一轮里可能串好几次工具 + 平台调用，给足 3 分钟 */
@@ -225,4 +235,7 @@ export const agentApi = {
     )}`),
   batch: (id: string) => call<BatchStatus>('get', `/api/agent/batches/${id}`),
   stopBatch: (id: string) => call<BatchStatus>('post', `/api/agent/batches/${id}/stop`),
+  /** after 不传 = 第一次，只拿服务器时间 */
+  notices: (after?: number) =>
+    call<{ now: number; items: AgentNotice[] }>('get', `/api/agent/notices${after ? `?after=${after}` : ''}`),
 }

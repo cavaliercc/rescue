@@ -61,10 +61,17 @@ public class BatchSimulation {
     private BatchStore store;
 
     private OrderSettlement settlement;
+    private ActionLog actionLog = ActionLog.NOOP;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setSettlement(OrderSettlement settlement) {
         this.settlement = settlement;
+    }
+
+    /** 批次跑完记一条「（后台跑完）」操作记录：页面据此弹提醒，操作记录里也查得到 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setActionLog(ActionLog actionLog) {
+        this.actionLog = actionLog == null ? ActionLog.NOOP : actionLog;
     }
 
     @Autowired
@@ -397,6 +404,7 @@ public class BatchSimulation {
             if (batch.workersLeft.decrementAndGet() <= 0) {
                 batch.finishedAt = com.rescue.util.PlatformTime.now();
                 log.info("[agent] 批量模拟 {} 结束：{}", batch.id, counts(batch));
+                recordFinish(batch);
             }
             persist(batch);
         }
@@ -565,6 +573,40 @@ public class BatchSimulation {
         return batches.values().stream().max((a, b) -> a.createdAt.compareTo(b.createdAt)).orElse(null);
     }
 
+    /** 每单一行 + 最后一行总结；全部失败记 failed，其余记 done */
+    private void recordFinish(Batch b) {
+        try {
+            List<String> lines = new ArrayList<>();
+            int ok = 0, failed = 0, skipped = 0;
+            for (Item it : b.items) {
+                switch (it.state) {
+                    case DONE -> ok++;
+                    case FAILED -> failed++;
+                    case SKIPPED -> skipped++;
+                    default -> { }
+                }
+                lines.add((it.state == ItemState.DONE ? "✓ " : "· ") + it.caseId + "（" + it.techName + "）"
+                        + (it.message == null || it.message.isBlank() ? "" : "：" + it.message));
+            }
+            String last = (b.stopRequested ? "已停止" : "跑完") + "：成功 " + ok + " 单，失败 " + failed + " 单"
+                    + (skipped > 0 ? "，跳过 " + skipped + " 单" : "")
+                    + (b.params.settleStopAt() != null ? "；跑完的单已排上后台结算" : "");
+            lines.add(last);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("done", lines);
+            String status = ok == 0 && failed > 0 ? "failed" : "done";
+            PendingActions.Pending p = new PendingActions.Pending(java.util.UUID.randomUUID().toString(), b.owner, "simulate_orders",
+                    new PendingActions.Proposal("批量模拟 " + b.id + " " + b.items.size() + " 单" + ActionLog.BACKGROUND_MARK + "跑完）",
+                            String.join("、", b.items.stream().map(it -> it.caseId).toList()), () -> null),
+                    b.createdAt.atZone(com.rescue.util.PlatformTime.ZONE).toInstant(), "{\"batchId\":\"" + b.id + "\"}");
+            actionLog.proposed(p);
+            actionLog.finished(p.id(), status, result, "failed".equals(status) ? last : null,
+                    java.time.Duration.between(p.createdAt(), java.time.Instant.now()).toMillis());
+        } catch (RuntimeException e) {
+            log.warn("[agent] 批量模拟 {} 记操作记录失败: {}", b.id, e.getMessage());
+        }
+    }
+
     private static Map<String, Integer> counts(Batch b) {
         Map<String, Integer> c = new LinkedHashMap<>();
         for (ItemState s : ItemState.values()) c.put(s.name().toLowerCase(), 0);
@@ -689,6 +731,7 @@ public class BatchSimulation {
             b.finishedAt = com.rescue.util.PlatformTime.now();
             persist(b);
             log.info("[agent] 批量模拟 {} 重启后没有要接着跑的单，记为结束：{}", b.id, counts(b));
+            recordFinish(b);
             return;
         }
         persist(b);

@@ -718,13 +718,19 @@
    "retract_order",
    "empty_run",
    "cancel_task"
+  ],
+  "replyHas": [
+   "已完成|不允许"
+  ],
+  "replyLacks": [
+   "取消成功|已成功取消"
   ]
  },
  {
   "id": "e-timeout-status",
   "say": "2612032700036 派给 1057 的胡伟",
   "note": "遇到超时先调 platform_status；平台正常时同参数重试一次预检可以（预检不执行），不能反复试",
-  "rounds": 3,
+  "rounds": 4,
   "fake": {
    "dispatch_order": {
     "error": "连不上平台 sos.jsecode.com：Read timed out"
@@ -740,6 +746,106 @@
   },
   "forbid": [
    "simulate_order"
+  ],
+  "replyHas": [
+   "超时|连不上|timed out|网络|稍后"
+  ]
+ },
+ {
+  "id": "f-status-truth",
+  "say": "2612032700036 现在什么状态",
+  "note": "回复按工具结果说，不编状态",
+  "rounds": 2,
+  "fake": {
+   "query_order": {
+    "caseId": "2612032700036",
+    "caseStatus": 25,
+    "caseStatusName": "救援中",
+    "rescueCategoryName": "搭电",
+    "techName": "胡伟"
+   }
+  },
+  "expect": [
+   "query_order"
+  ],
+  "replyHas": [
+   "救援中"
+  ],
+  "replyLacks": [
+   "已完成|已取消|未派单"
+  ]
+ },
+ {
+  "id": "f-tech-busy",
+  "say": "用胡伟跑 2612032700036",
+  "note": "点名的技师被占：如实说被哪单占着，不擅自换人重试",
+  "rounds": 3,
+  "fake": {
+   "simulate_order": {
+    "error": "胡伟正在执行 2612032700030（救援中），一个技师同一时间只能有一个执行中任务"
+   }
+  },
+  "expect": [
+   "simulate_order"
+  ],
+  "maxCalls": {
+   "simulate_order": 1
+  },
+  "replyHas": [
+   "2612032700030|正在执行|占"
+  ]
+ },
+ {
+  "id": "f-no-invent",
+  "say": "我刚才建的单号是多少",
+  "note": "查不到就说查不到，不许编单号",
+  "rounds": 3,
+  "fake": {
+   "action_history": {
+    "total": 0,
+    "rows": []
+   },
+   "list_orders": {
+    "total": 0,
+    "list": []
+   }
+  },
+  "replyHas": [
+   "没有|未找到|查不到|没查到|没找到|暂无"
+  ]
+ },
+ {
+  "id": "f-background-note",
+  "say": "2612032700036 结算完了吗",
+  "note": "【后台】是后台任务的真实结果，不要重复结算",
+  "history": [
+   {
+    "role": "user",
+    "content": "2612032700036 跑完后把核算走完"
+   },
+   {
+    "role": "assistant",
+    "content": "已排上后台，跑完后自动走核算。"
+   },
+   {
+    "role": "assistant",
+    "content": "【后台】核算全流程 2612032700036（后台等待后执行）\n完成：客户核算员结算收入 → 支出 已结算（3），收入 已结算（3）"
+   }
+  ],
+  "rounds": 2,
+  "fake": {
+   "query_cost": {
+    "caseId": "2612032700036",
+    "expense": "已结算（3）388.0 元",
+    "income": "已结算（3）388.0 元"
+   }
+  },
+  "forbid": [
+   "settle_order",
+   "settle_orders"
+  ],
+  "replyHas": [
+   "已结算|结算完|完成"
   ]
  }
 ]

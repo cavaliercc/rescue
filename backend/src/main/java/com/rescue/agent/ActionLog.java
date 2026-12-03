@@ -28,6 +28,21 @@ public interface ActionLog {
         return null;
     }
 
+    /** 后台做完的事（后台结算、批量模拟跑完）的标题里都带这个标记，提醒和查结果按它找 */
+    String BACKGROUND_MARK = "（后台";
+
+    /** 一条后台结果；{@code text} 是一句话：失败 / 撤销的原因，或成功时结果的最后一行 */
+    record Background(String id, String owner, String tool, String title, String status, String text, Instant at) {
+    }
+
+    /**
+     * 后台做完的事，按完成时间倒序。owner / caseId（匹配标题）为空不过滤，after 为空不限时间；
+     * 不能持久化时返回空。
+     */
+    default List<Background> background(String owner, String caseId, Instant after, int limit) {
+        return List.of();
+    }
+
     /** 分页查询；owner / tool / status / keyword 为空表示不过滤，keyword 匹配标题和说明（订单号一般在里面） */
     Map<String, Object> list(String owner, String tool, String status, String keyword, int page, int size);
 

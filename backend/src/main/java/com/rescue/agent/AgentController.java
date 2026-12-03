@@ -169,6 +169,33 @@ public class AgentController {
         return ApiResponse.ok(pendingActions.log().list(mine ? currentUser() : null, tool, status, keyword, page, size));
     }
 
+    /**
+     * 后台做完的事（后台结算、批量模拟跑完），页面每 30 s 拉一次弹提醒。{@code after} 是上次拿到的 {@code now}（毫秒）；
+     * 不传 = 第一次，只回 {@code now} 不回旧的。只看自己发起的。{@code now} 往回留 5 s 余量（刚写进库的那条不会漏），
+     * 所以相邻两次可能回同一条，页面按 id 去重。
+     */
+    @GetMapping("/notices")
+    public ApiResponse<Map<String, Object>> notices(@RequestParam(required = false) Long after) {
+        long now = System.currentTimeMillis() - 5000;
+        List<Map<String, Object>> items = new java.util.ArrayList<>();
+        if (after != null) {
+            List<ActionLog.Background> got = pendingActions.log().background(currentUser(), null,
+                    java.time.Instant.ofEpochMilli(after), 20);
+            for (int i = got.size() - 1; i >= 0; i--) {           // 早的在前
+                ActionLog.Background b = got.get(i);
+                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("id", b.id());
+                m.put("tool", b.tool());
+                m.put("title", b.title());
+                m.put("status", b.status());
+                m.put("text", b.text());
+                m.put("at", b.at().toEpochMilli());
+                items.add(m);
+            }
+        }
+        return ApiResponse.ok(Map.of("now", now, "items", items));
+    }
+
     /** 批量模拟进度（页面的批次进度卡每 5 s 拉一次） */
     @GetMapping("/batches/{id}")
     public ApiResponse<Map<String, Object>> batch(@PathVariable String id) {

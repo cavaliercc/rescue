@@ -118,13 +118,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentProgressEvent, type AgentStep } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
 import ActionHistoryDrawer from '@/components/agent/ActionHistoryDrawer.vue'
+import type { AgentNotice } from '@/api/agent'
+import { NOTICE_EVENT } from '@/utils/agentNotices'
 
 type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
 
@@ -390,10 +392,20 @@ function clearChat() {
   turns.value = []
 }
 
+/** 后台结算 / 批量跑完的提醒记进对话（模型也能看到「【后台】」这条，用户接着问就有上下文） */
+function onNotice(e: Event) {
+  const n = (e as CustomEvent<AgentNotice>).detail
+  const label = n.status === 'done' ? '完成' : n.status === 'failed' ? '失败' : '已撤销'
+  turns.value.push({ role: 'assistant', note: true, content: `【后台】${n.title}\n${label}：${n.text}` })
+  scrollToBottom()
+}
+
 onMounted(() => {
   loadConfig()
   scrollToBottom()
+  window.addEventListener(NOTICE_EVENT, onNotice)
 })
+onUnmounted(() => window.removeEventListener(NOTICE_EVENT, onNotice))
 </script>
 
 <style scoped>

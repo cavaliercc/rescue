@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~206; most cover com.rescue.agent and TaskService)
+mvn test                              # Run all tests (~210; most cover com.rescue.agent and TaskService)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -125,6 +125,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
 | POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
+| GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
 
 ### 详细文档（`docs/dev/`）
 

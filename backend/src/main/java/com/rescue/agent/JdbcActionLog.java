@@ -203,6 +203,46 @@ public class JdbcActionLog implements ActionLog {
         return s != null && !s.isBlank();
     }
 
+    @Override
+    public List<Background> background(String owner, String caseId, Instant after, int limit) {
+        if (!ready) return List.of();
+        StringBuilder sql = new StringBuilder("SELECT id, owner, tool, title, status, result, error, decided_at FROM agent_action_log "
+                + "WHERE title LIKE ? AND status IN ('done','failed','cancelled') AND decided_at IS NOT NULL");
+        List<Object> args = new ArrayList<>();
+        args.add("%" + BACKGROUND_MARK + "%");
+        if (notBlank(owner)) {
+            sql.append(" AND owner = ?");
+            args.add(owner);
+        }
+        if (notBlank(caseId)) {
+            sql.append(" AND title LIKE ?");
+            args.add("%" + caseId.trim() + "%");
+        }
+        if (after != null) {
+            sql.append(" AND decided_at > ?");
+            args.add(Timestamp.from(after));
+        }
+        sql.append(" ORDER BY decided_at DESC LIMIT ?");
+        args.add(Math.min(Math.max(1, limit), 50));
+        try {
+            return jdbc.query(sql.toString(), (rs, i) -> new Background(rs.getString("id"), rs.getString("owner"),
+                    rs.getString("tool"), rs.getString("title"), rs.getString("status"),
+                    oneLine(rs.getString("error"), rs.getString("result")), rs.getTimestamp("decided_at").toInstant()),
+                    args.toArray());
+        } catch (DataAccessException e) {
+            log.warn("[agent-action] 查后台结果失败: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 失败原因，否则结果的最后一行（resultText 把 done 列表存成多行） */
+    static String oneLine(String error, String result) {
+        if (error != null && !error.isBlank()) return error;
+        if (result == null) return "";
+        String[] lines = result.strip().split("\n");
+        return lines[lines.length - 1].replaceFirst("^[✓·]\\s*", "").strip();
+    }
+
     private static String cut(String s) {
         if (s == null) return null;
         return s.length() > TEXT_MAX ? s.substring(0, TEXT_MAX) + "…" : s;
