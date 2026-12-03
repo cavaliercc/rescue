@@ -69,6 +69,7 @@ const emit = defineEmits<{ 'update:modelValue': [boolean]; authLost: [] }>()
 
 const TOOL_LABEL: Record<string, string> = {
   create_orders: '建单', simulate_order: '模拟', simulate_orders: '批量模拟', resume_order: '续跑', cancel_task: '撤回技师', dispatch_order: '派单调度', empty_run: '空驶', retract_order: '收回订单', cancel_order: '取消订单', cancel_orders: '批量取消', submit_report: '报备', task_control: '任务控制',
+  audit_order: '核算审核', add_duty_record: '值班记录', respond_order: '响应异常', update_rescue_category: '改服务项目', arrive_order: '提前到达', update_book_time: '改预约时间', add_rescue_case: '追加救援', update_address: '改地址', reorder_case: '重新下单',
 }
 const STATUS_LABEL: Record<string, string> = {
   done: '已执行', failed: '执行失败', cancelled: '已取消', expired: '已过期', pending: '待确认',
