@@ -104,7 +104,7 @@ class TaskServiceStopAfterTest {
         assertEquals(TaskService.CHANNEL_KEFU, st.getChannel());
         org.mockito.InOrder seq = org.mockito.Mockito.inOrder(kefu);
         for (String step : List.of("jisSign", "jisArrive", "jisStart", "jisComplete")) {
-            seq.verify(kefu).step(step, "2612020000001", "W2");
+            seq.verify(kefu).step(org.mockito.ArgumentMatchers.eq(step), org.mockito.ArgumentMatchers.eq("2612020000001"), org.mockito.ArgumentMatchers.eq("W2"), org.mockito.ArgumentMatchers.any());
         }
         verify(api, never()).technicianSign(anyString(), any(), any());
         verify(api, never()).technicianComplete(anyString(), any(), any());
@@ -242,6 +242,13 @@ class TaskServiceStopAfterTest {
         assertEquals(java.util.List.of("P"), fired);
         for (int i = 0; i < 50 && !"开始后：已提交".equals(store.latestNote(id)); i++) Thread.sleep(20);
         assertEquals("开始后：已提交", store.latestNote(id));
+    }
+
+    @Test
+    void routeLengthIsTheSumOfItsLegs() {
+        double km = TaskService.routeKm(List.of(new TaskService.RoutePoint("118.70", "32.00"),
+                new TaskService.RoutePoint("118.70", "32.01"), new TaskService.RoutePoint("x", "y")));
+        assertTrue(Math.abs(km - 1.112) < 0.01, "0.01° 纬度约 1.11 km：" + km);
     }
 
     @Test

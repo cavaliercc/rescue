@@ -332,6 +332,115 @@ public class CaseFileService {
         }
     }
 
+    // ── 人保系订单：客服介入到达前的现场照 ───────────────────────────────────
+
+    /** 现场照上传后，到达接口要带的同一组时间 / 地点 */
+    public record LiveSpot(String lon, String lat, String addr, String fileTime) {}
+
+    /**
+     * 人保系订单（人保 caseFromFlag=30、飞马 5489 / 车友部落 1129 / 爱保 5478…）客服「调度介入」点到达前，
+     * 平台要先有一张现场照，否则回「没有现场照片，不允许进行到达操作」（2026-12-03 用 2612032700006 实测）。
+     * 照平台前端 v3.0 {@code intervene-modal.vue} 的 handlePiccArrive：{@code POST oms/caseFile/uploadLiveImage}（multipart，
+     * fileType=13101 + 水印字段：拍照时间 / 技师姓名电话 / 区域 / 到达地点），地点取订单的救援地址与坐标。
+     * 技师 App 通道不需要（同一类单胡伟实测四步一次过）。
+     */
+    @SuppressWarnings("unchecked")
+    public LiveSpot uploadLiveImage(String caseId, String workId, String token) {
+        Map<String, Object> d = orderDetail(caseId, token);
+        String lon = str(d.get("rescueLon"));
+        String lat = str(d.get("rescueLat"));
+        String addr = str(d.get("rescueProvinceName")) + str(d.get("rescueCityName")) + str(d.get("rescueCountyName"))
+                + str(d.get("rescueAddress"));
+        String area = java.util.stream.Stream.of(d.get("rescueProvinceCode"), d.get("rescueCityCode"), d.get("rescueCountyCode"))
+                .map(CaseFileService::str).filter(v -> !v.isEmpty()).collect(java.util.stream.Collectors.joining(","));
+        String fileTime = com.rescue.util.PlatformTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        String jisName = "";
+        String jisPhone = "";
+        for (Map<String, Object> t : rescueTasks(caseId, token)) {
+            if (workId.equals(str(t.get("taskId")))) {
+                jisName = str(t.get("dispatchJisName"));
+                jisPhone = str(t.get("dispatchJisPhone"));
+            }
+        }
+        File[] photos = new File(photoDir).listFiles(f -> f.isFile() && f.getName().toLowerCase().matches(".*\\.(jpg|jpeg)$"));
+        if (photos == null || photos.length == 0) {
+            throw new IllegalStateException("服务端没有找到可用的 jpg 照片 (目录: " + photoDir + ")");
+        }
+        File photo = photos[new Random().nextInt(photos.length)];
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        headers.set("esb-token", token);
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        body.add("imgFile", new FileSystemResource(photo));
+        body.add("fileType", "13101");
+        body.add("caseId", caseId);
+        body.add("caseFromOrgId", str(d.get("caseFromOrgId")));
+        body.add("userType", str(d.get("userType")));
+        body.add("taskId", workId);
+        body.add("fileTime", fileTime);
+        body.add("jisName", jisName);
+        body.add("jisPhone", jisPhone);
+        body.add("areaCodeArr", area);
+        body.add("addr", addr);
+        body.add("lon", lon);
+        body.add("lat", lat);
+        Map<String, Object> resp;
+        try {
+            resp = restTemplate.exchange(baseUrl + "/api/oms/caseFile/uploadLiveImage",
+                    HttpMethod.POST, new HttpEntity<>(body, headers), Map.class).getBody();
+        } catch (Exception e) {
+            throw new IllegalStateException("现场照上传失败：" + e.getMessage());
+        }
+        if (resp == null || !isRetCodeSuccess(resp.get("retCode"))) {
+            throw new IllegalStateException("现场照上传被拒：" + (resp == null ? "无响应" : resp.get("retMsg")));
+        }
+        log.info("[photo] caseId={} 人保系现场照已传（{}）", caseId, photo.getName());
+        return new LiveSpot(lon, lat, addr, fileTime);
+    }
+
+    /** 订单详情（queryOrderByCaseId 的 detail）；查不到就抛 */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public Map<String, Object> orderDetail(String caseId, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("esb-token", token);
+        try {
+            Map<String, Object> body = restTemplate.exchange(baseUrl + "/api/order/queryOrderByCaseId/" + caseId,
+                    HttpMethod.GET, new HttpEntity<>(headers), Map.class).getBody();
+            if (body != null && isRetCodeSuccess(body.get("retCode")) && body.get("detail") instanceof Map<?, ?> d) {
+                return (Map<String, Object>) d;
+            }
+            throw new IllegalStateException(body == null ? "无响应" : String.valueOf(body.get("retMsg")));
+        } catch (IllegalStateException e) {
+            throw new IllegalStateException("查订单 " + caseId + " 失败：" + e.getMessage());
+        } catch (Exception e) {
+            throw new IllegalStateException("查订单 " + caseId + " 失败：" + e.getMessage());
+        }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private List<Map<String, Object>> rescueTasks(String caseId, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("esb-token", token);
+        try {
+            Map<String, Object> body = restTemplate.exchange(baseUrl + "/api/rms/queryRescueTaskListByCaseId",
+                    HttpMethod.POST, new HttpEntity<>(Map.of("caseId", caseId), headers), Map.class).getBody();
+            Object detail = body == null ? null : body.get("detail");
+            Object list = detail instanceof Map<?, ?> m ? m.get("list") : body == null ? null : body.get("list");
+            if (detail instanceof List<?> l) list = l;
+            return list instanceof List<?> l ? (List<Map<String, Object>>) l : List.of();
+        } catch (Exception e) {
+            log.warn("[photo] 查救援任务失败（现场照水印不带技师）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
     /** 上传照片要用到的订单信息：归属机构 + 当前（即调度后的）救援项目 */
     private record CaseInfo(String caseFromOrgId, String rescueCategory) {}
 

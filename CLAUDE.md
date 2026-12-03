@@ -197,6 +197,11 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
   `{caseId, taskId=workId, jsStatue, dataTransMethod:0, remark}` with the **客服账号** token, -999/401 → re-login once). Those endpoints do not
   check the signer, so a technician without an App account can be walked 22→30→32→34→36 (2026-12-02, 2612022700001 / 技师王).
   The task carries no technician token: GPS goes out tokenless, photos with the operator token.
+  Two platform extras (from v3.0 `intervene-modal.vue`, handled in `KefuIntervene`): **人保系订单的到达要先有现场照**——平台回
+  `[-1] 没有现场照片，不允许进行到达操作` 时 `CaseFileService.uploadLiveImage` 先传一张（`oms/caseFile/uploadLiveImage`，multipart，
+  `fileType=13101` + 拍照时间 / 技师 / 区域 / 救援地址坐标），等 3 s 再带 `handleTime` + `rescueRealAddress*` 重点到达。
+  2026-12-03 实测：1129 车友部落（2612032700006）要，5489 飞马（008）不要，所以是「被拒才补」而不是照前端的人保系名单；
+  App 通道（胡伟，5478 的 007）根本不要。**代驾单（rescueType=9）完成**带 `transferVehicleGpsKm`（模拟路线里程）——建不了代驾单，未实测。
 
 ### H5 模拟（TaskH5View `/task-h5` + TaskService 的 H5 通道）
 

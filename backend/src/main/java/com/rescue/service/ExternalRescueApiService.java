@@ -94,12 +94,18 @@ public class ExternalRescueApiService {
      * （2026-12-02 用 2612022700001 / 技师王 实测：22→30→32→34→36）。
      */
     public Map<String, Object> intervene(String step, String caseId, String taskId, String token) {
+        return intervene(step, caseId, taskId, token, null);
+    }
+
+    /** {@code extra}：人保系到达的 handleTime / rescueRealAddress*、代驾完成的 transferVehicleGpsKm 等附加字段 */
+    public Map<String, Object> intervene(String step, String caseId, String taskId, String token, Map<String, Object> extra) {
         Map<String, Object> body = new HashMap<>();
         body.put("caseId", caseId);
         body.put("taskId", taskId);
         body.put("dataTransMethod", 0);
         body.put("jsStatue", step);
         body.put("remark", "客服介入（模拟）");
+        if (extra != null) body.putAll(extra);
         return post("/api/rms/" + step, body, token);
     }
 

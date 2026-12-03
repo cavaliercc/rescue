@@ -161,13 +161,37 @@ public class TaskService {
         return CHANNEL_KEFU.equalsIgnoreCase(entity.getChannel());
     }
 
+    /** 路线折线长度（km）；坐标解析不了的点跳过 */
+    static double routeKm(List<RoutePoint> pts) {
+        if (pts == null) return 0;
+        double km = 0;
+        double[] prev = null;
+        for (RoutePoint p : pts) {
+            double[] cur;
+            try {
+                cur = new double[]{Double.parseDouble(p.getLon()), Double.parseDouble(p.getLat())};
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (prev != null) {
+                double dLat = Math.toRadians(cur[1] - prev[1]);
+                double dLon = Math.toRadians(cur[0] - prev[0]);
+                double a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(Math.toRadians(prev[1])) * Math.cos(Math.toRadians(cur[1]))
+                        * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+                km += 6371.0 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            }
+            prev = cur;
+        }
+        return km;
+    }
+
     /** 非 H5 的技师动作：KEFU 通道走客服介入，APP 通道用技师自己的 App token */
     private Runnable techStep(TaskContext ctx, String step, Runnable app) {
         RescueTask e = ctx.getEntity();
         if (!isKefu(e)) return app;
         return () -> {
             if (kefu == null) throw new IllegalStateException("客服介入未启用");
-            kefu.step(step, e.getCaseId(), e.getWorkId());
+            kefu.step(step, e.getCaseId(), e.getWorkId(), routeKm(ctx.getPoints()));
         };
     }
 
