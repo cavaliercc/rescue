@@ -5,6 +5,7 @@ import com.rescue.controller.ExternalOrderController;
 import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.service.AmapService;
+import com.rescue.service.CaseFileService;
 import com.rescue.util.ExternalRetCode;
 import com.rescue.util.PlatformTime;
 import lombok.extern.slf4j.Slf4j;
@@ -38,8 +39,9 @@ import java.util.Set;
  *   <li><b>调度端 / 客服提前到达</b>（{@link #planArrive} / {@link #runArrive}）：
  *       调度端到达走 {@code POST /api/rms/jis/dispatcherArrive}（供应商调度账号 {@code 209901}，需任务
  *       {@code allowDispatcherArrive != 0}）；客服介入到达走 {@code POST /api/rms/jisArrive}
- *       （客服账号 {@code 100101}，任务状态 30）。人保系订单（{@code caseFromFlag=30} 或来源 5489/5478/1129）
- *       需先上传现场照（暂不支持传图），预检直接拦截提示。</li>
+ *       （客服账号 {@code 100101}，任务状态 30）。人保系订单（{@code caseFromFlag=30} 或来源 5489/5478/1129）照平台前端
+ *       （jis-arrive-picc-modal / intervene-modal）先用同一个账号传现场照（{@link CaseFileService#uploadLiveImage}），
+ *       等 3 秒再点到达，并带上到达时间 / 地点；其它订单若平台回「没有现场照片」也补传后重试一次。</li>
  *   <li><b>转预约 / 修改预约时间</b>（{@link #planBookTime} / {@link #runBookTime}）：
  *       {@code POST /api/order/updateBookRescueTime}，限故障单（{@code rescueType=1}）且订单支持变更预约
  *       （{@code isSupportChangeBookRescue=1}）。</li>
@@ -65,6 +67,18 @@ public class OrderOperations {
     private final AmapService amap;
     private final RestTemplate http;
     private final String baseUrl;
+    /** 人保系现场照；单测里可以不给（人保系预检会拒） */
+    private CaseFileService caseFiles;
+    private long liveImageGapMs = 3000;
+
+    @Autowired(required = false)
+    void setCaseFiles(CaseFileService caseFiles) {
+        this.caseFiles = caseFiles;
+    }
+
+    void setLiveImageGapMs(long ms) {
+        this.liveImageGapMs = ms;
+    }
 
     @Autowired
     public OrderOperations(ExternalOrderController orders,
@@ -206,14 +220,20 @@ public class OrderOperations {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // 2. 调度端 / 客服提前操作抵达（非人保）
+    // 2. 调度端 / 客服提前操作抵达（人保系先传现场照）
     // ═══════════════════════════════════════════════════════════════
 
     public enum ArriveMode { DISPATCHER, CS }
 
     public record ArrivePlan(String caseId, String statusName, ArriveMode mode,
                              Integer orgId, String orgName, String workId, String techName, int taskStatus,
-                             String lon, String lat, String address, String handleTime) {
+                             String lon, String lat, String address, String handleTime, boolean piccPhoto) {
+
+        public ArrivePlan(String caseId, String statusName, ArriveMode mode,
+                          Integer orgId, String orgName, String workId, String techName, int taskStatus,
+                          String lon, String lat, String address, String handleTime) {
+            this(caseId, statusName, mode, orgId, orgName, workId, techName, taskStatus, lon, lat, address, handleTime, false);
+        }
 
         public String title() {
             return (mode == ArriveMode.DISPATCHER ? "调度端到达 " : "客服介入到达 ") + caseId;
@@ -228,9 +248,17 @@ public class OrderOperations {
                         + (orgName.isBlank() ? "机构 " + orgId : orgName + "（" + orgId + "）") + " 调度账号）");
                 lines.add("· 到达时间：" + handleTime);
                 lines.add("· 到达地点：" + address + "（" + lon + ", " + lat + "）");
-                lines.add("· 非人保单到达后由平台自动回传师傅信息并通知上游；后续师傅在 H5 操作到达不会重复同步");
+                if (!piccPhoto) lines.add("· 非人保单到达后由平台自动回传师傅信息并通知上游；后续师傅在 H5 操作到达不会重复同步");
             } else {
                 lines.add("· 操作方式：客服介入到达（rms/jisArrive，使用客服账号）");
+                if (piccPhoto) {
+                    lines.add("· 到达时间：" + handleTime);
+                    lines.add("· 到达地点：" + address + "（" + lon + ", " + lat + "）");
+                }
+            }
+            if (piccPhoto) {
+                lines.add("· 人保系订单：先用同一个账号上传一张现场照（fileType 13101，图库随机一张，水印带上面的时间 / 地点 / 技师），"
+                        + "3 秒后再点到达——照片会随订单发给甲方");
             }
             return String.join("\n", lines);
         }
@@ -245,9 +273,9 @@ public class OrderOperations {
             throw new IllegalStateException("订单 " + id + " 已是「" + statusName + "」，不能操作到达");
         }
 
-        if (isPiccOrder(order)) {
-            throw new IllegalStateException("订单 " + id + " 属于人保系案件，平台要求先上传现场照片（fileType=13101）才能操作到达；"
-                    + "当前 AI 助手暂不处理传图，请在平台页面上传现场照后点到达");
+        boolean picc = isPiccOrder(order);
+        if (picc && caseFiles == null) {
+            throw new IllegalStateException("订单 " + id + " 属于人保系案件，平台要求先上传现场照片才能操作到达，但本系统没有启用传图");
         }
 
         TaskRow task = activeTask(id);
@@ -308,14 +336,68 @@ public class OrderOperations {
         String lon = OrderSimulation.str(order.get("rescueLon"));
         String lat = OrderSimulation.str(order.get("rescueLat"));
         String fullAddress = fullRescueAddress(order);
-        if (mode == ArriveMode.DISPATCHER && (lon.isBlank() || lat.isBlank() || fullAddress.isBlank())) {
-            throw new IllegalStateException("订单 " + id + " 缺少救援地点坐标或地址，无法提交调度端到达");
+        if ((mode == ArriveMode.DISPATCHER || picc) && (lon.isBlank() || lat.isBlank() || fullAddress.isBlank())) {
+            throw new IllegalStateException("订单 " + id + " 缺少救援地点坐标或地址，无法提交"
+                    + (picc ? "人保系现场照和到达" : "调度端到达"));
         }
         return new ArrivePlan(id, statusName, mode, orgId, orgName, task.taskId(), task.techName(),
-                task.taskStatus(), lon, lat, fullAddress, handleTime);
+                task.taskStatus(), lon, lat, fullAddress, handleTime, picc);
     }
 
     public Map<String, Object> runArrive(ArrivePlan plan) {
+        boolean photo = false;
+        if (plan.piccPhoto()) {
+            uploadLivePhoto(plan);
+            photo = true;
+        }
+        ApiResponse<Map<String, Object>> res = submitArrive(plan, photo);
+        if (!photo && caseFiles != null && res != null && res.getCode() != 200
+                && String.valueOf(res.getMsg()).contains("现场照片")) {
+            // 不在人保系名单里、平台却要现场照：补传后再点一次
+            log.info("[agent] 操作到达 {} 平台要现场照，补传后重试", plan.caseId());
+            uploadLivePhoto(plan);
+            photo = true;
+            res = submitArrive(plan, true);
+        }
+        if (res == null || res.getCode() != 200) {
+            throw new IllegalStateException(res == null ? "操作到达无响应" : res.getMsg());
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("caseId", plan.caseId());
+        out.put("workId", plan.workId());
+        out.put("mode", plan.mode().name().toLowerCase());
+        if (photo) out.put("livePhoto", true);
+        String afterStatus = readOrderField(plan.caseId(), "caseStatusName");
+        if (afterStatus != null) out.put("caseStatusName", afterStatus);
+        out.put("done", (photo ? "已上传人保系现场照，" : "")
+                + (plan.mode() == ArriveMode.DISPATCHER ? "调度端已操作到达" : "客服介入已操作到达")
+                + "（任务 " + plan.workId() + "）"
+                + (afterStatus == null ? "" : "，平台当前状态：" + afterStatus));
+        log.info("[agent] 操作到达 caseId={} workId={} mode={} photo={}", plan.caseId(), plan.workId(), plan.mode(), photo);
+        return out;
+    }
+
+    /** 现场照用点到达的同一个账号传（调度端 = 救援公司调度账号，客服介入 = 客服账号），传完等 3 秒（照片先发甲方） */
+    private void uploadLivePhoto(ArrivePlan plan) {
+        if (caseFiles == null) throw new IllegalStateException("本系统没有启用传图，传不了人保系现场照");
+        ExternalCaller.Attempt<CaseFileService.LiveSpot> up =
+                token -> ApiResponse.ok(caseFiles.uploadLiveImage(plan.caseId(), plan.workId(), token, plan.handleTime()));
+        ApiResponse<CaseFileService.LiveSpot> r = plan.mode() == ArriveMode.DISPATCHER
+                ? preDispatch.callAsSupplier(plan.orgId(), "上传现场照", up)
+                : caller.callAsCustomerService("上传现场照", up);
+        if (r == null || r.getCode() != 200) {
+            throw new IllegalStateException("人保系现场照上传失败，没有点到达：" + (r == null ? "无响应" : r.getMsg()));
+        }
+        try {
+            Thread.sleep(liveImageGapMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** withPlace：客服介入也带上到达时间 / 地点（传过现场照时，与平台前端 callInterveneArrive 一致） */
+    private ApiResponse<Map<String, Object>> submitArrive(ArrivePlan plan, boolean withPlace) {
         ApiResponse<Map<String, Object>> res;
         if (plan.mode() == ArriveMode.DISPATCHER) {
             Map<String, Object> body = new LinkedHashMap<>();
@@ -334,23 +416,15 @@ public class OrderOperations {
             body.put("jsStatue", "jisArrive");
             body.put("dataTransMethod", 0);
             body.put("remark", "AI助手客服介入到达");
+            if (withPlace) {
+                body.put("handleTime", plan.handleTime());
+                body.put("rescueRealAddressLon", plan.lon());
+                body.put("rescueRealAddressLat", plan.lat());
+                body.put("rescueRealAddress", plan.address());
+            }
             res = postWithCsAutoBind("客服介入到达", "/api/rms/jisArrive", plan.caseId(), body);
         }
-        if (res == null || res.getCode() != 200) {
-            throw new IllegalStateException(res == null ? "操作到达无响应" : res.getMsg());
-        }
-
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("caseId", plan.caseId());
-        out.put("workId", plan.workId());
-        out.put("mode", plan.mode().name().toLowerCase());
-        String afterStatus = readOrderField(plan.caseId(), "caseStatusName");
-        if (afterStatus != null) out.put("caseStatusName", afterStatus);
-        out.put("done", (plan.mode() == ArriveMode.DISPATCHER ? "调度端已操作到达" : "客服介入已操作到达")
-                + "（任务 " + plan.workId() + "）"
-                + (afterStatus == null ? "" : "，平台当前状态：" + afterStatus));
-        log.info("[agent] 操作到达 caseId={} workId={} mode={}", plan.caseId(), plan.workId(), plan.mode());
-        return out;
+        return res;
     }
 
     // ═══════════════════════════════════════════════════════════════

@@ -346,6 +346,12 @@ public class CaseFileService {
      */
     @SuppressWarnings("unchecked")
     public LiveSpot uploadLiveImage(String caseId, String workId, String token) {
+        return uploadLiveImage(caseId, workId, token, null);
+    }
+
+    /** {@code fileTime}：拍照时间（yyyy-MM-dd HH:mm:ss），提前到达时与到达时间一致；null = 现在 */
+    @SuppressWarnings("unchecked")
+    public LiveSpot uploadLiveImage(String caseId, String workId, String token, String fileTime) {
         Map<String, Object> d = orderDetail(caseId, token);
         String lon = str(d.get("rescueLon"));
         String lat = str(d.get("rescueLat"));
@@ -353,7 +359,9 @@ public class CaseFileService {
                 + str(d.get("rescueAddress"));
         String area = java.util.stream.Stream.of(d.get("rescueProvinceCode"), d.get("rescueCityCode"), d.get("rescueCountyCode"))
                 .map(CaseFileService::str).filter(v -> !v.isEmpty()).collect(java.util.stream.Collectors.joining(","));
-        String fileTime = com.rescue.util.PlatformTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        if (fileTime == null || fileTime.isBlank()) {
+            fileTime = com.rescue.util.PlatformTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        }
         String jisName = "";
         String jisPhone = "";
         for (Map<String, Object> t : rescueTasks(caseId, token)) {

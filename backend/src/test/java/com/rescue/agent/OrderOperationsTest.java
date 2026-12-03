@@ -5,6 +5,7 @@ import com.rescue.controller.ExternalOrderController;
 import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.service.AmapService;
+import com.rescue.service.CaseFileService;
 import com.rescue.util.PlatformTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -214,21 +215,86 @@ class OrderOperationsTest {
     }
 
     @Test
-    void arriveOrderRejectsPiccAndAlreadyArrived() {
+    void arriveOrderRejectsPiccWithoutPhotoSupportAndAlreadyArrived() {
         Map<String, Object> picc = baseOrder(22, "供应商已调度");
         picc.put("caseFromFlag", 30);
         order(picc);
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> ops.planArrive(CASE, "auto", null));
         assertTrue(e.getMessage().contains("人保"));
 
-        Map<String, Object> piccOrg = baseOrder(22, "供应商已调度");
-        piccOrg.put("caseFromOrgId", 5489);
-        order(piccOrg);
-        assertThrows(IllegalStateException.class, () -> ops.planArrive(CASE, "auto", null));
-
         order(baseOrder(25, "救援中"));
         tasks(List.of(Map.of("taskId", "W18", "taskStatus", 32, "dispatchJisName", "胡伟")));
         assertThrows(IllegalStateException.class, () -> ops.planArrive(CASE, "auto", null));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aPiccDispatcherArriveUploadsTheScenePhotoWithTheSupplierAccountFirst() {
+        CaseFileService files = mock(CaseFileService.class);
+        List<String> seq = new ArrayList<>();
+        when(files.uploadLiveImage(anyString(), anyString(), anyString(), anyString())).thenAnswer(inv -> {
+            seq.add("photo:" + inv.getArgument(2) + "@" + inv.getArgument(3));
+            return new CaseFileService.LiveSpot("118.73", "32.01", "地址", inv.getArgument(3));
+        });
+        ops.setCaseFiles(files);
+        ops.setLiveImageGapMs(0);
+        Map<String, Object> picc = baseOrder(22, "供应商已调度");
+        picc.put("caseFromOrgId", 5489);
+        order(picc);
+        tasks(List.of(Map.of("taskId", "W18", "taskStatus", 22, "dispatchJisName", "胡伟", "allowDispatcherArrive", 1)));
+
+        OrderOperations.ArrivePlan plan = ops.planArrive(CASE, "auto", "2026-12-01 10:30");
+        assertTrue(plan.piccPhoto());
+        assertTrue(plan.summary().contains("先用同一个账号上传一张现场照"), plan.summary());
+
+        Map<String, Object> out = ops.runArrive(plan);
+        assertEquals(List.of("photo:sup-token@2026-12-01 10:30:00"), seq);
+        assertEquals("https://sos.example/api/rms/jis/dispatcherArrive", requests.get(0)[1]);
+        assertEquals(true, out.get("livePhoto"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aPiccCustomerServiceArriveCarriesTimeAndPlaceAfterThePhoto() {
+        CaseFileService files = mock(CaseFileService.class);
+        when(files.uploadLiveImage(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new CaseFileService.LiveSpot("118.73", "32.01", "地址", "t"));
+        ops.setCaseFiles(files);
+        ops.setLiveImageGapMs(0);
+        when(preDispatch.hasAccount(anyLong())).thenReturn(false);
+        Map<String, Object> picc = baseOrder(25, "救援中");
+        picc.put("caseFromFlag", 30);
+        order(picc);
+        tasks(List.of(Map.of("taskId", "W18", "taskStatus", 30, "dispatchJisName", "胡伟")));
+
+        OrderOperations.ArrivePlan plan = ops.planArrive(CASE, "auto", "2026-12-01 10:30");
+        assertEquals(OrderOperations.ArriveMode.CS, plan.mode());
+        ops.runArrive(plan);
+
+        org.mockito.Mockito.verify(files).uploadLiveImage(CASE, "W18", "cs-token", "2026-12-01 10:30:00");
+        Map<String, Object> body = (Map<String, Object>) requests.get(0)[2];
+        assertEquals("2026-12-01 10:30:00", body.get("handleTime"));
+        assertEquals("江苏省南京市建邺区江东中路100号", body.get("rescueRealAddress"));
+        assertEquals("118.730000", body.get("rescueRealAddressLon"));
+    }
+
+    @Test
+    void anOrderOutsideThePiccListThatStillWantsAPhotoGetsOneAndRetries() {
+        CaseFileService files = mock(CaseFileService.class);
+        when(files.uploadLiveImage(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new CaseFileService.LiveSpot("118.73", "32.01", "地址", "t"));
+        ops.setCaseFiles(files);
+        ops.setLiveImageGapMs(0);
+        when(preDispatch.hasAccount(anyLong())).thenReturn(false);
+        order(baseOrder(25, "救援中"));
+        tasks(List.of(Map.of("taskId", "W18", "taskStatus", 30, "dispatchJisName", "胡伟")));
+        nextResponse = Map.of("retCode", -1, "retMsg", "没有现场照片，不允许进行到达操作");
+
+        OrderOperations.ArrivePlan plan = ops.planArrive(CASE, "auto", null);
+        assertTrue(!plan.piccPhoto());
+        assertThrows(IllegalStateException.class, () -> ops.runArrive(plan), "补传后平台还拒就报错");
+        org.mockito.Mockito.verify(files).uploadLiveImage(anyString(), anyString(), anyString(), anyString());
+        assertEquals(2, requests.stream().filter(r -> String.valueOf(r[1]).endsWith("/api/rms/jisArrive")).count());
     }
 
     // ── 转预约 / 修改预约时间 ──────────────────────────────────

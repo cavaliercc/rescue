@@ -659,8 +659,8 @@ public class RescueAgentTools {
                 "auto", "dispatcher", "cs"));
         arriveProps.put("handleTime", str("可选：到达时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss，默认当前北京时间"));
         list.add(new AgentTool("arrive_order",
-                "调度端或客服提前操作抵达（写操作，需用户确认）：非人保案件支持调度端提前点到达（rms/jis/dispatcherArrive）或客服介入到达（rms/jisArrive），"
-                        + "平台自动回传师傅信息并通知上游，后续师傅在 H5 再操作到达不会重复同步。人保系案件需传现场照，当前工具会预检拦截。",
+                "调度端或客服提前操作抵达（写操作，需用户确认）：调度端提前点到达（rms/jis/dispatcherArrive）或客服介入到达（rms/jisArrive），"
+                        + "平台自动回传师傅信息并通知上游，后续师傅在 H5 再操作到达不会重复同步。人保系案件会先自动上传一张现场照（图库随机），3 秒后再到达。",
                 schema(arriveProps, "caseId"), true,
                 args -> {
                     OrderOperations.ArrivePlan plan = operations.planArrive(

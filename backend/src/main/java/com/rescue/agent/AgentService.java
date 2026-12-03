@@ -95,7 +95,7 @@ public class AgentService {
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。
-            - 调度端/客服提前到达（仅非人保）：arrive_order（人保单需传现场照，工具会拦截提示）。
+            - 调度端/客服提前到达：arrive_order（人保系订单会自动先传一张现场照再到达，确认卡上会写）。
             - 转预约/改预约时间（故障单且渠道支持）：update_book_time；不支持时提示下单携带或 submit_report 报备转预约。
             - 只派单/改派/调度不跑模拟：dispatch_order；跑一单完整模拟：simulate_order（可带 stopAfter 停止点、reportScene 过程中报备）；两单及以上批量：simulate_orders；停在中途续跑：resume_order。
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
@@ -104,7 +104,7 @@ public class AgentService {
             - 核算审核流程（以 admin@1000 检查核算信息与附件 → 缺附件自动补传 → 收入和支出改待审核 → 核算绑定 → 提交审核）：audit_order。
             - 坐席值班记录：查已有值班记录与可选类型用 list_duty_records；坐席新增值班记录（默认沟通 8，也支持其他类型/子类型及补贴 3）用 add_duty_record。
             - 坐席异常响应：查订单待响应异常列表用 list_abnormals；执行坐席异常响应（普通异常自动联动写值班记录，55/60/61/66/67/68 走通用异常响应，多条可 respondAll=true 全部响应）用 respond_order。
-            - 完工后手动传指定本地照片 / 人保现场照上传 / 本地模拟报备规则引擎不在本助手范围内，直接告知去对应页面处理。
+            - 完工后手动传指定本地照片 / 本地模拟报备规则引擎不在本助手范围内，直接告知去对应页面处理。
 
             执行纪律：
             - 所有工具的 caseId 参数均直接支持外部单号/报案号（如 HGDD2612010001），后端会自动反查唯一 caseId——用户让对外部单号执行操作（如「HGDD... 派给胡伟执行完」）时，直接把外部单号传给目标操作工具（如 simulate_order），不必先单独查单；即使先调了 find_orders_by_key 查出唯一 caseId，也必须在同一轮紧接着调用目标操作工具，绝不能只回复单号就停下来。

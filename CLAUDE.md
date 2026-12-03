@@ -459,8 +459,10 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   - `list_abnormals` / `respond_order`（`OrderRespond`，客服账号）：`cdms/customerService/queryAbnormalTaskList`；特殊通用异常
     （55/60/61/66/67/68）走 `cdms/commonAbnormal/updateCommonAbnormalInfo`，普通异常先 `cdms/customerService/addResponse` 再补写一条值班记录。
   - `OrderOperations`：`update_rescue_category`（订单 0/10/20 走 `order/updateRescueCategory`，已调度且任务 22 走 `rms/updateRescueCategory`，
-    未绑定案件时自动绑定重试）；`arrive_order`（调度端 `rms/jis/dispatcherArrive` 或客服 `rms/jisArrive`；人保系订单预检直接拦——
-    其实 `CaseFileService.uploadLiveImage` 已能补传现场照，见 KEFU 通道，可以接上）；`update_book_time`（`order/updateBookRescueTime`，
+    未绑定案件时自动绑定重试）；`arrive_order`（调度端 `rms/jis/dispatcherArrive` 或客服 `rms/jisArrive`；人保系订单照平台前端先用**同一个账号**
+    `CaseFileService.uploadLiveImage` 传现场照（拍照时间 = 到达时间），等 3 s 再到达，客服介入时另带 `handleTime` + `rescueRealAddress*`；
+    不在人保系名单里但平台回「没有现场照片」的也补传重试一次。2026-12-03 实测 2612032700013（1129）：客服介入到达 30→32；
+    这单 `allowDispatcherArrive=0`，调度端那条路线没实跑）；`update_book_time`（`order/updateBookRescueTime`，
     限故障单且 `isSupportChangeBookRescue=1`）；`add_rescue_case`（`rms/additionRescueProcess`，要 `showAddRescueButton=1`）；
     `update_address`（中文地址经高德解析坐标 / 区县编码）；`reorder_case`（按原单复制重新下单，`OrderCreation` 新增
     `bookRescueTime` / `additionalOrderFlag` 补单标识 / `sourceCaseId`）。
