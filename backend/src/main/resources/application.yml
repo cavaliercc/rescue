@@ -49,6 +49,8 @@ external:
       password: ${EXTERNAL_RESCUE_ADMIN_PASSWORD:}
     # 其它救援公司的调度账号（多任务预派单）：账号:密码;账号:密码 —— 所属机构登录后自动识别
     supplier-accounts: ${EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS:}
+    # 核算链（settle_order）上供应商核算员 / 客户核算员的账号：账号:密码;账号:密码 —— 机构和角色登录后自动识别
+    cost-accounts: ${EXTERNAL_RESCUE_COST_ACCOUNTS:}
     app-login:
       login-name: ${EXTERNAL_RESCUE_APP_LOGIN_NAME:18912979138}
       password: ${EXTERNAL_RESCUE_APP_PASSWORD:db6b77055bdb9f2c2cdcb93e324d1b1ac05432fa13d51ffc3e63f1481ff6572eb792fbd0c782706c803c61c2dbecb5ab95df1d7e68fb78a46c827b0cda5564c2a6f19d7df931deddd718e45783cf2acf42a47894d035a280b6915bca524fd4c3abaf8c100679c3ec}
