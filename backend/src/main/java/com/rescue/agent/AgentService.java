@@ -110,6 +110,7 @@ public class AgentService {
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。
               用户说「走核算 / 结算这单 / 核算全流程」默认用它；只想把审核提交上去、不在乎角色时才用 audit_order。
               订单还在模拟或核算记录还没生成时它会在后台等着、就绪自动执行：用户说「建单、跑单、跑完结算」就 simulate_order 之后直接调 settle_order，不要让用户自己等。
+              用户说「X 跑完后把核算走完」而 X 已经在救援中 / 模拟任务在跑：只调 settle_order 排后台，不要先去 simulate_order / resume_order / task_status 试探——settle_order 自己会认出在跑的任务并等它。
             - 多单结算：settle_orders（逐单预检，走不了的跳过，其余排进后台一次走一单）。批量模拟时用户要「跑完结算」就给 simulate_orders 传 settle=true，
               不要等跑完再另外调。
             - 撤销后台排队的结算：cancel_settle（单号或 all=true）。

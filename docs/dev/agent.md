@@ -230,6 +230,9 @@
     - **自费事故单**（`rescueType=0`、`ownExpenseFlag=1`）：完成后**支出直接是待结算（2），没有收入核算**（`incomeStatus` 为空，不是 9）。
       为空的一侧按「没有这一侧」处理（`Side.on()`，显示「无」），只走平台结算支出；不需要客户核算员账号。
       2026-12-03 2612032700031（事故拖车，388 元）实测结算到 3。事故单建单要 `accidentNo`（见 orders.md「多订单发起」）。
+      **非自费事故单没测到**：经 `addOrderForDidi` 建的事故单平台一律置 `ownExpenseFlag=1`（2026-12-03 测试平台 58 张事故单全是自费；
+      显式传 `ownExpenseFlag=0` + `policyNo` 建的 2612032700035 也被改成 1）。非自费事故单只能从理赔侧 `claim/allotOrder` 进来，那个接口只在内网，
+      这里连不上——它的核算（可能有收入侧、改事故总费用等）要到内网环境再测。
     - **批量**：`settle_orders`（≤30 单）逐单走 `plan(…, mayWait=true)`，走不了的列成「⚠ 跳过」，其余全部排进后台；
       `simulate_orders` 加 `settle` / `settleStopAt`：预检时核对每单「派给的救援公司 / 来源客户」的核算账号（`requireAccounts`），
       不能和 `stopAfter`、关掉技师流程同时用；每单跑完（任务 completed 且技师流程走到完成）调 `enqueueAfterSimulation` 排进后台，
