@@ -141,7 +141,7 @@ class AgentServiceTest {
 
     @Test
     void aWriteToolOnlyProposesAndRunsAfterTheOwnerConfirms() {
-        answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("请确认"));
+        answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("不该走到第二轮"));
         int[] runs = {0};
         AgentService svc = service(8, new AgentTool("simulate_order", "t", RescueAgentTools.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("模拟订单 1", "会调度胡伟", () -> ++runs[0])));
@@ -149,17 +149,64 @@ class AgentServiceTest {
         AgentService.Reply reply = svc.chat(ask("跑一下 1"), "admin");
 
         assertEquals(0, runs[0], "对话里不执行");
+        assertEquals(1, seen.size(), "全部为待确认写操作时直接返卡，省掉第二轮大模型调用");
         assertEquals(1, reply.actions().size());
         AgentService.Action action = reply.actions().get(0);
         assertEquals("模拟订单 1", action.title());
-        String toolContent = String.valueOf(seen.get(1).get(3).get("content"));
-        assertTrue(toolContent.contains("awaiting_user_confirmation"));
-        assertTrue(toolContent.contains("会调度胡伟"));
+        assertEquals("会调度胡伟", action.summary());
+        assertTrue(reply.reply().contains("模拟订单 1") && reply.reply().contains("确认执行"));
 
         assertThrows(AgentException.class, () -> pending.confirm(action.id(), "someone-else"));
         assertEquals(1, pending.confirm(action.id(), "admin"));
         assertEquals(1, runs[0]);
         assertThrows(AgentException.class, () -> pending.confirm(action.id(), "admin"), "确认过的不能再执行");
+    }
+
+    @Test
+    void multipleReadToolsInOneRoundRunInParallelAndEmitProgress() {
+        Map<String, Object> c1 = new LinkedHashMap<>();
+        c1.put("id", "c1");
+        c1.put("type", "function");
+        c1.put("function", Map.of("name", "query_order", "arguments", "{\"caseId\":\"1\"}"));
+        Map<String, Object> c2 = new LinkedHashMap<>();
+        c2.put("id", "c2");
+        c2.put("type", "function");
+        c2.put("function", Map.of("name", "tech_busy", "arguments", "{}"));
+        Map<String, Object> first = new LinkedHashMap<>();
+        first.put("role", "assistant");
+        first.put("content", null);
+        first.put("tool_calls", List.of(c1, c2));
+        answers(first, textAnswer("两项都查完了"));
+
+        List<String> events = java.util.Collections.synchronizedList(new ArrayList<>());
+        AgentService svc = service(8,
+                tool("query_order", args -> Map.of("ok", 1)),
+                tool("tech_busy", args -> Map.of("ok", 2)));
+        AgentService.Reply reply = svc.chat(ask("同时查"), "admin", false, new AgentService.ProgressListener() {
+            @Override
+            public void onStage(String stage, int round, String message) {
+                events.add("stage:" + stage + ":" + round);
+            }
+
+            @Override
+            public void onToolStart(String tool, String label) {
+                events.add("start:" + tool);
+            }
+
+            @Override
+            public void onToolDone(String tool, String label, boolean ok, long tookMs) {
+                events.add("done:" + tool + ":" + ok);
+            }
+        });
+
+        assertEquals("两项都查完了", reply.reply());
+        assertEquals(2, reply.steps().size());
+        assertEquals("query_order", reply.steps().get(0).tool(), "保持原 tool_calls 顺序");
+        assertEquals("tech_busy", reply.steps().get(1).tool());
+        assertTrue(events.contains("stage:thinking:1"));
+        assertTrue(events.contains("done:query_order:true"));
+        assertTrue(events.contains("done:tech_busy:true"));
+        assertTrue(events.contains("stage:summarizing:2"));
     }
 
     @Test

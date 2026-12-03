@@ -25,25 +25,37 @@ public class ExternalCaller {
         ApiResponse<T> run(String token) throws Exception;
     }
 
+    private enum Role { OPERATOR, CS, ADMIN }
+
     public <T> ApiResponse<T> call(String failLabel, Attempt<T> attempt) {
         String token = externalAuthController.getCachedToken();
         if (token == null || token.isBlank()) {
             return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置；自动登录不可用时可在顶栏「令牌」里手动填写 esb-token");
         }
-        return run(failLabel, token, true, attempt);
+        return run(failLabel, token, Role.OPERATOR, attempt);
     }
 
-    /** 同 {@link #call}，但用客服账号的令牌（整单取消用，见 {@link ExternalAuthController#getCsToken}） */
+    /** 同 {@link #call}，但用客服账号的令牌（整单取消 / 改项目 / 改地址用，见 {@link ExternalAuthController#getCsToken}） */
     public <T> ApiResponse<T> callAsCustomerService(String failLabel, Attempt<T> attempt) {
         String token = externalAuthController.getCsToken(false);
         if (token == null || token.isBlank()) {
             return ApiResponse.fail("客服账号 " + externalAuthController.csLoginName()
                     + " 登录失败，请检查 EXTERNAL_RESCUE_CS_LOGIN_NAME / EXTERNAL_RESCUE_CS_PASSWORD");
         }
-        return run(failLabel, token, false, attempt);
+        return run(failLabel, token, Role.CS, attempt);
     }
 
-    private <T> ApiResponse<T> run(String failLabel, String token, boolean operator, Attempt<T> attempt) {
+    /** 同 {@link #call}，但用管理员/核算账号（默认 admin@1000）的令牌（审核流程 audit_order 用） */
+    public <T> ApiResponse<T> callAsAdmin(String failLabel, Attempt<T> attempt) {
+        String token = externalAuthController.getAdminToken(false);
+        if (token == null || token.isBlank()) {
+            return ApiResponse.fail("管理员账号 " + externalAuthController.adminLoginName()
+                    + " 登录失败，请检查 EXTERNAL_RESCUE_ADMIN_LOGIN_NAME / EXTERNAL_RESCUE_ADMIN_PASSWORD");
+        }
+        return run(failLabel, token, Role.ADMIN, attempt);
+    }
+
+    private <T> ApiResponse<T> run(String failLabel, String token, Role role, Attempt<T> attempt) {
         try {
             return attempt.run(token);
         } catch (HttpStatusCodeException e) {
@@ -51,14 +63,18 @@ public class ExternalCaller {
                 log.error("{} HTTP 错误 status={}: {}", failLabel, e.getStatusCode(), e.getMessage());
                 return ApiResponse.fail(failLabel + ": " + e.getMessage());
             }
-            if (operator && externalAuthController.usingManualToken()) {
+            if (role == Role.OPERATOR && externalAuthController.usingManualToken()) {
                 // 手动令牌没法自动刷新，再试一次还是同一个令牌，直接让人去换
                 externalAuthController.markManualTokenRejected(token);
                 log.warn("{} 401，手动填写的令牌被平台拒绝", failLabel);
                 return ApiResponse.fail(failLabel + ": 平台拒绝了手动填写的 esb-token（401），可能已过期，请在顶栏「令牌」里重新填写");
             }
             log.warn("{} 401，刷新 token 后重试", failLabel);
-            String fresh = operator ? externalAuthController.getCachedToken(true) : externalAuthController.getCsToken(true);
+            String fresh = switch (role) {
+                case OPERATOR -> externalAuthController.getCachedToken(true);
+                case CS -> externalAuthController.getCsToken(true);
+                case ADMIN -> externalAuthController.getAdminToken(true);
+            };
             if (fresh == null || fresh.isBlank()) {
                 return ApiResponse.fail("刷新外部认证 token 失败");
             }

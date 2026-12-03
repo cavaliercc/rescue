@@ -84,7 +84,23 @@
       </div>
 
       <div v-if="sending" class="ag-turn ag-turn--assistant">
-        <div class="ag-bubble ag-thinking"><span class="rc-pulse"></span>思考中，可能要查平台，稍等…</div>
+        <div class="ag-bubble ag-thinking">
+          <div class="ag-thinking-head">
+            <span class="rc-pulse"></span>
+            <span>{{ liveStage }}</span>
+          </div>
+          <div v-if="liveTools.length" class="ag-live-tools">
+            <span
+              v-for="(lt, idx) in liveTools"
+              :key="idx"
+              class="ag-live-chip"
+              :class="lt.state === 'running' ? 'ag-live-chip--run' : (lt.ok ? 'ag-live-chip--ok' : 'ag-live-chip--fail')"
+            >
+              <template v-if="lt.state === 'running'">● {{ lt.label }}…</template>
+              <template v-else>{{ lt.ok ? '✓' : '✗' }} {{ lt.label }} {{ lt.tookMs }}ms</template>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -104,7 +120,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentStep } from '@/api/agent'
+import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentProgressEvent, type AgentStep } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
@@ -133,12 +149,20 @@ interface Turn {
 
 const RUNNING_HINT: Record<string, string> = {
   create_orders: '执行中：逐单提交到平台…',
+  reorder_case: '执行中：按原单重新下单…',
+  update_rescue_category: '执行中：修改服务项目…',
+  update_address: '执行中：更新订单地址…',
+  arrive_order: '执行中：提交到达并同步上游…',
+  update_book_time: '执行中：修改预约时间…',
+  add_rescue_case: '执行中：提交追加救援…',
   simulate_orders: '启动批量…',
   submit_report: '提交报备到平台…',
   resume_order: '重新登录技师、接着跑…',
   cancel_task: '撤回技师…',
   dispatch_order: '派单 / 调度中…',
   empty_run: '提交空驶到平台…',
+  retract_order: '收回订单中…',
+  cancel_order: '整单取消中…',
   task_control: '执行中…',
 }
 
@@ -192,6 +216,8 @@ watch(autoConfirm, (v) => {
   }
 })
 const sending = ref(false)
+const liveStage = ref('正在理解指令…')
+const liveTools = ref<{ tool: string; label: string; state: 'running' | 'done'; ok?: boolean; tookMs?: number }[]>([])
 const listEl = ref<HTMLElement | null>(null)
 const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)
 
@@ -244,6 +270,7 @@ function useExample(ex: { text: string; send: boolean }) {
 function describeResult(r: unknown): string {
   if (r && typeof r === 'object') {
     const o = r as Record<string, any>
+    if (typeof o.done === 'string') return o.done
     if (Array.isArray(o.done)) {
       const tail = o.estimatedMinutes ? `\n预计约 ${o.estimatedMinutes} 分钟跑完，进度见下方。` : ''
       return o.done.join('\n') + tail
@@ -301,13 +328,33 @@ async function send() {
   turns.value.push({ role: 'user', content: text })
   draft.value = ''
   sending.value = true
+  liveStage.value = '正在理解指令…'
+  liveTools.value = []
   scrollToBottom()
   // 只把正常的文本往返交给模型，本地错误提示不算对话内容
   const history: AgentMessage[] = turns.value
     .filter((t) => !t.error)
     .map((t) => ({ role: t.role, content: t.content }))
+  const onProgress = (ev: AgentProgressEvent) => {
+    if (ev.type === 'status') {
+      liveStage.value = ev.message || '处理中…'
+    } else if (ev.type === 'tool_start') {
+      liveStage.value = `${ev.label}…`
+      liveTools.value.push({ tool: ev.tool, label: ev.label, state: 'running' })
+    } else if (ev.type === 'tool_done') {
+      const target = [...liveTools.value].reverse().find((x) => x.tool === ev.tool && x.state === 'running')
+      if (target) {
+        target.state = 'done'
+        target.ok = ev.ok
+        target.tookMs = ev.tookMs
+      } else {
+        liveTools.value.push({ tool: ev.tool, label: ev.label, state: 'done', ok: ev.ok, tookMs: ev.tookMs })
+      }
+    }
+    scrollToBottom()
+  }
   try {
-    const res = await agentApi.chat(history, autoConfirm.value)
+    const res = await agentApi.chatStream(history, autoConfirm.value, onProgress)
     const actions = (res.actions || []).map((a) => ({ ...a, state: (a.state || 'pending') as ActionState }))
     turns.value.push({
       role: 'assistant',
@@ -325,6 +372,7 @@ async function send() {
     turns.value.push({ role: 'assistant', content: (e as Error).message, error: true })
   } finally {
     sending.value = false
+    liveTools.value = []
     scrollToBottom()
   }
 }
@@ -383,7 +431,16 @@ onMounted(() => {
 .ag-action-summary { white-space: pre-wrap; font-size: 13px; line-height: 1.65; color: var(--rc-text-2); }
 .ag-action-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ag-action-hint { font-size: 12px; color: var(--rc-text-3); }
-.ag-thinking { display: inline-flex; align-items: center; gap: 10px; color: var(--rc-text-2); }
+.ag-thinking { display: flex; flex-direction: column; gap: 8px; color: var(--rc-text-2); }
+.ag-thinking-head { display: inline-flex; align-items: center; gap: 10px; }
+.ag-live-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.ag-live-chip {
+  font-size: 12px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--rc-border); background: var(--rc-surface); color: var(--rc-text-2);
+}
+.ag-live-chip--run { border-color: var(--rc-primary); color: var(--rc-primary); }
+.ag-live-chip--ok { border-color: var(--rc-success); color: var(--rc-success); }
+.ag-live-chip--fail { border-color: var(--rc-danger); color: var(--rc-danger); }
 
 .ag-steps { width: 100%; min-width: 320px; border: none; }
 .ag-steps :deep(.el-collapse-item__header) { height: 30px; background: transparent; border: none; }

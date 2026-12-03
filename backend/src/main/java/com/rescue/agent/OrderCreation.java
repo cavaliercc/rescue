@@ -54,11 +54,20 @@ public class OrderCreation {
     }
 
     /**
-     * @param withDestination null = 按救援项目决定（拖吊类带目的地）
-     * @param caseFromOrgId   null = 默认来源机构（{@code agent.create.case-from-org-id}）
+     * @param withDestination     null = 按救援项目决定（拖吊类带目的地）
+     * @param caseFromOrgId       null = 默认来源机构（{@code agent.create.case-from-org-id}）
+     * @param bookRescueTime      可选预约时间（yyyy-MM-dd HH:mm[:ss]，未来时间），下单时携带
+     * @param additionalOrderFlag 补单/附加单标识（0 正常单，1 补单），null 按 0
      */
     public record Params(String city, int count, int rescueType, int rescueCategory, Integer caseFromOrgId,
-                         Boolean withDestination, double mileageKm, double spreadKm, String malfunctionDesc) {
+                         Boolean withDestination, double mileageKm, double spreadKm, String malfunctionDesc,
+                         String bookRescueTime, Integer additionalOrderFlag) {
+
+        public Params(String city, int count, int rescueType, int rescueCategory, Integer caseFromOrgId,
+                      Boolean withDestination, double mileageKm, double spreadKm, String malfunctionDesc) {
+            this(city, count, rescueType, rescueCategory, caseFromOrgId, withDestination, mileageKm, spreadKm,
+                    malfunctionDesc, null, 0);
+        }
     }
 
     public record Row(String vehNo, String userName, String userPhone,
@@ -70,27 +79,52 @@ public class OrderCreation {
     }
 
     public record Plan(String cityName, int caseFromOrgId, int rescueType, int rescueCategory, String malfunctionDesc,
-                       List<Row> rows, List<String> warnings) {
+                       List<Row> rows, List<String> warnings, String bookRescueTime, int additionalOrderFlag,
+                       String sourceCaseId) {
+
+        public Plan(String cityName, int caseFromOrgId, int rescueType, int rescueCategory, String malfunctionDesc,
+                    List<Row> rows, List<String> warnings) {
+            this(cityName, caseFromOrgId, rescueType, rescueCategory, malfunctionDesc, rows, warnings, null, 0, null);
+        }
 
         String categoryName() {
             return OrderMock.CATEGORIES.getOrDefault(rescueCategory, String.valueOf(rescueCategory));
         }
 
         public String title() {
+            if (sourceCaseId != null && !sourceCaseId.isBlank()) {
+                return "按原单 " + sourceCaseId + " 重下" + categoryName();
+            }
             return "建单 " + cityName + " " + rows.size() + " 单" + categoryName();
         }
 
         public String summary() {
             StringBuilder sb = new StringBuilder();
-            sb.append("在").append(cityName).append("建 ").append(rows.size()).append(" 单 ")
-                    .append(rescueType == 0 ? "事故" : "故障").append("·").append(categoryName())
-                    .append("（来源机构 ").append(caseFromOrgId).append("，故障描述「").append(malfunctionDesc).append("」）");
+            if (sourceCaseId != null && !sourceCaseId.isBlank()) {
+                sb.append("复制原单 ").append(sourceCaseId).append(" 重新下单：")
+                        .append(rescueType == 0 ? "事故" : "故障").append("·").append(categoryName())
+                        .append("（来源机构 ").append(caseFromOrgId)
+                        .append(additionalOrderFlag == 1 ? "，补单/附加单" : "")
+                        .append("，故障描述「").append(malfunctionDesc).append("」）");
+            } else {
+                sb.append("在").append(cityName).append("建 ").append(rows.size()).append(" 单 ")
+                        .append(rescueType == 0 ? "事故" : "故障").append("·").append(categoryName())
+                        .append("（来源机构 ").append(caseFromOrgId)
+                        .append(additionalOrderFlag == 1 ? "，补单" : "")
+                        .append("，故障描述「").append(malfunctionDesc).append("」）");
+            }
+            if (bookRescueTime != null && !bookRescueTime.isBlank()) {
+                sb.append("\n· 预约时间：").append(bookRescueTime).append("（下单时携带）");
+            }
             for (int i = 0; i < rows.size(); i++) {
                 Row r = rows.get(i);
                 sb.append("\n").append(i + 1).append(". ").append(r.vehNo()).append(" ").append(r.userName())
                         .append(" ").append(r.userPhone()).append("\n   救援地址：").append(r.rescueAddress());
                 if (r.hasDest()) {
-                    sb.append("\n   目的地：").append(r.destAddress()).append("（驾车约 ").append(r.distanceKm()).append(" km）");
+                    sb.append("\n   目的地：").append(r.destAddress());
+                    if (r.distanceKm() > 0) {
+                        sb.append("（驾车约 ").append(r.distanceKm()).append(" km）");
+                    }
                 } else {
                     sb.append("\n   无目的地（").append(categoryName()).append("类，模拟时再随机终点）");
                 }
@@ -159,7 +193,91 @@ public class OrderCreation {
         int orgId = p.caseFromOrgId() != null ? p.caseFromOrgId() : defaultFromOrgId;
         String desc = p.malfunctionDesc() == null || p.malfunctionDesc().isBlank()
                 ? defaultDesc(p.rescueType(), p.rescueCategory()) : p.malfunctionDesc().trim();
-        return new Plan(city.name(), orgId, p.rescueType(), p.rescueCategory(), desc, List.copyOf(rows), warnings);
+        String bookTime = p.bookRescueTime() == null || p.bookRescueTime().isBlank()
+                ? null : OrderOperations.normalizeDateTime(p.bookRescueTime(), true);
+        int addFlag = p.additionalOrderFlag() == null ? 0 : p.additionalOrderFlag();
+        return new Plan(city.name(), orgId, p.rescueType(), p.rescueCategory(), desc, List.copyOf(rows), warnings,
+                bookTime, addFlag, null);
+    }
+
+    /**
+     * 按原单信息复制重下（用于补加附加服务项目时，已下发订单无法通过接口同步新增项目、需要重新下单的场景）。
+     * 只读预检：查原单取来源机构、车主、车牌、救援地址与目的地，换上新服务项目和可选预约时间，不碰平台写接口。
+     */
+    public Plan planReorder(String sourceCaseId, Object rawCategory, Integer rescueTypeArg,
+                            String bookRescueTime, boolean additionalOrder, String malfunctionDesc) {
+        String id = sourceCaseId == null ? "" : sourceCaseId.trim();
+        if (!id.matches("\\d{6,20}")) throw new IllegalArgumentException("原订单号格式不对：" + sourceCaseId);
+        Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(id), "查原订单");
+        if (order == null) throw new IllegalStateException("平台上查不到原订单 " + id);
+
+        Integer oldCat = OrderSimulation.intOrNull(order.get("rescueCategory"));
+        Integer category = rawCategory == null ? oldCat : OrderMock.categoryOf(rawCategory);
+        if (category == null || !OrderMock.CATEGORIES.containsKey(category)) {
+            throw new IllegalArgumentException("不认识的救援项目「" + rawCategory + "」");
+        }
+        Integer oldType = OrderSimulation.intOrNull(order.get("rescueType"));
+        int rescueType = rescueTypeArg != null ? rescueTypeArg : (oldType != null ? oldType : 1);
+        if (rescueType != 0 && rescueType != 1) throw new IllegalArgumentException("rescueType 只能是 0 事故 / 1 故障");
+
+        Integer fromOrgId = OrderSimulation.intOrNull(order.get("caseFromOrgId"));
+        int orgId = fromOrgId != null ? fromOrgId : defaultFromOrgId;
+
+        String vehNo = OrderSimulation.str(order.get("vehNo"));
+        String userName = OrderSimulation.str(order.get("userName"));
+        String userPhone = OrderSimulation.str(order.get("userPhone"));
+        String rescueAddress = OrderSimulation.str(order.get("rescueAddress"));
+        String rescueCountyCode = OrderSimulation.str(order.get("rescueCountyCode"));
+        String rescueLon = OrderSimulation.str(order.get("rescueLon"));
+        String rescueLat = OrderSimulation.str(order.get("rescueLat"));
+        if (vehNo.isBlank() || userPhone.isBlank() || rescueLon.isBlank() || rescueLat.isBlank() || rescueAddress.isBlank()) {
+            throw new IllegalStateException("原订单 " + id + " 缺少车牌 / 联系电话 / 救援地址坐标，无法直接复制重下");
+        }
+        if (userName.isBlank()) userName = "车主";
+
+        List<String> warnings = new ArrayList<>();
+        String destAddress = OrderSimulation.str(order.get("expdestAddress"));
+        if (destAddress.isBlank()) destAddress = OrderSimulation.str(order.get("destAddress"));
+        String destCounty = OrderSimulation.str(order.get("expdestCountyCode"));
+        if (destCounty.isBlank()) destCounty = OrderSimulation.str(order.get("destCountyCode"));
+        String destLon = OrderSimulation.str(order.get("expdestLon"));
+        if (destLon.isBlank()) destLon = OrderSimulation.str(order.get("destLon"));
+        String destLat = OrderSimulation.str(order.get("expdestLat"));
+        if (destLat.isBlank()) destLat = OrderSimulation.str(order.get("destLat"));
+        double km = 0;
+
+        boolean needDest = OrderMock.CATEGORIES_NEED_DEST.contains(category);
+        if (needDest && (destLon.isBlank() || destLat.isBlank())) {
+            if (!amap.configured()) {
+                throw new IllegalStateException("原订单 " + id + " 没有目的地，新项目「"
+                        + OrderMock.CATEGORIES.get(category) + "」需要目的地但未配置高德 key（AMAP_SERVICE_KEY）");
+            }
+            AmapService.Destination d = amap.pickDestination(new AmapService.Point(rescueLon, rescueLat), 10);
+            destAddress = d.address();
+            destCounty = d.adcode();
+            destLon = d.point().lon();
+            destLat = d.point().lat();
+            km = d.km();
+            warnings.add("原订单没有目的地，已按高德自动生成约 " + km + " km 的目的地");
+        } else if (!needDest) {
+            destAddress = "";
+            destCounty = "";
+            destLon = "";
+            destLat = "";
+        }
+
+        String bookTime = bookRescueTime == null || bookRescueTime.isBlank()
+                ? null : OrderOperations.normalizeDateTime(bookRescueTime, true);
+        String desc = malfunctionDesc == null || malfunctionDesc.isBlank()
+                ? defaultDesc(rescueType, category) : malfunctionDesc.trim();
+        String cityName = OrderSimulation.str(order.get("rescueCityName"));
+        if (cityName.isBlank()) cityName = "原单地址";
+
+        Row row = new Row(vehNo, userName, userPhone, rescueAddress, rescueCountyCode, rescueLon, rescueLat,
+                destAddress, destCounty, destLon, destLat, km);
+        warnings.add("按平台规范，新增/补加附加服务项目前请确认已向迪迪报备并获得同意（可用 submit_report 提交报备）");
+        return new Plan(cityName, orgId, rescueType, category, desc, List.of(row), warnings,
+                bookTime, additionalOrder ? 1 : 0, id);
     }
 
     /** 没说故障描述时按项目给一句像样的（页面默认一律「启动不了」，换胎单写这个很怪） */
@@ -180,7 +298,7 @@ public class OrderCreation {
     static Map<String, Object> body(Plan plan, Row r) {
         Map<String, Object> b = new LinkedHashMap<>();
         b.put("caseFromOrgId", plan.caseFromOrgId());
-        b.put("additionalOrderFlag", 0);
+        b.put("additionalOrderFlag", plan.additionalOrderFlag());
         b.put("rescueType", plan.rescueType());
         b.put("rescueCategory", plan.rescueCategory());
         b.put("isDragFloor", 0);
@@ -199,6 +317,9 @@ public class OrderCreation {
             b.put("expdestAddress", r.destAddress());
             b.put("expdestLon", r.destLon());
             b.put("expdestLat", r.destLat());
+        }
+        if (plan.bookRescueTime() != null && !plan.bookRescueTime().isBlank()) {
+            b.put("bookRescueTime", plan.bookRescueTime());
         }
         b.put("vehNo", r.vehNo());
         b.put("carKindCode", "A");

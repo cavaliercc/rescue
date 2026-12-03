@@ -36,6 +36,9 @@ public class PreDispatchController {
 
     /** 平台「未查询到满足条件的数据」——空结果，不是错误 */
     private static final int RET_EMPTY = 4098;
+    private static final long ACCOUNT_CACHE_MS = 10 * 60_000L;
+    private volatile Set<Long> cachedOrgIds;
+    private volatile long cachedOrgIdsAt;
 
     /** 已登录的调度账号：所属机构 → 账号 + 登录信息 */
     private record ResolvedAccount(ExternalAuthController.SupplierAccount account,
@@ -176,12 +179,37 @@ public class PreDispatchController {
     }
 
     private Set<Long> accountOrgIds() {
-        Set<Long> ids = new HashSet<>();
-        for (ExternalAuthController.SupplierAccount a : externalAuthController.supplierAccounts()) {
-            ResolvedAccount r = resolve(a, false);
-            if (r != null) ids.add(r.orgId());
+        Set<Long> cached = cachedOrgIds;
+        if (cached != null && System.currentTimeMillis() - cachedOrgIdsAt < ACCOUNT_CACHE_MS) {
+            return cached;
         }
-        return ids;
+        List<ExternalAuthController.SupplierAccount> accounts = externalAuthController.supplierAccounts();
+        Set<Long> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        if (accounts.size() <= 1) {
+            for (ExternalAuthController.SupplierAccount a : accounts) {
+                ResolvedAccount r = resolve(a, false);
+                if (r != null) ids.add(r.orgId());
+            }
+        } else {
+            accounts.parallelStream().forEach(a -> {
+                ResolvedAccount r = resolve(a, false);
+                if (r != null) ids.add(r.orgId());
+            });
+        }
+        Set<Long> frozen = Set.copyOf(ids);
+        cachedOrgIds = frozen;
+        cachedOrgIdsAt = System.currentTimeMillis();
+        return frozen;
+    }
+
+    /** 本系统是否配置了该救援公司的调度账号（登录结果有缓存） */
+    public boolean hasAccount(long orgId) {
+        return accountOrgIds().contains(orgId);
+    }
+
+    /** 用该公司调度账号的 token 调外部；token 被拒（401）时重登一次 */
+    public <T> ApiResponse<T> callAsSupplier(long orgId, String label, ExternalCaller.Attempt<T> attempt) {
+        return asSupplier(orgId, label, attempt);
     }
 
     /** 用该公司调度账号的 token 调外部；token 被拒（401）时重登一次 */

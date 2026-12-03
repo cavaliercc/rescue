@@ -43,6 +43,10 @@ external:
     cs-auth:
       login-name: ${EXTERNAL_RESCUE_CS_LOGIN_NAME:kefugm@1000}
       password: ${EXTERNAL_RESCUE_CS_PASSWORD:}
+    # 管理员/核算账号：审核流程（audit_order：改待审核/核算绑定/提交审核）用；密码不填沿用默认密码
+    admin-auth:
+      login-name: ${EXTERNAL_RESCUE_ADMIN_LOGIN_NAME:admin@1000}
+      password: ${EXTERNAL_RESCUE_ADMIN_PASSWORD:}
     # 其它救援公司的调度账号（多任务预派单）：账号:密码;账号:密码 —— 所属机构登录后自动识别
     supplier-accounts: ${EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS:}
     app-login:

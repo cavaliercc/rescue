@@ -74,6 +74,15 @@ public class ExternalAuthController {
     private String csPassword;
 
     /**
+     * 管理员 / 核算账号（默认 admin@1000，含 100111 代理商核算员 / 100103 核算经理 / 100108 供应商经理），
+     * 专门用于审核流程（audit_order：查核算/补传照片/改待审核/核算绑定/提交审核）；密码不填沿用默认密码。
+     */
+    @Value("${external.rescue.admin-auth.login-name:admin@1000}")
+    private String adminLoginName;
+    @Value("${external.rescue.admin-auth.password:}")
+    private String adminPassword;
+
+    /**
      * 其它救援公司的调度账号（多任务预派单用）：`账号:密码`，多个用分号隔开。
      * 平台的预派单接单只认被预派公司自己的调度账号，所以每家要报的公司都得有一个。
      * 不用写机构编号——登录返回的 `user.acctOrg.id` 就是。上面的报备账号也算一个。
@@ -197,6 +206,25 @@ public class ExternalAuthController {
         return cachedToken(defaultLoginName, defaultPassword, forceRefresh);
     }
 
+    /** 默认运营坐席账号名（通常为 admin@1000） */
+    public String operatorLoginName() {
+        return defaultLoginName;
+    }
+
+    /** 默认运营坐席（admin@1000）登录后返回的 acctId（用于核算绑定 lockCase）；未取到回 null */
+    @SuppressWarnings("unchecked")
+    public String getOperatorAcctId() {
+        Map<String, Object> login = cachedLogin(defaultLoginName, defaultPassword, false);
+        if (login == null) return null;
+        Object userObj = login.get("user");
+        if (userObj instanceof Map<?, ?> u) {
+            Object id = u.get("acctId");
+            if (id == null) id = u.get("id");
+            if (id != null && !String.valueOf(id).isBlank()) return String.valueOf(id).trim();
+        }
+        return null;
+    }
+
     /** 坐席当前是否在用手动令牌 */
     public boolean usingManualToken() {
         return manualTokens.get(ManualTokenService.OPERATOR) != null;
@@ -234,6 +262,45 @@ public class ExternalAuthController {
     public String getCsToken(boolean forceRefresh) {
         String pwd = csPassword == null || csPassword.isBlank() ? defaultPassword : csPassword;
         return cachedToken(csLoginName, pwd, forceRefresh);
+    }
+
+    /** 客服账号（默认 kefugm@1000）登录后返回的 acctId（用于坐席异常响应 addResponse）；未取到回 null */
+    public String getCsAcctId() {
+        String pwd = csPassword == null || csPassword.isBlank() ? defaultPassword : csPassword;
+        Map<String, Object> login = cachedLogin(csLoginName, pwd, false);
+        if (login == null) return null;
+        Object userObj = login.get("user");
+        if (userObj instanceof Map<?, ?> u) {
+            Object id = u.get("acctId");
+            if (id == null) id = u.get("id");
+            if (id != null && !String.valueOf(id).isBlank()) return String.valueOf(id).trim();
+        }
+        return null;
+    }
+
+    /** 管理员/核算账号名（默认 admin@1000） */
+    public String adminLoginName() {
+        return adminLoginName;
+    }
+
+    /** 管理员/核算账号（admin@1000）的 token（缓存 / 自动登录）；密码不填沿用默认密码 */
+    public String getAdminToken(boolean forceRefresh) {
+        String pwd = adminPassword == null || adminPassword.isBlank() ? defaultPassword : adminPassword;
+        return cachedToken(adminLoginName, pwd, forceRefresh);
+    }
+
+    /** 管理员/核算账号（admin@1000）登录后返回的 acctId（用于核算绑定 lockCase）；未取到回 null */
+    public String getAdminAcctId() {
+        String pwd = adminPassword == null || adminPassword.isBlank() ? defaultPassword : adminPassword;
+        Map<String, Object> login = cachedLogin(adminLoginName, pwd, false);
+        if (login == null) return null;
+        Object userObj = login.get("user");
+        if (userObj instanceof Map<?, ?> u) {
+            Object id = u.get("acctId");
+            if (id == null) id = u.get("id");
+            if (id != null && !String.valueOf(id).isBlank()) return String.valueOf(id).trim();
+        }
+        return null;
     }
 
     // ── 手动令牌（自动登录不可用时用）──────────────────────────────────

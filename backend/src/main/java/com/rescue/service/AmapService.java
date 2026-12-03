@@ -78,6 +78,10 @@ public class AmapService {
     public record Geo(String address, String adcode, String province, String city) {
     }
 
+    /** 地理编码结果：地址文本 → 坐标 + 格式化地址 + 区县编码 */
+    public record Located(Point point, String address, String adcode, String province, String city) {
+    }
+
     /** 直辖市在高德行政区里是 province 级，当地市用 */
     private static final java.util.Set<String> MUNICIPALITIES = java.util.Set.of("110000", "120000", "310000", "500000");
 
@@ -152,6 +156,45 @@ public class AmapService {
 
     private static String textOf(Map<String, Object> m, String k) {
         return m != null && m.get(k) instanceof String s ? s : "";
+    }
+
+    /**
+     * 地理编码：把中文地址解析成经纬度 + 格式化地址 + adcode（{@code /v3/geocode/geo}）。
+     * {@code cityHint} 可选（如订单原所在城市），带上避免同名道路落到别的城市；查不到时退回全国查一次。
+     */
+    @SuppressWarnings("unchecked")
+    public Located geocode(String address, String cityHint) {
+        requireKey();
+        if (address == null || address.isBlank()) return null;
+        Located hit = geocodeOnce(address.trim(), cityHint == null ? "" : cityHint.trim());
+        if (hit == null && cityHint != null && !cityHint.isBlank()) {
+            hit = geocodeOnce(address.trim(), "");
+        }
+        return hit;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Located geocodeOnce(String address, String city) {
+        UriComponentsBuilder ub = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/geocode/geo")
+                .queryParam("key", key)
+                .queryParam("address", address)
+                .queryParam("output", "JSON");
+        if (!city.isEmpty()) ub.queryParam("city", city);
+        URI uri = ub.build().encode().toUri();
+        Map<String, Object> data = http.getForObject(uri, Map.class);
+        if (data == null || !"1".equals(String.valueOf(data.get("status")))) return null;
+        Object raw = data.get("geocodes");
+        if (!(raw instanceof List<?> list) || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) return null;
+        Map<String, Object> g = (Map<String, Object>) first;
+        String loc = textOf(g, "location");
+        String[] xy = loc.split(",");
+        if (xy.length != 2 || xy[0].isBlank() || xy[1].isBlank()) return null;
+        String formatted = textOf(g, "formatted_address");
+        String adcode = textOf(g, "adcode");
+        String province = textOf(g, "province");
+        String resolvedCity = textOf(g, "city");
+        return new Located(new Point(xy[0], xy[1]), formatted.isEmpty() ? address : formatted,
+                adcode, province, resolvedCity.isEmpty() ? province : resolvedCity);
     }
 
     /**

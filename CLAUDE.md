@@ -123,6 +123,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 | POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
+| POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 
 ### External API Integration
@@ -276,7 +277,8 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
+  `audit_order` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -446,6 +448,27 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
 - **高德**（`AmapService`）：`utils/amap.ts` 的 `planDrivingRoute` / `resampleRoute` / `pickDestination` / `regeoPoint` 的后端版，
   算法一致。key 走 `AMAP_SERVICE_KEY`（与前端 `VITE_AMAP_SERVICE_KEY` 是同一个 Web 服务 key），不走 `HTTP_PROXY_*`，
   坐标格式化用 `Locale.ROOT`。`/api/agent/config` 回 `amapConfigured`，没配页面会提示。
+- **订单运营类工具**（2026-12-01 上线，语义照平台前端 v3.0；`OrderAudit` / `OrderDuty` / `OrderRespond` / `OrderOperations`）：
+  - `audit_order`（`OrderAudit`，**管理员账号** `admin@1000`，`external.rescue.admin-auth.*` ← `EXTERNAL_RESCUE_ADMIN_LOGIN_NAME/PASSWORD`，
+    密码不填沿用默认密码，`ExternalAuthController.getAdminToken`）：查核算（`oms/commonCost/consoleCostInfo`，没有就拒）→ 查附件，
+    没有有效照片时执行阶段用 `CaseFileService.uploadRequiredPhotos` 补传 → 收入 / 支出不是待审核（0）就 `oms/recalculate/resetCostStatus` 改回 0 →
+    `oms/lockCase` 核算绑定（被别人绑了先 `unlockCase`）→ `oms/agentCost/agentCommit`（multipart）提交审核。
+  - `list_duty_records` / `add_duty_record`（`OrderDuty`，客服账号）：值班记录类型 `oms/caseDuty/getRemarkType`，子类型字典（remarkType 1/12/13），
+    补贴类（3）自动查补贴子类型 + 区域议价限价组 `allowanceDetail`，沟通类（8）带 `roleType=0`；提交 `oms/caseDuty/addCaseDutyInfo`（multipart），
+    已有记录 `oms/flow/orderFlow`（flowTypeList=[3]）。
+  - `list_abnormals` / `respond_order`（`OrderRespond`，客服账号）：`cdms/customerService/queryAbnormalTaskList`；特殊通用异常
+    （55/60/61/66/67/68）走 `cdms/commonAbnormal/updateCommonAbnormalInfo`，普通异常先 `cdms/customerService/addResponse` 再补写一条值班记录。
+  - `OrderOperations`：`update_rescue_category`（订单 0/10/20 走 `order/updateRescueCategory`，已调度且任务 22 走 `rms/updateRescueCategory`，
+    未绑定案件时自动绑定重试）；`arrive_order`（调度端 `rms/jis/dispatcherArrive` 或客服 `rms/jisArrive`；人保系订单预检直接拦——
+    其实 `CaseFileService.uploadLiveImage` 已能补传现场照，见 KEFU 通道，可以接上）；`update_book_time`（`order/updateBookRescueTime`，
+    限故障单且 `isSupportChangeBookRescue=1`）；`add_rescue_case`（`rms/additionRescueProcess`，要 `showAddRescueButton=1`）；
+    `update_address`（中文地址经高德解析坐标 / 区县编码）；`reorder_case`（按原单复制重新下单，`OrderCreation` 新增
+    `bookRescueTime` / `additionalOrderFlag` 补单标识 / `sourceCaseId`）。
+  - 所有工具的 caseId 都能直接填外部单号 / 报案号（如 HGDD2612010001），后端反查出唯一的平台单号再做。
+- **流式进度**：`POST /api/agent/chat/stream`（`SseEmitter`，240 s）推 `status`（阶段）/ `tool_start` / `tool_done`，最后 `reply`（出错 `error`）；页面边等边显示
+  「正在理解指令… / ● 查询订单… / ✓ 查询订单 820ms」。nginx 对这个 location 关了缓冲（`proxy_buffering off`），`/api/` 读超时也放到 240 s；
+  `SecurityConfig` 放行 ASYNC / ERROR 分发（SSE 结束时 Tomcat 会再分发一次，STATELESS 下没有认证会 403）。
+- **multipart 中文**：`RestTemplateConfig` 把 `FormHttpMessageConverter` 的字符集改成 UTF-8（默认 ISO-8859-1，值班记录 / 审核提交的中文会乱码）。
 - **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
   同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
 - **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；
