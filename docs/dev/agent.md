@@ -21,7 +21,7 @@
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
   `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
-  `audit_order` `settle_order` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
+  `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -216,8 +216,16 @@
     （平台回 `-1 订单未同步完成，尚未产生核算记录`，或字段全空 → `CostNotReady`）时，预检不拒，确认卡写「确认后在后台等」，
     确认后 `TaskScheduler.scheduleWithFixedDelay` 每 30 s 看一次、最长 45 分钟；就绪后**按当时的实际状态重新预检**再执行，
     结果（done / failed）另记一条操作记录（标题带「后台等待后执行」，发起人 = 确认的人）。订单取消、模拟任务停了 90 s 订单还没完成、
-    超时都记 failed。同一单只能排一个；等待只在内存里，后端重启就没了（再问一次即可）。所以「建单 → 跑单 → 跑完结算」一句话就行，
-    系统提示要求 simulate_order 之后直接调 settle_order。`query_cost` 查两侧状态 / 金额 / 绑定人 / 是否被退回过 / 后台是否在等。
+    超时都记 failed。同一单只能排一个。所以「建单 → 跑单 → 跑完结算」一句话就行，系统提示要求 simulate_order 之后直接调 settle_order。
+    `query_cost` 查两侧状态 / 金额 / 绑定人 / 是否被退回过 / 后台是否在等。
+    - **落库**（`SettleWaitStore`，`agent_settle_wait` 表，一单一行，启动时 `CREATE TABLE IF NOT EXISTS`）：排上就写、结束就删；
+      后端起来后 `OrderSettlement.resumeSaved`（`ApplicationReadyEvent`）读回接着等，开始时间沿用原来的（45 分钟照旧算）。
+    - **一次只走一单**：所有后台等待共用 `execLock`，`tryLock` 拿不到这一轮直接跳过（不发请求、不占调度线程），免得同一批核算账号并发操作平台。
+      已经能走的单 5 s 看一次锁，要等的 30 s 看一次。
+    - **批量**：`settle_orders`（≤30 单）逐单走 `plan(…, mayWait=true)`，走不了的列成「⚠ 跳过」，其余全部排进后台；
+      `simulate_orders` 加 `settle` / `settleStopAt`：预检时核对每单「派给的救援公司 / 来源客户」的核算账号（`requireAccounts`），
+      不能和 `stopAfter`、关掉技师流程同时用；每单跑完（任务 completed 且技师流程走到完成）调 `enqueueAfterSimulation` 排进后台，
+      批次里这单的说明后面带「已排上后台结算」或失败原因；`settleStopAt` 跟着批次快照落库，老快照没有这个字段按 null 读。
   - `return_cost` / `skip_cost`（`OrderCostAdjust`，2026-12-03 上线，v3.0 return-modal / not-account-modal）：
     - 退回：平台退回 `oms/agentCost/agentBack`（平台核算员，支出 0）→ **两边都回到 -1**、`backFlag=1`，等救援公司重新提交；
       客户退回 `oms/insurerCost/insurerBack`（客户核算员，收入 1 / 2）→ **只有收入回到 0**，支出不动。`by` 不传按状态自动选。

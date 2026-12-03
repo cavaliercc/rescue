@@ -60,6 +60,13 @@ public class BatchSimulation {
     /** 批次落库；单测里是 null（只在内存） */
     private BatchStore store;
 
+    private OrderSettlement settlement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettlement(OrderSettlement settlement) {
+        this.settlement = settlement;
+    }
+
     @Autowired
     public BatchSimulation(OrderSimulation sim, TaskService taskService, TechBusy techBusy) {
         this(sim, taskService, techBusy, DEFAULT_POLL_MS, DEFAULT_TASK_TIMEOUT_MS);
@@ -85,10 +92,17 @@ public class BatchSimulation {
     /** 每单共用的模拟参数（技师由批量分配，不在这里） */
     public record Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
                          int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos,
-                         String stopAfter) {
+                         String stopAfter, String settleStopAt) {
         public Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
                       int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos) {
             this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, null);
+        }
+
+        public Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
+                      int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos,
+                      String stopAfter) {
+            this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos,
+                    stopAfter, null);
         }
     }
 
@@ -126,6 +140,10 @@ public class BatchSimulation {
             if (params.stopAfter() != null) {
                 lines.add("· 每单只走到「" + OrderSimulation.STOP_LABEL.get(params.stopAfter()) + "」"
                         + ("dispatched".equals(params.stopAfter()) ? "，不启动模拟" : "就结束，订单停在这一步，技师在平台上仍挂着这单"));
+            }
+            if (params.settleStopAt() != null) {
+                lines.add("· 每单跑完后排进后台自动走核算到「" + OrderSettlement.STOP_LABEL.get(params.settleStopAt())
+                        + "」（等核算记录生成，一次走一单，每单结果各记一条操作记录）");
             }
             lines.add("· 确认后在后台跑，可以随时「停止批量」（不再启动后面的单，在跑的照常跑完）");
             for (String w : warnings) lines.add("⚠ " + w);
@@ -212,6 +230,23 @@ public class BatchSimulation {
         if (!errors.isEmpty()) {
             throw new IllegalStateException("有 " + errors.size() + " 单不能模拟，去掉后再试：\n" + String.join("\n", errors));
         }
+        if (p.settleStopAt() != null) {
+            if (settlement == null) throw new IllegalStateException("核算链没启用，不能跑完自动结算");
+            if (p.stopAfter() != null) throw new IllegalStateException("停在中途的单不会完成，没有核算记录；要自动结算就得走完全程");
+            if (!p.autoTechnicianFlow()) throw new IllegalStateException("不自动走技师流程订单不会完成，没有核算记录；要自动结算就打开技师流程");
+            for (OrderSimulation.Plan c : checks) {
+                Integer from = OrderSimulation.intOrNull(c.order().get("caseFromOrgId"));
+                try {
+                    settlement.requireAccounts(c.rescueOrgId(), from == null ? -1 : from, p.settleStopAt());
+                } catch (RuntimeException e) {
+                    errors.add(c.params().caseId() + "：跑完结算不了——" + e.getMessage());
+                }
+            }
+            if (!errors.isEmpty()) {
+                throw new IllegalStateException("有 " + errors.size() + " 单跑完没法自动结算，去掉这些单或不要自动结算：\n"
+                        + String.join("\n", errors));
+            }
+        }
         // 点名了就用点名的（姓名 / 编号 / hu / chen）；不点名用救援公司所有绑了车的技师（hu / chen 之外的由客服代点）
         boolean named = p.techs() != null && !p.techs().isEmpty();
         List<String> techs = named
@@ -282,7 +317,7 @@ public class BatchSimulation {
             }
         }
         return new Plan(new Params(ids, techs, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(), p.randomDestKm(),
-                p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter()), List.copyOf(items), warnings);
+                p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter(), p.settleStopAt()), List.copyOf(items), warnings);
     }
 
     /**
@@ -410,8 +445,17 @@ public class BatchSimulation {
             };
             boolean ok = "completed".equals(String.valueOf(st.getState())) && (!st.isAutoTechnicianFlow() || reached);
             String goal = st.getStopAfter() == null ? "完成" : OrderSimulation.STOP_LABEL.get(st.getStopAfter());
-            set(batch, it, ok ? ItemState.DONE : ItemState.FAILED, ok ? (st.getStopAfter() == null ? "已跑完" : "已停在「" + goal + "」")
-                    : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「" + goal + "」，看任务日志"));
+            String msg = ok ? (st.getStopAfter() == null ? "已跑完" : "已停在「" + goal + "」")
+                    : ("stopped".equals(String.valueOf(st.getState())) ? "任务被停止" : "路线跑完但技师流程没走到「" + goal + "」，看任务日志");
+            if (ok && st.getStopAfter() == null && batch.params.settleStopAt() != null && settlement != null) {
+                try {
+                    msg += "，" + settlement.enqueueAfterSimulation(it.caseId, batch.params.settleStopAt(), batch.owner, "批量 " + batch.id);
+                } catch (RuntimeException e) {
+                    msg += "，排后台结算失败：" + e.getMessage();
+                    log.warn("[agent] 批量 {} 订单 {} 排后台结算失败: {}", batch.id, it.caseId, e.getMessage());
+                }
+            }
+            set(batch, it, ok ? ItemState.DONE : ItemState.FAILED, msg);
         } catch (RuntimeException e) {
             set(batch, it, ItemState.FAILED, e.getMessage());
             log.warn("[agent] 批量 {} 订单 {} 失败: {}", batch.id, it.caseId, e.getMessage());
@@ -560,6 +604,7 @@ public class BatchSimulation {
         pm.put("autoTechnicianFlow", p.autoTechnicianFlow());
         pm.put("uploadPhotos", p.uploadPhotos());
         pm.put("stopAfter", p.stopAfter());
+        pm.put("settleStopAt", p.settleStopAt());
         m.put("params", pm);
         List<Map<String, Object>> items = new ArrayList<>();
         for (Item it : b.items) {
@@ -584,7 +629,7 @@ public class BatchSimulation {
                 pm.get("rescueOrgId") == null ? null : ((Number) pm.get("rescueOrgId")).intValue(),
                 ((Number) pm.get("speedKmh")).doubleValue(), ((Number) pm.get("intervalSeconds")).intValue(),
                 ((Number) pm.get("randomDestKm")).doubleValue(), Boolean.TRUE.equals(pm.get("autoTechnicianFlow")),
-                Boolean.TRUE.equals(pm.get("uploadPhotos")), (String) pm.get("stopAfter"));
+                Boolean.TRUE.equals(pm.get("uploadPhotos")), (String) pm.get("stopAfter"), (String) pm.get("settleStopAt"));
         List<Item> items = new ArrayList<>();
         for (Map<String, Object> im : (List<Map<String, Object>>) m.get("items")) {
             Item it = new Item((String) im.get("caseId"), (String) im.get("techKey"), (String) im.get("techName"),

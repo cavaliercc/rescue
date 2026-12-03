@@ -272,4 +272,44 @@ class BatchSimulationTest {
         BatchSimulation.Plan plan = batch.plan(params("A", "B"));
         assertEquals(List.of("hu", "chen"), plan.items().stream().map(BatchSimulation.PlannedItem::techKey).toList());
     }
+
+    @Test
+    void settleAfterSimulationQueuesEachFinishedOrder() throws Exception {
+        orders("A", null, "B", null);
+        OrderSettlement settle = mock(OrderSettlement.class);
+        when(settle.enqueueAfterSimulation(anyString(), eq("settled"), any(), anyString())).thenReturn("已排上后台结算（到「两边都结算」）");
+        batch.setSettlement(settle);
+
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5,
+                true, true, null, "settled"));
+        assertTrue(plan.summary().contains("自动走核算"), plan.summary());
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        awaitStarted(1);
+        taskStates.put("TASK_A", TaskService.TaskState.completed);
+        awaitStarted(2);
+        taskStates.put("TASK_B", TaskService.TaskState.completed);
+        awaitFinished(id);
+        org.mockito.Mockito.verify(settle).enqueueAfterSimulation(eq("A"), eq("settled"), eq("admin"), anyString());
+        org.mockito.Mockito.verify(settle).enqueueAfterSimulation(eq("B"), eq("settled"), eq("admin"), anyString());
+        assertTrue(String.valueOf(row(batch.status(id), "A").get("message")).contains("已排上后台结算"), batch.status(id).toString());
+
+        IllegalStateException mid = assertThrows(IllegalStateException.class, () -> batch.plan(new BatchSimulation.Params(
+                List.of("A", "B"), List.of("hu", "chen"), null, 60, 30, 5, true, true, "arrived", "settled")));
+        assertTrue(mid.getMessage().contains("走完全程"), mid.getMessage());
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("没有来源客户 1016 的客户核算员账号"))
+                .when(settle).requireAccounts(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(), anyString());
+        IllegalStateException acc = assertThrows(IllegalStateException.class, () -> batch.plan(new BatchSimulation.Params(
+                List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true, null, "settled")));
+        assertTrue(acc.getMessage().contains("跑完没法自动结算"), acc.getMessage());
+    }
+
+    @Test
+    void anOldSnapshotWithoutSettleStillLoads() {
+        Map<String, Object> pm = new java.util.LinkedHashMap<>(Map.of("caseIds", List.of("A"), "techs", List.of("hu"),
+                "speedKmh", 60.0, "intervalSeconds", 30, "randomDestKm", 5.0, "autoTechnicianFlow", true, "uploadPhotos", true));
+        Map<String, Object> m = new java.util.LinkedHashMap<>(Map.of("id", "BATCH_old", "owner", "admin",
+                "createdAt", "2026-12-01 10:00:00", "stopRequested", false, "params", pm, "items", List.of()));
+        assertEquals(null, BatchSimulation.fromSnapshot(m).params.settleStopAt());
+    }
 }

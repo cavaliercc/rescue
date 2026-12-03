@@ -513,6 +513,10 @@ public class RescueAgentTools {
         batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
         batchProps.put("stopAfter", enumOf("每单走到哪一步就停，取值同 simulate_order；停在中途时每位技师只能分到一单",
                 "dispatched", "signed", "arrived", "started", "completed"));
+        batchProps.put("settle", bool("每单跑完后是否自动走核算链（settle_order 的逻辑，后台等核算记录生成、一次走一单），默认 false；"
+                + "用户说「跑完结算 / 跑完把核算走完」时设 true"));
+        batchProps.put("settleStopAt", enumOf("自动结算走到哪一步，同 settle_order 的 stopAt，默认 settled",
+                "submitted", "audited", "confirmed", "settled"));
         list.add(new AgentTool("simulate_orders",
                 "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，各位技师并行；"
                         + "已调度的单只给派单技师，其余轮流分。确认后在后台跑，立刻返回批次号，用 batch_status 看进度。"
@@ -528,7 +532,9 @@ public class RescueAgentTools {
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
-                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)),
+                            boolArg(args, "settle", false) || args.get("settleStopAt") != null
+                                    ? OrderSettlement.normalizeStop(strArg(args, "settleStopAt", null)) : null);
                     BatchSimulation.Plan plan = batches.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(),
                             () -> batches.start(plan, AgentController.currentUser()));
@@ -793,6 +799,23 @@ public class RescueAgentTools {
         }
 
         if (settlement != null) {
+            Map<String, Object> batchSettleProps = new LinkedHashMap<>();
+            batchSettleProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "要走核算的订单号或外部单号，1~" + OrderSettlement.MAX_BATCH + " 个"));
+            batchSettleProps.put("stopAt", str("可选：同 settle_order，默认 settled"));
+            batchSettleProps.put("remark", str("可选：提交时的备注"));
+            list.add(new AgentTool("settle_orders",
+                    "批量走核算链（写操作，需用户确认）：每单按 settle_order 预检，走不了的列为跳过；确认后全部排进后台、一次走一单，"
+                            + "还在模拟 / 核算记录没生成的单照样等着，每单结果各记一条操作记录。多单结算用这个；"
+                            + "要先找单可以用 list_orders。",
+                    schema(batchSettleProps, "caseIds"), true,
+                    args -> {
+                        List<String> ids = stringList(args.get("caseIds")).stream().map(this::resolveCaseId).toList();
+                        OrderSettlement.BatchPlan plan = settlement.planBatch(ids, strArg(args, "stopAt", null), strArg(args, "remark", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(),
+                                () -> settlement.runBatch(plan, AgentController.currentUser()));
+                    }));
+
             list.add(new AgentTool("query_cost",
                     "查订单的核算情况：支出 / 收入核算状态（-1 待提交、0 待审核、1 待确认、2 待结算、3 已结算、9 不结算）、金额、"
                             + "绑定的核算员、是否被退回过、异常说明，以及后台是否在等着走核算（settle_order 排队中）。",

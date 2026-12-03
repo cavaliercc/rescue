@@ -75,6 +75,7 @@ public class AgentService {
             Map.entry("audit_order", "检查核算信息与附件"),
             Map.entry("settle_order", "查核算状态与各角色账号"),
             Map.entry("query_cost", "查询核算状态"),
+            Map.entry("settle_orders", "逐单预检核算链"),
             Map.entry("return_cost", "预检核算退回"),
             Map.entry("skip_cost", "预检核算不结算"),
             Map.entry("list_duty_records", "查询值班记录与可用类型"),
@@ -108,6 +109,8 @@ public class AgentService {
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。
               用户说「走核算 / 结算这单 / 核算全流程」默认用它；只想把审核提交上去、不在乎角色时才用 audit_order。
               订单还在模拟或核算记录还没生成时它会在后台等着、就绪自动执行：用户说「建单、跑单、跑完结算」就 simulate_order 之后直接调 settle_order，不要让用户自己等。
+            - 多单结算：settle_orders（逐单预检，走不了的跳过，其余排进后台一次走一单）。批量模拟时用户要「跑完结算」就给 simulate_orders 传 settle=true，
+              不要等跑完再另外调。
             - 查核算状态 / 后台结算进度：query_cost。核算退回（平台退回给救援公司 / 客户退回给平台）：return_cost；标不结算：skip_cost。
             - 核算审核流程（以 admin@1000 检查核算信息与附件 → 缺附件自动补传 → 收入和支出改待审核 → 核算绑定 → 提交审核）：audit_order。
             - 坐席值班记录：查已有值班记录与可选类型用 list_duty_records；坐席新增值班记录（默认沟通 8，也支持其他类型/子类型及补贴 3）用 add_duty_record。
