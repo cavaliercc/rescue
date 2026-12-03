@@ -9,6 +9,8 @@ import com.rescue.util.ExternalRetCode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -80,11 +82,14 @@ public class OrderSettlement {
     private TaskService taskService;
     private TaskScheduler scheduler;
     private ActionLog actionLog = ActionLog.NOOP;
+    private SettleWaitStore store;
     /** 后台等着结算的单：caseId → 等待器 */
     private final Map<String, Waiter> waiting = new ConcurrentHashMap<>();
     /** 后台等待：每隔多久看一次、最长等多久（单测改小） */
     Duration pollEvery = Duration.ofSeconds(30);
     Duration maxWait = Duration.ofMinutes(45);
+    /** 已经能走的单（批量核算）多久看一次锁空没空 */
+    Duration readyEvery = Duration.ofSeconds(5);
     /** 模拟任务不在跑、订单又没完成，再宽限这么久（任务刚结束时平台状态可能还没跟上） */
     Duration idleGrace = Duration.ofSeconds(90);
 
@@ -96,6 +101,11 @@ public class OrderSettlement {
     @Autowired(required = false)
     void setScheduler(TaskScheduler scheduler) {
         this.scheduler = scheduler;
+    }
+
+    @Autowired(required = false)
+    void setStore(SettleWaitStore store) {
+        this.store = store;
     }
 
     @Autowired(required = false)
@@ -243,6 +253,28 @@ public class OrderSettlement {
                 stopAt, platform, supplier, customer, remark, waitFor);
     }
 
+    /** 批量模拟预检：跑完要走核算到 stopAt，这对救援公司 / 来源客户的账号得配齐；缺了抛异常 */
+    public void requireAccounts(long toOrg, long fromOrg, String stopAt) {
+        List<Step> steps = stepsFor(FRESH, stopAt);
+        PlatformAccounts.pick(auth, PlatformAccounts.audit(), ExternalAuthController.Account.ADMIN, ExternalAuthController.Account.CS);
+        if (steps.contains(Step.PROVIDER_COMMIT) && accounts.find(toOrg, CostAccounts.PROVIDER_HESUAN) == null) {
+            throw missing("救援公司 " + toOrg + " 的供应商核算员", CostAccounts.PROVIDER_HESUAN);
+        }
+        if ((steps.contains(Step.CUSTOMER_CONFIRM) || steps.contains(Step.CUSTOMER_PAY))
+                && accounts.find(fromOrg, CostAccounts.CUSTOMER_HESUAN) == null) {
+            throw missing("来源客户 " + fromOrg + " 的客户核算员", CostAccounts.CUSTOMER_HESUAN);
+        }
+    }
+
+    /** 规范 stopAt：空 = settled；不认识抛异常 */
+    public static String normalizeStop(String arg) {
+        String stopAt = arg == null || arg.isBlank() ? "settled" : arg.trim().toLowerCase();
+        if (!STOP_LABEL.containsKey(stopAt)) {
+            throw new IllegalArgumentException("stopAt 只能是 submitted / audited / confirmed / settled，收到：" + arg);
+        }
+        return stopAt;
+    }
+
     /** 还没核算记录时按「刚完成、两边都待提交」排步骤 */
     static final Cost FRESH = new Cost(new Side(-1, "待提交"), new Side(-1, "待提交"), null, null, null, "", 0, "", "");
 
@@ -383,13 +415,9 @@ public class OrderSettlement {
 
     // ── 后台等待 ────────────────────────────────────────────────
 
+    /** 单条 settle_order 要等：确认后排进后台 */
     Map<String, Object> schedule(Plan plan, String owner) {
-        if (scheduler == null) throw new IllegalStateException("后台调度不可用，等订单完成、核算记录生成后再走");
-        Waiter w = new Waiter(plan, owner);
-        if (waiting.putIfAbsent(plan.caseId(), w) != null) {
-            throw new IllegalStateException("订单 " + plan.caseId() + " 已经在后台等着走核算了");
-        }
-        w.future = scheduler.scheduleWithFixedDelay(w, Instant.now().plus(pollEvery), pollEvery);
+        enqueue(rowOf(plan, owner), pollEvery);
         log.info("[agent] 核算链 {} 排到后台等待（{}），发起人 {}", plan.caseId(), plan.waitFor(), owner);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("caseId", plan.caseId());
@@ -399,37 +427,96 @@ public class OrderSettlement {
         return out;
     }
 
+    private static SettleWaitStore.Row rowOf(Plan plan, String owner) {
+        return new SettleWaitStore.Row(plan.caseId(), owner, plan.stopAt(), plan.remark(), plan.waitFor(), plan.summary(),
+                plan.platform().account().name(), Instant.now());
+    }
+
+    /**
+     * 批量模拟里一单跑完：排进后台等核算记录生成再走（批量预检时已核过账号）。
+     * 返回给批次看的说明；排不上抛异常。
+     */
+    public String enqueueAfterSimulation(String caseId, String stopAt, String owner, String why) {
+        PlatformAccounts.Pick p = PlatformAccounts.pick(auth, PlatformAccounts.audit(),
+                ExternalAuthController.Account.ADMIN, ExternalAuthController.Account.CS);
+        String summary = why + "，跑完自动走核算到「" + STOP_LABEL.get(stopAt) + "」";
+        enqueue(new SettleWaitStore.Row(caseId, owner, stopAt, DEFAULT_REMARK, "等核算记录生成", summary,
+                p.account().name(), Instant.now()), pollEvery);
+        return "已排上后台结算（到「" + STOP_LABEL.get(stopAt) + "」）";
+    }
+
+    /** 排进后台：firstDelay 后第一次看、之后同样间隔；同一单只能排一个；落库以便重启后接着等 */
+    void enqueue(SettleWaitStore.Row row, Duration every) {
+        if (scheduler == null) throw new IllegalStateException("后台调度不可用，等订单完成、核算记录生成后再走");
+        Waiter w = new Waiter(row);
+        if (waiting.putIfAbsent(row.caseId(), w) != null) {
+            throw new IllegalStateException("订单 " + row.caseId() + " 已经在后台等着走核算了");
+        }
+        if (store != null) store.save(row);
+        w.future = scheduler.scheduleWithFixedDelay(w, Instant.now().plus(every), every);
+    }
+
+    /** 后端起来后：读回没等完的单，接着等（开始时间沿用原来的，最长等待照旧算） */
+    @EventListener(ApplicationReadyEvent.class)
+    public void resumeSaved() {
+        if (store == null || scheduler == null) return;
+        for (SettleWaitStore.Row r : store.all()) {
+            if (waiting.containsKey(r.caseId())) continue;
+            Waiter w = new Waiter(r);
+            waiting.put(r.caseId(), w);
+            w.future = scheduler.scheduleWithFixedDelay(w, Instant.now().plus(pollEvery), pollEvery);
+            log.info("[agent] 核算链 {} 后端重启后接着在后台等（发起人 {}）", r.caseId(), r.owner());
+        }
+    }
+
     /** 后台等着的单（query_cost 用） */
     public String waitingState(String caseId) {
         Waiter w = waiting.get(caseId);
         return w == null ? null : w.state;
     }
 
+    /** 后台一次只走一单的核算（同一批账号并发操作平台容易互相打架）；拿不到锁这一轮就跳过，不发请求 */
+    final java.util.concurrent.locks.ReentrantLock execLock = new java.util.concurrent.locks.ReentrantLock();
+
     final class Waiter implements Runnable {
-        final Plan plan;
-        final String owner;
-        final Instant started = Instant.now();
+        final SettleWaitStore.Row row;
         volatile String state;
         volatile ScheduledFuture<?> future;
         Instant idleSince;
         boolean finished;
 
-        Waiter(Plan plan, String owner) {
-            this.plan = plan;
-            this.owner = owner;
-            this.state = plan.waitFor();
+        Waiter(SettleWaitStore.Row row) {
+            this.row = row;
+            this.state = row.why() == null || row.why().isBlank() ? "排队中" : row.why();
+        }
+
+        ExternalAuthController.Account account() {
+            try {
+                return ExternalAuthController.Account.valueOf(row.account());
+            } catch (RuntimeException e) {
+                return ExternalAuthController.Account.ADMIN;
+            }
         }
 
         @Override
-        public synchronized void run() {
+        public void run() {
+            if (!execLock.tryLock()) return;
+            try {
+                step();
+            } finally {
+                execLock.unlock();
+            }
+        }
+
+        private void step() {
             if (finished) return;
             try {
                 String notReady = notReady(this);
                 if (notReady == null) {
                     state = "正在执行";
-                    Plan fresh = plan(plan.caseId(), plan.stopAt(), plan.remark(), false);
+                    Plan fresh = plan(row.caseId(), row.stopAt(), row.remark(), false);
                     finish("done", OrderSettlement.this.run(fresh), null);
-                } else if (Duration.between(started, Instant.now()).compareTo(maxWait) > 0) {
+                } else if (Duration.between(row.createdAt(), Instant.now()).compareTo(maxWait) > 0) {
                     finish("failed", null, "等了 " + maxWait.toMinutes() + " 分钟还没就绪（" + notReady + "），没走核算");
                 } else {
                     state = notReady;
@@ -443,13 +530,15 @@ public class OrderSettlement {
             finished = true;
             ScheduledFuture<?> f = future;
             if (f != null) f.cancel(false);
-            waiting.remove(plan.caseId(), this);
-            long ms = Duration.between(started, Instant.now()).toMillis();
-            log.info("[agent] 核算链 {} 后台{}：{}", plan.caseId(), "done".equals(status) ? "完成" : "失败",
+            waiting.remove(row.caseId(), this);
+            if (store != null) store.delete(row.caseId());
+            long ms = Duration.between(row.createdAt(), Instant.now()).toMillis();
+            log.info("[agent] 核算链 {} 后台{}：{}", row.caseId(), "done".equals(status) ? "完成" : "失败",
                     error == null ? result : error);
-            PendingActions.Pending p = new PendingActions.Pending(UUID.randomUUID().toString(), owner, "settle_order",
-                    new PendingActions.Proposal(plan.title() + "（后台等待后执行）", plan.summary(), () -> null),
-                    started, "{\"caseId\":\"" + plan.caseId() + "\",\"stopAt\":\"" + plan.stopAt() + "\"}");
+            PendingActions.Pending p = new PendingActions.Pending(UUID.randomUUID().toString(), row.owner(), "settle_order",
+                    new PendingActions.Proposal("核算全流程 " + row.caseId() + "（后台等待后执行）",
+                            row.summary() == null ? "" : row.summary(), () -> null),
+                    row.createdAt(), "{\"caseId\":\"" + row.caseId() + "\",\"stopAt\":\"" + row.stopAt() + "\"}");
             actionLog.proposed(p);
             actionLog.finished(p.id(), status, result, error, ms);
         }
@@ -457,12 +546,13 @@ public class OrderSettlement {
 
     /** null = 可以走了；否则是还在等什么。订单取消 / 模拟任务停了订单又没完成 → 抛异常结束等待 */
     private String notReady(Waiter w) {
-        Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(w.plan.caseId()), "查订单");
+        String caseId = w.row.caseId();
+        Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(caseId), "查订单");
         int status = OrderSimulation.statusOf(order);
         String name = OrderSimulation.str(order.get("caseStatusName"));
         if (status == 40) throw new IllegalStateException("订单已取消，没走核算");
         if (status != 36 && status != 38) {
-            List<String> running = taskService == null ? List.of() : taskService.activeTaskIds(w.plan.caseId(), null);
+            List<String> running = taskService == null ? List.of() : taskService.activeTaskIds(caseId, null);
             if (!running.isEmpty()) {
                 w.idleSince = null;
                 return "订单还是「" + name + "」，模拟任务 " + String.join("、", running) + " 在跑";
@@ -474,11 +564,83 @@ public class OrderSettlement {
             return "模拟任务刚结束，订单还是「" + name + "」";
         }
         try {
-            readCost(w.plan.caseId(), w.plan.platform().account());
+            readCost(caseId, w.account());
             return null;
         } catch (CostNotReady e) {
             return "订单已「" + name + "」，核算记录还没生成";
         }
+    }
+
+    // ── 批量 ────────────────────────────────────────────────────
+
+    static final int MAX_BATCH = 30;
+
+    public record BatchPlan(List<Plan> plans, List<String> skipped, String stopAt) {
+        public String title() {
+            return "批量核算 " + plans.size() + " 单";
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("批量走核算 " + plans.size() + " 单，到「" + STOP_LABEL.get(stopAt) + "」。确认后排进后台，一次只走一单（约 15 秒一单），"
+                    + "每单结果各记一条操作记录，进度可以用 query_cost 查");
+            java.util.Set<String> who = new java.util.LinkedHashSet<>();
+            for (Plan p : plans) {
+                String now = p.deferred() ? "等：" + p.waitFor()
+                        : "支出 " + p.cost().expense().text() + "，收入 " + p.cost().income().text();
+                lines.add("· " + p.caseId() + "：" + now + "；" + p.steps().size() + " 步");
+                if (p.supplier() != null) who.add("供应商核算员 " + p.supplier().label());
+                who.add("平台核算员 " + p.platform().loginName());
+                if (p.customer() != null) who.add("客户核算员 " + p.customer().label());
+            }
+            lines.add("· 用到的账号：" + String.join("；", who));
+            for (String s : skipped) lines.add("⚠ 跳过 " + s);
+            lines.add("· 每一步用该角色自己的账号，不强改状态；结算后平台上改不回来");
+            return String.join("\n", lines);
+        }
+    }
+
+    public BatchPlan planBatch(List<String> caseIds, String stopArg, String remarkArg) {
+        List<String> ids = new ArrayList<>(new java.util.LinkedHashSet<>(caseIds == null ? List.of() : caseIds));
+        ids.removeIf(s -> s == null || s.isBlank());
+        if (ids.isEmpty()) throw new IllegalArgumentException("没给订单号");
+        if (ids.size() > MAX_BATCH) throw new IllegalArgumentException("一次最多 " + MAX_BATCH + " 单（收到 " + ids.size() + "）");
+        String stopAt = stopArg == null || stopArg.isBlank() ? "settled" : stopArg.trim().toLowerCase();
+        if (!STOP_LABEL.containsKey(stopAt)) {
+            throw new IllegalArgumentException("stopAt 只能是 submitted / audited / confirmed / settled，收到：" + stopArg);
+        }
+        if (scheduler == null) throw new IllegalStateException("后台调度不可用，批量核算请逐单用 settle_order");
+        List<Plan> plans = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (String id : ids) {
+            try {
+                plans.add(plan(id, stopAt, remarkArg, true));
+            } catch (RuntimeException e) {
+                skipped.add(id + "：" + e.getMessage());
+            }
+        }
+        if (plans.isEmpty()) throw new IllegalStateException("这些单都走不了：\n" + String.join("\n", skipped));
+        return new BatchPlan(plans, skipped, stopAt);
+    }
+
+    public Map<String, Object> runBatch(BatchPlan bp, String owner) {
+        List<String> done = new ArrayList<>();
+        int queued = 0;
+        for (Plan p : bp.plans()) {
+            try {
+                enqueue(rowOf(p, owner), p.deferred() ? pollEvery : readyEvery);
+                queued++;
+                done.add("· " + p.caseId() + (p.deferred() ? "：后台等（" + p.waitFor() + "）" : "：已排队"));
+            } catch (RuntimeException e) {
+                done.add("✗ " + p.caseId() + "：" + e.getMessage());
+            }
+        }
+        log.info("[agent] 批量核算 {} 单排进后台，发起人 {}", queued, owner);
+        done.add(0, "已排进后台 " + queued + " 单，一次走一单，结果各记一条操作记录");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("queued", queued);
+        out.put("done", done);
+        return out;
     }
 
     // ── 查询 ────────────────────────────────────────────────────

@@ -82,6 +82,7 @@ class BatchResumeTest {
         params.put("autoTechnicianFlow", true);
         params.put("uploadPhotos", true);
         params.put("stopAfter", null);
+        params.put("settleStopAt", null);
         Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("id", "BATCH_x");
         m.put("owner", "admin");
@@ -120,6 +121,8 @@ class BatchResumeTest {
         assertEquals("finished", st.get("state"));
         assertEquals(Map.of("Z", "done", "A", "done", "B", "done", "C", "failed", "D", "done"), states(st));
         assertEquals(List.of("D"), started, "只启动没启动过的；正在启动的不重做");
+        // 状态先变 finished（workersLeft 归零）、随后才落库，等一下最后那次写入
+        for (int i = 0; i < 200 && saved.get(saved.size() - 1).get("finishedAt") == null; i++) Thread.sleep(10);
         assertTrue(saved.get(saved.size() - 1).get("finishedAt") != null, "结束也落库");
     }
 

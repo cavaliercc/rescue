@@ -386,4 +386,79 @@ class OrderSettlementTest {
         income = 1;
         assertThrows(IllegalStateException.class, () -> adjust.planSkip(CASE, null, null, null));
     }
+
+    // ── 落库 / 批量 / 串行 ──
+
+    @Test
+    void aBackgroundWaitIsSavedAndDeletedWhenItEnds() {
+        SettleWaitStore store = mock(SettleWaitStore.class);
+        settlement.setStore(store);
+        costReady = false;
+        settlement.run(settlement.plan(CASE, null, null));
+        verify(store).save(org.mockito.ArgumentMatchers.argThat(r -> r.caseId().equals(CASE) && r.stopAt().equals("settled")
+                && "ADMIN".equals(r.account())));
+        costReady = true;
+        scheduled.run();
+        verify(store).delete(CASE);
+        assertEquals(3, income);
+    }
+
+    @Test
+    void savedWaitsResumeAfterARestart() {
+        SettleWaitStore store = mock(SettleWaitStore.class);
+        when(store.all()).thenReturn(List.of(new SettleWaitStore.Row(CASE, "bob", "confirmed", null, "等核算记录生成",
+                "批量 BATCH_1，跑完自动走核算", "ADMIN", Instant.now())));
+        settlement.setStore(store);
+        settlement.resumeSaved();
+        assertEquals("等核算记录生成", settlement.waitingState(CASE));
+        scheduled.run();
+        assertEquals(2, expense);
+        assertEquals(2, income);
+        assertEquals("done", logged.get(0)[0]);
+        assertNull(settlement.waitingState(CASE));
+    }
+
+    @Test
+    void batchSettleSkipsWhatCannotGoAndQueuesTheRest() {
+        when(orders.queryOrder("2612030000099")).thenReturn(ApiResponse.ok(new HashMap<>(Map.of("caseId", "2612030000099",
+                "caseStatus", 40, "caseStatusName", "已取消", "caseToOrgId", 1057, "caseFromOrgId", 1016))));
+        OrderSettlement.BatchPlan bp = settlement.planBatch(List.of(CASE, "2612030000099", CASE), null, null);
+        assertEquals(1, bp.plans().size());
+        assertTrue(bp.summary().contains("跳过 2612030000099：订单 2612030000099 已取消"), bp.summary());
+        assertTrue(bp.summary().contains("供应商核算员 hesuan123@1057"), bp.summary());
+        Map<String, Object> out = settlement.runBatch(bp, "admin");
+        assertEquals(1, out.get("queued"));
+        scheduled.run();
+        assertEquals(3, expense);
+        assertEquals(3, income);
+
+        assertThrows(IllegalStateException.class, () -> settlement.planBatch(List.of("2612030000099"), null, null));
+        assertThrows(IllegalArgumentException.class, () -> settlement.planBatch(List.of(CASE), "halfway", null));
+    }
+
+    @Test
+    void onlyOneChainRunsAtATime() throws Exception {
+        settlement.runBatch(settlement.planBatch(List.of(CASE), null, null), "admin");
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread other = new Thread(() -> {
+            settlement.execLock.lock();
+            held.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException ignored) {
+            } finally {
+                settlement.execLock.unlock();
+            }
+        });
+        other.start();
+        held.await();
+        scheduled.run();                       // 别的单在走：这一轮跳过，什么都不发
+        assertTrue(calls.isEmpty());
+        assertEquals("排队中", settlement.waitingState(CASE));
+        release.countDown();
+        other.join();
+        scheduled.run();
+        assertEquals(3, expense);
+    }
 }
