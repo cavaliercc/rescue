@@ -209,8 +209,12 @@ class TaskServiceStopAfterTest {
     void aStageHookRunsOnceWhenThatStepSucceedsAndRightAwayIfItAlreadyHas() throws Exception {
         String id = start(null, 8);
         java.util.List<String> fired = new java.util.concurrent.CopyOnWriteArrayList<>();
-        service.onStage(id, "signed", () -> { fired.add("signed"); return "ok-signed"; }); // 签收在 start() 里已经做完
-        service.onStage(id, "arrived", () -> { fired.add("arrived"); return "已提交"; });
+        service.registerHookHandler(new StageHookHandler() {
+            public String kind() { return "t"; }
+            public String run(String payload) { fired.add(payload); return "signed".equals(payload) ? "ok-signed" : "已提交"; }
+        });
+        service.onStage(id, "signed", "t", "signed"); // 签收在 start() 里已经做完
+        service.onStage(id, "arrived", "t", "arrived");
         assertTrue(service.getStatus(id).getStageNote() != null);
 
         runAllTicks();
@@ -219,6 +223,25 @@ class TaskServiceStopAfterTest {
         assertEquals(java.util.List.of("signed", "arrived"), fired, "每个钩子只跑一次");
         for (int i = 0; i < 50 && !String.valueOf(service.getStatus(id).getStageNote()).contains("已提交"); i++) Thread.sleep(20);
         assertEquals("到达后：已提交", service.getStatus(id).getStageNote());
+    }
+
+    @Test
+    void aHookSavedBeforeARestartStillFiresAtItsStep() throws Exception {
+        StageHookStore store = new StageHookStore.Memory();
+        service.setHookStore(store);
+        java.util.List<String> fired = new java.util.concurrent.CopyOnWriteArrayList<>();
+        service.registerHookHandler(new StageHookHandler() {
+            public String kind() { return "report"; }
+            public String run(String payload) { fired.add(payload); return "已提交"; }
+        });
+        String id = start(null, 8);
+        store.add(id, "started", "report", "P", "等走到「开始」"); // 好比重启前存进库里的
+
+        runAllTicks();
+        for (int i = 0; i < 50 && fired.isEmpty(); i++) Thread.sleep(20);
+        assertEquals(java.util.List.of("P"), fired);
+        for (int i = 0; i < 50 && !"开始后：已提交".equals(store.latestNote(id)); i++) Thread.sleep(20);
+        assertEquals("开始后：已提交", store.latestNote(id));
     }
 
     @Test

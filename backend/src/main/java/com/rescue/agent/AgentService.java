@@ -133,7 +133,7 @@ public class AgentService {
                 Object payload = r.payload();
                 if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
                     autoRun++;
-                    PendingActions.Pending p = pendingActions.register(owner, name, proposal);
+                    PendingActions.Pending p = pendingActions.register(owner, name, proposal, args);
                     Map<String, Object> outcome = new LinkedHashMap<>();
                     outcome.put("title", proposal.title());
                     try {
@@ -150,7 +150,7 @@ public class AgentService {
                     }
                     payload = outcome;
                 } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal) {
-                    PendingActions.Pending p = pendingActions.register(owner, name, proposal);
+                    PendingActions.Pending p = pendingActions.register(owner, name, proposal, args);
                     actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "pending", null, null));
                     Map<String, Object> waiting = new LinkedHashMap<>();
                     waiting.put("status", "awaiting_user_confirmation");

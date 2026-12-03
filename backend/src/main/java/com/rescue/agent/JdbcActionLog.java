@@ -52,6 +52,8 @@ public class JdbcActionLog implements ActionLog {
                     + "decided_at TIMESTAMP, "
                     + "duration_ms BIGINT)");
             jdbc.execute("CREATE INDEX IF NOT EXISTS idx_agent_action_log_created ON agent_action_log (created_at DESC)");
+            // 工具参数：后端重启后重新预检待确认操作用
+            jdbc.execute("ALTER TABLE agent_action_log ADD COLUMN IF NOT EXISTS args TEXT");
             ready = true;
         } catch (DataAccessException e) {
             log.warn("agent_action_log 表不可用，AI助手操作记录只打日志: {}", e.getMessage());
@@ -63,9 +65,9 @@ public class JdbcActionLog implements ActionLog {
         log.info("[agent-action] {} 生成待确认 {} 「{}」 id={}", p.owner(), p.tool(), p.proposal().title(), p.id());
         if (!ready) return;
         try {
-            jdbc.update("INSERT INTO agent_action_log (id, owner, tool, title, summary, status, created_at) VALUES (?,?,?,?,?,?,?)",
+            jdbc.update("INSERT INTO agent_action_log (id, owner, tool, title, summary, status, created_at, args) VALUES (?,?,?,?,?,?,?,?)",
                     p.id(), p.owner(), p.tool(), cut(p.proposal().title()), cut(p.proposal().summary()), "pending",
-                    Timestamp.from(p.createdAt()));
+                    Timestamp.from(p.createdAt()), p.args());
         } catch (DataAccessException e) {
             log.warn("[agent-action] 记录失败（不影响操作）: {}", e.getMessage());
         }
@@ -81,6 +83,24 @@ public class JdbcActionLog implements ActionLog {
                     "expired".equals(status) ? null : durationMs, id);
         } catch (DataAccessException e) {
             log.warn("[agent-action] 更新记录失败（不影响操作）: {}", e.getMessage());
+        }
+    }
+
+    @Override
+    public Stored takeStored(String id, String owner) {
+        if (!ready) return null;
+        try {
+            List<Stored> got = jdbc.query("UPDATE agent_action_log SET status='executing' "
+                            + "WHERE id=? AND owner=? AND status='pending' AND args IS NOT NULL "
+                            + "RETURNING id, owner, tool, title, summary, args, created_at",
+                    (rs, i) -> new Stored(rs.getString("id"), rs.getString("owner"), rs.getString("tool"),
+                            rs.getString("title"), rs.getString("summary"), rs.getString("args"),
+                            rs.getTimestamp("created_at").toInstant()),
+                    id, owner);
+            return got.isEmpty() ? null : got.get(0);
+        } catch (DataAccessException e) {
+            log.warn("[agent-action] 找回待确认操作失败: {}", e.getMessage());
+            return null;
         }
     }
 
