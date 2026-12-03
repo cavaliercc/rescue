@@ -104,6 +104,12 @@ public class RescueAgentTools {
 
     /** 批量取消测试单；单测里可以不设（不设就不注册 cancel_orders） */
     private OrderBatchCancel batchCancel;
+    private OrderSettlement settlement;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSettlement(OrderSettlement settlement) {
+        this.settlement = settlement;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setBatchCancel(OrderBatchCancel batchCancel) {
@@ -760,6 +766,23 @@ public class RescueAgentTools {
                     OrderAudit.Plan plan = audit.plan(requireCaseId(args, "caseId"), strArg(args, "remark", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> audit.run(plan));
                 }));
+
+        if (settlement != null) {
+            Map<String, Object> settleProps = new LinkedHashMap<>();
+            settleProps.put("caseId", str("订单号或外部单号（订单要已完成 36 或空驶 38）"));
+            settleProps.put("stopAt", str("可选：走到哪一步停 submitted（供应商提交后）/ audited（平台审核后）/ confirmed（客户确认后）/ settled（两边都结算，默认）"));
+            settleProps.put("remark", str("可选：提交时的备注，默认「【AI助手】核算链测试」"));
+            list.add(new AgentTool("settle_order",
+                    "按真实角色走完整核算链（写操作，需用户确认）：供应商核算员提交支出 → 平台核算员审核提交 → 客户核算员确认 → "
+                            + "平台结算支出 → 客户结算收入，每一步用那个角色自己的账号，从订单当前核算状态接着走；可用 stopAt 停在中间。"
+                            + "和 audit_order 不同：不强改核算状态。用户说「走核算」「结算这单」「核算全流程」时用这个。",
+                    schema(settleProps, "caseId"), true,
+                    args -> {
+                        OrderSettlement.Plan plan = settlement.plan(requireCaseId(args, "caseId"),
+                                strArg(args, "stopAt", null), strArg(args, "remark", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> settlement.run(plan));
+                    }));
+        }
 
         list.add(new AgentTool("list_duty_records",
                 "查询订单已有的值班记录，以及当前坐席账号对该订单可用的值班记录类型列表（caseId 支持平台单号或外部单号）。",

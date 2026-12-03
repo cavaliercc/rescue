@@ -21,7 +21,7 @@
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
   `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
-  `audit_order` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
+  `audit_order` `settle_order` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -196,6 +196,24 @@
     密码不填沿用默认密码，`ExternalAuthController.getAdminToken`）：查核算（`oms/commonCost/consoleCostInfo`，没有就拒）→ 查附件，
     没有有效照片时执行阶段用 `CaseFileService.uploadRequiredPhotos` 补传 → 收入 / 支出不是待审核（0）就 `oms/recalculate/resetCostStatus` 改回 0 →
     `oms/lockCase` 核算绑定（被别人绑了先 `unlockCase`）→ `oms/agentCost/agentCommit`（multipart）提交审核。
+  - `settle_order`（`OrderSettlement` + `CostAccounts`，2026-12-03 上线）：**按真实角色走完整核算链**，不强改状态，从当前核算状态接着走，
+    `stopAt` = submitted / audited / confirmed / settled（默认）可停在中间。核算状态（收入 / 支出各一个）：-1 待提交、0 待审核、1 待确认、
+    2 待结算、3 已结算、9 不结算；其它值（被退回 / 申诉）预检拒绝。订单要 36 / 38，刚完成时核算记录要平台算一两分钟（字段全空就拒，提示稍后再试）。
+    步骤与账号（语义照 v3.0 `case-account-info.vue` 的按钮）：
+    1. 供应商核算员（**200103**，派单救援公司 `caseToOrgId` 的账号）`oms/rescueOrgCost/rescueOrgCommit`（multipart）：-1/-1 → 0/0；
+    2. 平台核算员（100111，`PlatformAccounts.audit()`，管理员优先）`oms/lockCase` 后 `oms/agentCost/agentCommit`（multipart）——
+       **正常链路上一次只真推一侧**：第一次提交后**立刻读会看到 1/1，过一会儿收入又回到 0**（2612032700024 实测），
+       要再提交一次收入才到 1；用 resetCostStatus 改回 0/0 再提交则一次两侧都到 1。所以每次提交后重读，看着做完了再隔 1.5 s
+       复读一次，没做完接着提交，最多三次；日志记「agentCommit 第 N 次：支出 a→b 收入 c→d」「复读发现还没审核完」；
+       支出 / 收入有一侧是 1 时 lockCase 回「待提交/待确认不容许绑定操作」，不绑也能提交，忽略；
+    3. 客户核算员（**3005**，订单来源 `caseFromOrgId` 的账号）`oms/insurerCost/insurerConfirm`（`totalCost` = incomeBaseCost）：收入、支出**一起** → 2；
+    4. 平台核算员绑定后 `oms/agentCost/agentAccount`：支出 → 3；
+    5. 客户核算员 `oms/insurerCost/insurerPay`（`incomeBaseCost`）：收入 → 3。
+    供应商 / 客户两头的账号放 `.env` 的 `EXTERNAL_RESCUE_COST_ACCOUNTS`（`账号:密码;账号:密码`，→ `external.rescue.cost-accounts`），
+    机构（`user.acctOrg.id`）和角色（`moduleIdList`）登录后自动识别；缺哪个机构的哪个角色，预检就拒并说明。测试库可用：
+    hesuan123@1057（供应商核算员，200103）、hesuan@1016（客户核算员，3005）——所以只有「来源 1016、派给 1057」的单能走完全程。
+    2026-12-03 实测：2612032700021 手工逐步走到 3/3；2612032700022 用 AI助手分两段（`stopAt=audited`，再接着走完）到 3/3；
+    2612032700024 用 AI助手一次从 -1/-1 走到 3/3（17 s，复读兜住了收入回退）。
   - `list_duty_records` / `add_duty_record`（`OrderDuty`，客服账号）：值班记录类型 `oms/caseDuty/getRemarkType`，子类型字典（remarkType 1/12/13），
     补贴类（3）自动查补贴子类型 + 区域议价限价组 `allowanceDetail`，沟通类（8）带 `roleType=0`；提交 `oms/caseDuty/addCaseDutyInfo`（multipart），
     已有记录 `oms/flow/orderFlow`（flowTypeList=[3]）。

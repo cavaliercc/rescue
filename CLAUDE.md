@@ -134,7 +134,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 |---|---|
 | `docs/dev/external-api.md` | SOS 平台对接：`ExternalRetCode`、`realRescueCategory`、自动传照片 / 救援中分步上传、自动登录 / App 登录、手动令牌、**订单状态码表**、双令牌 |
 | `docs/dev/task-simulation.md` | `TaskService`（GPS 模拟、持久化与重启恢复、自动技师流程、APP / H5 / KEFU 通道）+ H5 模拟 |
-| `docs/dev/agent.md` | AI助手（自然语言控制）：配置、确认 / 免确认、全部工具（模拟 / 批量 / 续跑 / 派单 / 撤回 / 空驶 / 收回 / 取消 / 报备 / 审核 / 值班 / 异常 / 订单运营）、技师占用、流式进度、实测记录 |
+| `docs/dev/agent.md` | AI助手（自然语言控制）：配置、确认 / 免确认、全部工具（模拟 / 批量 / 续跑 / 派单 / 撤回 / 空驶 / 收回 / 取消 / 报备 / 审核 / 核算链 / 值班 / 异常 / 订单运营）、技师占用、流式进度、实测记录 |
 | `docs/dev/orders.md` | 多订单发起（批量建单 + 批量模拟 + 轮转技师）、一体化事故订单、多任务预派单 |
 | `docs/dev/report.md` | 模拟报备规则引擎、同步到平台（`problemReport/record/add`）、报备用例批量、新增报备、平台报备配置 |
 | `docs/dev/vehicle.md` | 供应商车辆管理（`/api/oms/vehicle/manage/*` 代理、multipart 写接口） |
