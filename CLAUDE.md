@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~201; most cover com.rescue.agent and TaskService)
+mvn test                              # Run all tests (~206; most cover com.rescue.agent and TaskService)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -150,6 +150,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 - **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
   `AmapService` ↔ `utils/amap.ts`（同一算法）。
 - **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
+  改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
 - **老库迁移**：`db/*.sql` 只在全新 Postgres 卷上执行；新表 / 新列优先在启动时 `CREATE TABLE / ADD COLUMN IF NOT EXISTS`。
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 

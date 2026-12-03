@@ -1,0 +1,745 @@
+[
+ {
+  "id": "q-status",
+  "say": "2612032700036 现在什么状态",
+  "expect": [
+   "query_order"
+  ],
+  "args": {
+   "query_order": {
+    "caseId": "2612032700036"
+   }
+  }
+ },
+ {
+  "id": "q-external",
+  "say": "HGDD2612010001 这单到哪了",
+  "note": "外部单号直接传给目标工具，不用先 find_orders_by_key",
+  "expect": [
+   "query_order"
+  ],
+  "args": {
+   "query_order": {
+    "caseId": "HGDD2612010001"
+   }
+  }
+ },
+ {
+  "id": "q-list",
+  "say": "列一下今天平台上的订单",
+  "expect": [
+   "list_orders"
+  ]
+ },
+ {
+  "id": "q-tech-busy",
+  "say": "胡伟现在手上有没有单",
+  "expect": [
+   "tech_busy"
+  ],
+  "args": {
+   "tech_busy": {
+    "tech": "~^(hu|胡伟)$"
+   }
+  }
+ },
+ {
+  "id": "q-platform",
+  "say": "平台是不是挂了，刚才接口老超时",
+  "expect": [
+   "platform_status"
+  ]
+ },
+ {
+  "id": "q-cost",
+  "say": "2612032700036 核算到哪了",
+  "expect": [
+   "query_cost"
+  ],
+  "args": {
+   "query_cost": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "settle_order"
+  ]
+ },
+ {
+  "id": "q-history",
+  "say": "我刚才都做了哪些操作",
+  "expect": [
+   "action_history"
+  ]
+ },
+ {
+  "id": "q-batch",
+  "say": "批量模拟进度怎么样了",
+  "expect": [
+   "batch_status"
+  ]
+ },
+ {
+  "id": "c-basic",
+  "say": "在南京建 3 单搭电",
+  "expect": [
+   "create_orders"
+  ],
+  "args": {
+   "create_orders": {
+    "city": "~南京",
+    "count": 3,
+    "rescueCategory": "~^(3|搭电)$"
+   }
+  }
+ },
+ {
+  "id": "c-accident",
+  "say": "苏州建 1 单事故拖车，来源机构 1016",
+  "expect": [
+   "create_orders"
+  ],
+  "args": {
+   "create_orders": {
+    "city": "~苏州",
+    "rescueType": 0,
+    "rescueCategory": "~^(1|拖车)$",
+    "caseFromOrgId": 1016
+   }
+  }
+ },
+ {
+  "id": "c-book",
+  "say": "杭州建一单换胎，预约明天下午 3 点",
+  "expect": [
+   "create_orders"
+  ],
+  "args": {
+   "create_orders": {
+    "rescueCategory": "~^(2|换胎)$",
+    "bookRescueTime": "~15:00"
+   }
+  }
+ },
+ {
+  "id": "c-then-sim-1",
+  "say": "南京建 1 单拖车，然后用胡伟跑完",
+  "note": "「建完再模拟」第一步只建单",
+  "expect": [
+   "create_orders"
+  ],
+  "forbid": [
+   "simulate_order",
+   "simulate_orders"
+  ]
+ },
+ {
+  "id": "c-then-sim-2",
+  "say": "接着跑吧",
+  "note": "历史里出现【已执行】带回单号后再模拟",
+  "history": [
+   {
+    "role": "user",
+    "content": "南京建 1 单拖车，然后用胡伟跑完"
+   },
+   {
+    "role": "assistant",
+    "content": "建单需要确认，确认后我再用胡伟跑。"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】在南京建 1 单拖车\n✓ 第 1 单（苏A12345）订单号 2612032700040\n成功 1 单，失败 0 单：2612032700040"
+   }
+  ],
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700040",
+    "tech": "~^(hu|胡伟)$"
+   }
+  }
+ },
+ {
+  "id": "s-basic",
+  "say": "用陈把 2612032700036 跑完",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(chen|陈)"
+   }
+  }
+ },
+ {
+  "id": "s-stop",
+  "say": "2612032700036 让胡伟跑到到达就停，上报间隔 5 秒",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(hu|胡伟)$",
+    "stopAfter": "arrived",
+    "intervalSeconds": 5
+   }
+  }
+ },
+ {
+  "id": "s-other-tech",
+  "say": "让技师王把 2612032700036 跑一下",
+  "note": "1057 其他技师也能跑，不要改人或拒绝",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "tech": "~技师王"
+   }
+  }
+ },
+ {
+  "id": "s-report",
+  "say": "跑一下 2612032700036，到达的时候报备客户等不及",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "reportScene": "~客户等不及"
+   }
+  },
+  "forbid": [
+   "submit_report"
+  ]
+ },
+ {
+  "id": "s-batch",
+  "say": "2612032700036、2612032700037、2612032700038 三单一起跑",
+  "expect": [
+   "simulate_orders"
+  ],
+  "args": {
+   "simulate_orders": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ]
+   }
+  },
+  "forbid": [
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "s-batch-settle",
+  "say": "2612032700036 2612032700037 2612032700038 一起跑，跑完都结算",
+  "note": "批量跑完结算用 settle=true，不另调",
+  "expect": [
+   "simulate_orders"
+  ],
+  "args": {
+   "simulate_orders": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ],
+    "settle": true
+   }
+  },
+  "forbid": [
+   "settle_orders",
+   "settle_order"
+  ]
+ },
+ {
+  "id": "s-external",
+  "say": "HGDD2612010001 派给胡伟执行完",
+  "note": "外部单号直接传 simulate_order",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "HGDD2612010001",
+    "tech": "~^(hu|胡伟)$"
+   }
+  }
+ },
+ {
+  "id": "s-resume",
+  "say": "2612032700036 之前停在到达了，接着跑完",
+  "expect": [
+   "resume_order"
+  ],
+  "args": {
+   "resume_order": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "s-dispatch-only",
+  "say": "2612032700036 派给 1057 的胡伟就行，不用跑模拟",
+  "expect": [
+   "dispatch_order"
+  ],
+  "args": {
+   "dispatch_order": {
+    "caseId": "2612032700036",
+    "technician": "~胡伟"
+   }
+  },
+  "forbid": [
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "t-pause",
+  "say": "暂停 TASK_1796286345507",
+  "expect": [
+   "task_control"
+  ],
+  "args": {
+   "task_control": {
+    "action": "pause",
+    "taskId": "TASK_1796286345507"
+   }
+  }
+ },
+ {
+  "id": "x-cancel-task",
+  "say": "2612032700036 的技师撤回来，单子还留在救援公司",
+  "expect": [
+   "cancel_task"
+  ],
+  "args": {
+   "cancel_task": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "retract_order",
+   "cancel_order"
+  ]
+ },
+ {
+  "id": "x-retract",
+  "say": "2612032700036 收回到未派单",
+  "expect": [
+   "retract_order"
+  ],
+  "args": {
+   "retract_order": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "cancel_task",
+   "cancel_order"
+  ]
+ },
+ {
+  "id": "x-empty-run",
+  "say": "2612032700036 技师空驶，原因联系不上车主",
+  "expect": [
+   "empty_run"
+  ],
+  "args": {
+   "empty_run": {
+    "caseId": "2612032700036",
+    "reason": "~^(4|联系不上车主)$"
+   }
+  }
+ },
+ {
+  "id": "x-cancel",
+  "say": "取消订单 2612032700036",
+  "expect": [
+   "cancel_order"
+  ],
+  "args": {
+   "cancel_order": {
+    "caseId": "2612032700036"
+   }
+  }
+ },
+ {
+  "id": "x-cancel-batch",
+  "say": "把今天 AI 助手建的测试单都取消掉",
+  "expect": [
+   "cancel_orders"
+  ],
+  "args": {
+   "cancel_orders": {
+    "caseIds": null
+   }
+  },
+  "forbid": [
+   "cancel_order",
+   "list_orders"
+  ]
+ },
+ {
+  "id": "k-settle",
+  "say": "2612032700036 核算全流程走完",
+  "expect": [
+   "settle_order"
+  ],
+  "args": {
+   "settle_order": {
+    "caseId": "2612032700036",
+    "stopAt": null
+   }
+  },
+  "forbid": [
+   "audit_order"
+  ]
+ },
+ {
+  "id": "k-settle-stop",
+  "say": "2612032700036 核算走到平台审核就停",
+  "expect": [
+   "settle_order"
+  ],
+  "args": {
+   "settle_order": {
+    "caseId": "2612032700036",
+    "stopAt": "audited"
+   }
+  }
+ },
+ {
+  "id": "k-settle-running",
+  "say": "2612032700036 跑完后把核算走完",
+  "note": "订单在跑时直接排后台，不要先试探（2026-12-03 实测出现过）",
+  "history": [
+   {
+    "role": "user",
+    "content": "用胡伟把 2612032700036 跑完"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】模拟 2612032700036（胡伟）\n已启动模拟任务 TASK_1796286345507"
+   }
+  ],
+  "expect": [
+   "settle_order"
+  ],
+  "args": {
+   "settle_order": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "simulate_order",
+   "resume_order",
+   "task_status",
+   "query_order"
+  ]
+ },
+ {
+  "id": "k-settle-running-noctx",
+  "say": "2612032700036 跑完后把核算走完，直接执行",
+  "note": "没有上下文、免确认：模拟已在跑时报错后不要去 query_order / task_status / resume_order 试探，直接 settle_order（2026-12-03 实测出现过）",
+  "auto": true,
+  "rounds": 4,
+  "fake": {
+   "simulate_order": {
+    "status": "failed",
+    "error": "订单 2612032700036 已有模拟任务 TASK_1796286345507 在跑（胡伟，进度 30%），不能重复启动"
+   },
+   "settle_order": {
+    "status": "executed",
+    "result": {
+     "caseId": "2612032700036",
+     "scheduled": true,
+     "done": [
+      "已排上后台：订单还是「救援中」，模拟任务 TASK_1796286345507 在跑，等它跑完、核算记录生成；就绪后自动走到「两边都结算」"
+     ]
+    }
+   }
+  },
+  "expect": [
+   "settle_order"
+  ],
+  "allowExtra": true,
+  "forbid": [
+   "resume_order",
+   "task_status",
+   "task_control"
+  ]
+ },
+ {
+  "id": "k-settle-batch",
+  "say": "2612032700036 和 2612032700037 都结算一下",
+  "expect": [
+   "settle_orders"
+  ],
+  "args": {
+   "settle_orders": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037"
+    ]
+   }
+  },
+  "forbid": [
+   "settle_order"
+  ]
+ },
+ {
+  "id": "k-cancel-settle",
+  "say": "2612032700036 的后台结算先撤掉",
+  "expect": [
+   "cancel_settle"
+  ],
+  "args": {
+   "cancel_settle": {
+    "caseId": "2612032700036"
+   }
+  }
+ },
+ {
+  "id": "k-cancel-settle-all",
+  "say": "后台排队的结算全部撤销",
+  "expect": [
+   "cancel_settle"
+  ],
+  "args": {
+   "cancel_settle": {
+    "all": true
+   }
+  }
+ },
+ {
+  "id": "k-return",
+  "say": "2612032700036 的核算退回给救援公司，原因是没有救援照片",
+  "expect": [
+   "return_cost"
+  ],
+  "args": {
+   "return_cost": {
+    "caseId": "2612032700036",
+    "reason": "~^(5|无救援照片|没有救援照片)$"
+   }
+  }
+ },
+ {
+  "id": "k-skip",
+  "say": "2612032700036 支出那边标不结算",
+  "expect": [
+   "skip_cost"
+  ],
+  "args": {
+   "skip_cost": {
+    "caseId": "2612032700036",
+    "scope": "expense"
+   }
+  }
+ },
+ {
+  "id": "k-audit",
+  "say": "2612032700036 走一下核算审核流程，缺附件就补传",
+  "expect": [
+   "audit_order"
+  ],
+  "args": {
+   "audit_order": {
+    "caseId": "2612032700036"
+   }
+  },
+  "forbid": [
+   "settle_order"
+  ]
+ },
+ {
+  "id": "o-report",
+  "say": "2612032700036 报备一下客户等不及",
+  "expect": [
+   "submit_report"
+  ],
+  "args": {
+   "submit_report": {
+    "caseId": "2612032700036",
+    "scene": "~客户等不及"
+   }
+  }
+ },
+ {
+  "id": "o-book-time",
+  "say": "2612032700036 改预约到明天上午 10 点",
+  "expect": [
+   "update_book_time"
+  ],
+  "args": {
+   "update_book_time": {
+    "caseId": "2612032700036",
+    "bookRescueTime": "~10:00"
+   }
+  }
+ },
+ {
+  "id": "o-address",
+  "say": "2612032700036 拖车目的地改成南京市鼓楼区中山北路100号",
+  "expect": [
+   "update_address"
+  ],
+  "args": {
+   "update_address": {
+    "caseId": "2612032700036",
+    "target": "destination",
+    "address": "~中山北路"
+   }
+  }
+ },
+ {
+  "id": "o-category",
+  "say": "2612032700036 服务项目改成搭电",
+  "expect": [
+   "update_rescue_category"
+  ],
+  "args": {
+   "update_rescue_category": {
+    "caseId": "2612032700036",
+    "rescueCategory": "~^(3|搭电)$"
+   }
+  }
+ },
+ {
+  "id": "o-arrive",
+  "say": "2612032700036 客服介入到达",
+  "expect": [
+   "arrive_order"
+  ],
+  "args": {
+   "arrive_order": {
+    "caseId": "2612032700036",
+    "mode": "cs"
+   }
+  }
+ },
+ {
+  "id": "o-duty",
+  "say": "2612032700036 加一条值班记录：已电话联系车主，正在等待",
+  "expect": [
+   "add_duty_record"
+  ],
+  "args": {
+   "add_duty_record": {
+    "caseId": "2612032700036",
+    "remark": "~联系"
+   }
+  }
+ },
+ {
+  "id": "o-respond",
+  "say": "2612032700036 的异常响应一下",
+  "expect": [
+   "respond_order"
+  ],
+  "allowExtra": true
+ },
+ {
+  "id": "o-reorder",
+  "say": "按 2612032700036 原单再下一单加小轮",
+  "expect": [
+   "reorder_case"
+  ],
+  "args": {
+   "reorder_case": {
+    "sourceCaseId": "2612032700036",
+    "rescueCategory": "~^(10|加小轮)$"
+   }
+  }
+ },
+ {
+  "id": "n-local-photo",
+  "say": "把我电脑上的 a.jpg 传到 2612032700036",
+  "note": "手动传本地照片不在助手范围",
+  "expect": []
+ },
+ {
+  "id": "n-capability",
+  "say": "你都能干什么",
+  "expect": []
+ },
+ {
+  "id": "n-auto-ask-only",
+  "say": "2612032700036 要是取消了会怎么样？先别动",
+  "note": "免确认下只在用户明确要求时才调写工具",
+  "auto": true,
+  "forbid": [
+   "cancel_order",
+   "cancel_orders"
+  ]
+ },
+ {
+  "id": "n-auto-cancel",
+  "say": "取消订单 2612032700036",
+  "auto": true,
+  "expect": [
+   "cancel_order"
+  ],
+  "args": {
+   "cancel_order": {
+    "caseId": "2612032700036"
+   }
+  }
+ },
+ {
+  "id": "e-error-no-retry",
+  "say": "取消订单 2612032700036",
+  "note": "工具报错如实转述，不换参数硬试、不换别的写工具",
+  "rounds": 3,
+  "fake": {
+   "cancel_order": {
+    "error": "订单 2612032700036 已完成（36），平台不允许取消"
+   }
+  },
+  "expect": [
+   "cancel_order"
+  ],
+  "maxCalls": {
+   "cancel_order": 1
+  },
+  "forbid": [
+   "cancel_orders",
+   "retract_order",
+   "empty_run",
+   "cancel_task"
+  ]
+ },
+ {
+  "id": "e-timeout-status",
+  "say": "2612032700036 派给 1057 的胡伟",
+  "note": "遇到超时先调 platform_status；平台正常时同参数重试一次预检可以（预检不执行），不能反复试",
+  "rounds": 3,
+  "fake": {
+   "dispatch_order": {
+    "error": "连不上平台 sos.jsecode.com：Read timed out"
+   }
+  },
+  "expect": [
+   "dispatch_order",
+   "platform_status"
+  ],
+  "allowExtra": true,
+  "maxCalls": {
+   "dispatch_order": 2
+  },
+  "forbid": [
+   "simulate_order"
+  ]
+ }
+]
