@@ -209,6 +209,13 @@
     限故障单且 `isSupportChangeBookRescue=1`）；`add_rescue_case`（`rms/additionRescueProcess`，要 `showAddRescueButton=1`）；
     `update_address`（中文地址经高德解析坐标 / 区县编码）；`reorder_case`（按原单复制重新下单，`OrderCreation` 新增
     `bookRescueTime` / `additionalOrderFlag` 补单标识 / `sourceCaseId`）。
+  - **平台角色预检**（`PlatformAccounts`）：平台按登录返回的 `user.moduleIdList` 控制按钮（v3.0 `useRoleAuthority`）。
+    预检时先读账号角色（`ExternalAuthController.rolesOf`，用缓存的登录结果）：核算审核要 **100111 核算员**；
+    响应异常要 **100101 坐席或 100102 监管员**，普通异常还要能写值班记录；新增值班记录要 **100101 / 100111**，或订单已完成（≥36）时的 100102。
+    默认账号（核算 = 管理员，其余 = 客服）没有就换另一个已配置、有这个角色的账号，确认卡写「改用…」，执行时写操作和 acctId 都用它
+    （查询类接口仍用默认账号）；两个都没有就在预检拒绝，说缺哪个角色、改哪个环境变量。读不到角色（登录失败 / 没有 moduleIdList）
+    的账号照用，交给平台判断。2026-12-03 实测：kefugm@1000（客服岗）只有 100101；admin@1000（系统管理员）有 100102 / 100103 / 100111、
+    没有 100101——默认配置下各操作都不用换。对调两个账号后核算审核自动改用 admin@1000，两个都设成 kefugm@1000 时预检拒绝。
   - 所有工具的 caseId 都能直接填外部单号 / 报案号（如 HGDD2612010001），后端反查出唯一的平台单号再做。
 - **流式进度**：`POST /api/agent/chat/stream`（`SseEmitter`，240 s）推 `status`（阶段）/ `tool_start` / `tool_done`，最后 `reply`（出错 `error`）；页面边等边显示
   「正在理解指令… / ● 查询订单… / ✓ 查询订单 820ms」。nginx 对这个 location 关了缓冲（`proxy_buffering off`），`/api/` 读超时也放到 240 s；
