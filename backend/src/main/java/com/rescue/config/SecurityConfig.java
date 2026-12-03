@@ -1,6 +1,7 @@
 package com.rescue.config;
 
 import com.rescue.security.JwtAuthFilter;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -31,6 +32,8 @@ public class SecurityConfig {
         return http
                 .csrf(AbstractHttpConfigurer::disable)
                 .authorizeHttpRequests(auth -> auth
+                        // SseEmitter 结束时 Tomcat 会发起 ASYNC 分发；初始 REQUEST 已做 JWT 鉴权，STATELESS 下需放行 ASYNC/ERROR 分发
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC, DispatcherType.ERROR).permitAll()
                         // 自然语言控制会花大模型额度、之后还会改平台数据，只放行登录用户；其余路由照旧全开
                         .requestMatchers("/api/agent/**").authenticated()
                         .anyRequest().permitAll())

@@ -54,6 +54,10 @@ public class RescueAgentTools {
     private final OrderClosing closing;
     private final TechBusy techBusy;
     private final OrderDispatch dispatch;
+    private final OrderOperations operations;
+    private final OrderAudit audit;
+    private final OrderDuty duty;
+    private final OrderRespond respond;
     private final ObjectMapper mapper;
 
     public RescueAgentTools(ExternalOrderController orders,
@@ -71,6 +75,10 @@ public class RescueAgentTools {
                             OrderClosing closing,
                             TechBusy techBusy,
                             OrderDispatch dispatch,
+                            OrderOperations operations,
+                            OrderAudit audit,
+                            OrderDuty duty,
+                            OrderRespond respond,
                             ObjectMapper mapper) {
         this.orders = orders;
         this.auth = auth;
@@ -87,6 +95,10 @@ public class RescueAgentTools {
         this.closing = closing;
         this.techBusy = techBusy;
         this.dispatch = dispatch;
+        this.operations = operations;
+        this.audit = audit;
+        this.duty = duty;
+        this.respond = respond;
         this.mapper = mapper;
     }
 
@@ -113,12 +125,12 @@ public class RescueAgentTools {
                 }));
 
         list.add(new AgentTool("query_order",
-                "按订单号（caseId，13 位数字，如 2611032700003）查一单的详情：状态 caseStatus/caseStatusName、"
+                "按订单号（13 位 caseId，也直接支持外部单号/报案号如 HGDD2612010001）查一单的详情：状态 caseStatus/caseStatusName、"
                         + "救援类型 rescueType（0 事故 1 故障）、救援项目 rescueCategory、来源机构 caseFromOrgId、"
                         + "救援地址与坐标、目的地；同时查它的救援任务（workId = 救援任务号，dispatchJisId = 已派技师）。",
-                schema(Map.of("caseId", str("订单号 caseId")), "caseId"), false,
+                schema(Map.of("caseId", str("订单号 caseId 或外部单号/报案号")), "caseId"), false,
                 args -> {
-                    String caseId = requireStr(args, "caseId");
+                    String caseId = requireCaseId(args, "caseId");
                     Map<String, Object> out = new LinkedHashMap<>();
                     out.put("order", compact(unwrap(orders.queryOrder(caseId))));
                     try {
@@ -225,7 +237,7 @@ public class RescueAgentTools {
         // ── 写操作：先预检，确认后执行 ─────────────────────────────
 
         Map<String, Object> simProps = new LinkedHashMap<>();
-        simProps.put("caseId", str("订单号 caseId"));
+        simProps.put("caseId", str("订单号 caseId 或外部单号/报案号（如 HGDD2612010001）"));
         simProps.put("tech", str("技师：hu=胡伟、chen=陈123456（有 App 账号）；也可以写救援公司 1057 里别的技师姓名（如 技师王、岳京礼、张林林），"
                 + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点。不填自动挑空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
         simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
@@ -245,11 +257,11 @@ public class RescueAgentTools {
         list.add(new AgentTool("simulate_order",
                 "给一单跑完整的 GPS 模拟（写操作，需用户确认）：按需派单给救援机构、调度技师（救援项目保持订单原项目）、"
                         + "规划驾车路线（没有目的地就随机一个终点，只用于轨迹）、启动模拟任务并自动走技师流程。"
-                        + "调用后只做预检并返回待确认说明，用户确认后才执行。",
+                        + "caseId 支持 13 位平台单号或外部单号/报案号（自动反查）。调用后只做预检并返回待确认说明，用户确认后才执行。",
                 schema(simProps, "caseId"), true,
                 args -> {
                     OrderSimulation.Params first = new OrderSimulation.Params(
-                            requireStr(args, "caseId"),
+                            requireCaseId(args, "caseId"),
                             strArg(args, "tech", null),
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
                             clamp(numArg(args, "speedKmh", 60), 10, 120),
@@ -326,11 +338,11 @@ public class RescueAgentTools {
                 "续跑（写操作，需用户确认）：本系统模拟停在中途的单（停在签收 / 到达 / 开始，或中途某一步失败）接着往下走，"
                         + "用同一个模拟任务、派单技师自己的账号，剩下的路线接着报、步骤照常触发、照片照常传。默认走到完成。",
                 schema(Map.of(
-                        "caseId", str("订单号"),
+                        "caseId", str("订单号或外部单号"),
                         "stopAfter", enumOf("这次走到哪停：signed 签收 / arrived 到达 / started 开始 / completed 完成（默认）",
                                 "signed", "arrived", "started", "completed")), "caseId"), true,
                 args -> {
-                    OrderResume.Plan plan = resume.plan(requireStr(args, "caseId"), strArg(args, "stopAfter", null));
+                    OrderResume.Plan plan = resume.plan(requireCaseId(args, "caseId"), strArg(args, "stopAfter", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
                 }));
 
@@ -339,11 +351,11 @@ public class RescueAgentTools {
                         + "已派给别家（如平台自动派的）可以改派；技师按这家公司在线且绑了车的技师姓名匹配（不限本系统的胡伟 / 陈），车辆一起带上。"
                         + "只说派单不说技师就只派单。已调度的单再给一位技师就是换技师（先撤回再调度，技师到达前才行）。",
                 schema(Map.of(
-                        "caseId", str("订单号"),
+                        "caseId", str("订单号或外部单号"),
                         "company", str("救援公司编号或名称（如 1057、鑫驰）；不传：未派单的派给本系统默认公司，已派单的保持原公司"),
                         "technician", str("技师姓名（如 胡伟、技师王），不传就只派单")), "caseId"), true,
                 args -> {
-                    OrderDispatch.Plan plan = dispatch.plan(requireStr(args, "caseId"), strArg(args, "company", null),
+                    OrderDispatch.Plan plan = dispatch.plan(requireCaseId(args, "caseId"), strArg(args, "company", null),
                             strArg(args, "technician", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> dispatch.run(plan));
                 }));
@@ -352,9 +364,9 @@ public class RescueAgentTools {
                 "取消救援任务（写操作，需用户确认）：技师到达之前把已派的技师撤回，订单本身不取消、回到「供应商已签收」，之后可重新派技师 / 重新模拟。"
                         + "技师已到达后平台不让撤回，只能 empty_run。"
                         + "用来放出被一张单占着的技师。要整单取消用 cancel_order。会顺手停掉本系统这单还在跑的模拟任务。",
-                schema(Map.of("caseId", str("订单号")), "caseId"), true,
+                schema(Map.of("caseId", str("订单号或外部单号")), "caseId"), true,
                 args -> {
-                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_TASK, requireStr(args, "caseId"), null, null);
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_TASK, requireCaseId(args, "caseId"), null, null);
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
 
@@ -362,13 +374,13 @@ public class RescueAgentTools {
                 "技师空驶（写操作，需用户确认）：客服介入把已调度 / 救援中的单标成技师空驶（平台「客服介入 → 空驶」），技师就此结束这单。"
                         + "会顺手停掉本系统这单还在跑的模拟任务。",
                 schema(Map.of(
-                        "caseId", str("订单号"),
+                        "caseId", str("订单号或外部单号"),
                         "reason", str("空驶原因编号或名称：1 用户取消（默认），2 用户离开，4 联系不上车主，6 车辆信息不符，7 事故车辆，"
                                 + "8 被救援车辆在限行路段，9 搭电后车辆启动但无法行驶，10 无施救空间，11 救援不成功，"
                                 + "12 工具不充分，13 搭电设备电量不足，5 其他"),
                         "remark", str("备注，不给自动写一句")), "caseId"), true,
                 args -> {
-                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.EMPTY, requireStr(args, "caseId"),
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.EMPTY, requireCaseId(args, "caseId"),
                             strArg(args, "reason", null), strArg(args, "remark", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
@@ -379,7 +391,7 @@ public class RescueAgentTools {
                         + "用户说「取消订单 / 不要了 / 作废」时用它。想重来（订单回到未派单再跑）用 retract_order。"
                         + "会顺手停掉本系统这单还在跑的模拟任务。",
                 schema(Map.of(
-                        "caseId", str("订单号"),
+                        "caseId", str("订单号或外部单号"),
                         "reason", str("取消原因编号或名称：1 客户自解产生空驶费，2 等待时间长，3 无法施救，4 联系不上客户，"
                                 + "5 重复报案（默认），6 费用问题，10 客户位置在管制路段，11 车辆类型无法施救，12 非正常路面无法施救"),
                         "subReason", str("子原因编号或名称（原因 1~5 才有）：1 客户自行解决 / 2 车辆恢复正常 / 3 暂时不需要；"
@@ -387,7 +399,7 @@ public class RescueAgentTools {
                                 + "16 无法接通 / 17 号码有误；20 其他平台重复录单 / 21 误操作（默认）。不给用默认"),
                         "remark", str("备注，不给自动写一句")), "caseId"), true,
                 args -> {
-                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_ORDER, requireStr(args, "caseId"),
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.CANCEL_ORDER, requireCaseId(args, "caseId"),
                             strArg(args, "reason", null), strArg(args, "remark", null), strArg(args, "subReason", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
@@ -428,12 +440,12 @@ public class RescueAgentTools {
                         + "用户说「重来 / 收回 / 拿回来」时用它；用户说「取消订单」用 cancel_order。收回后平台约 50 秒后可能又自动派给别家，"
                         + "要接着跑直接 simulate_order（会先改派）。会顺手停掉本系统这单还在跑的模拟任务。",
                 schema(Map.of(
-                        "caseId", str("订单号"),
+                        "caseId", str("订单号或外部单号"),
                         "reason", str("收回原因编号或名称：1 联系不上服务商，2 服务商要价高，3 服务商时效差，4 服务商不具备服务能力，"
                                 + "5 客户地址有误，99 其他（默认）"),
                         "remark", str("备注，不给自动写一句")), "caseId"), true,
                 args -> {
-                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.RETRACT, requireStr(args, "caseId"),
+                    OrderClosing.Plan plan = closing.plan(OrderClosing.Kind.RETRACT, requireCaseId(args, "caseId"),
                             strArg(args, "reason", null), strArg(args, "remark", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
@@ -477,7 +489,7 @@ public class RescueAgentTools {
 
         Map<String, Object> batchProps = new LinkedHashMap<>();
         batchProps.put("caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
-                "description", "要模拟的订单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
+                "description", "要模拟的订单号或外部单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
         batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string"),
                 "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
                         + "步骤由客服账号代点）。不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
@@ -495,7 +507,7 @@ public class RescueAgentTools {
                         + "只有一单时用 simulate_order。",
                 schema(batchProps, "caseIds"), true,
                 args -> {
-                    List<String> ids = stringList(args.get("caseIds"));
+                    List<String> ids = stringList(args.get("caseIds")).stream().map(this::resolveCaseId).toList();
                     List<String> techs = stringList(args.get("techs"));
                     BatchSimulation.Params params = new BatchSimulation.Params(ids, techs,
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
@@ -558,7 +570,7 @@ public class RescueAgentTools {
                 args -> batches.status(strArg(args, "batchId", null))));
 
         Map<String, Object> reportProps = new LinkedHashMap<>();
-        reportProps.put("caseId", str("订单号"));
+        reportProps.put("caseId", str("订单号或外部单号"));
         reportProps.put("scene", str("报备场景：平台场景全名或关键词（如「客户等不及」「架小轮」）；匹配到多个会返回候选"));
         reportProps.put("category", str("分类名（可选，场景重名时用来区分，如「订单取消」）"));
         reportProps.put("remark", str("报备内容 / 描述（文本说明、补贴类用），不传就自动写一句"));
@@ -573,7 +585,7 @@ public class RescueAgentTools {
                 schema(reportProps, "caseId", "scene"), true,
                 args -> {
                     ReportFiling.Plan plan = reportFiling.plan(new ReportFiling.Params(
-                            requireStr(args, "caseId"),
+                            requireCaseId(args, "caseId"),
                             strArg(args, "scene", null),
                             strArg(args, "category", null),
                             strArg(args, "remark", null),
@@ -595,9 +607,11 @@ public class RescueAgentTools {
         createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 15"));
         createProps.put("spreadKm", number("救援地址在地市中心多少 km 内随机，默认 10"));
         createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
+        createProps.put("bookRescueTime", str("可选：预约救援时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss（必须晚于当前时间，下单时携带）"));
+        createProps.put("additionalOrderFlag", integer("可选：补单标识，0 正常单（默认），1 补单/附加单"));
         list.add(new AgentTool("create_orders",
                 "在平台上新建测试订单（写操作，需用户确认）：在指定地市随机生成真实地址，拖吊类按里程生成目的地，"
-                        + "车牌/车主/电话随机。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。",
+                        + "车牌/车主/电话随机，可选携带预约时间 bookRescueTime。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。",
                 schema(createProps, "city"), true,
                 args -> {
                     Object rawCategory = args.get("rescueCategory");
@@ -612,9 +626,211 @@ public class RescueAgentTools {
                             args.get("withDestination") == null ? null : boolArg(args, "withDestination", true),
                             clamp(numArg(args, "mileageKm", 15), 1, 100),
                             clamp(numArg(args, "spreadKm", 10), 1, 30),
-                            strArg(args, "malfunctionDesc", null));
+                            strArg(args, "malfunctionDesc", null),
+                            strArg(args, "bookRescueTime", null),
+                            args.get("additionalOrderFlag") == null ? 0 : intArg(args, "additionalOrderFlag", 0));
                     OrderCreation.Plan plan = creation.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
+                }));
+
+        Map<String, Object> catProps = new LinkedHashMap<>();
+        catProps.put("caseId", str("订单号"));
+        catProps.put("rescueCategory", str("目标服务项目编号或名称，如 1 / 拖车 / 2 / 换胎 / 3 / 搭电 / 10 / 加小轮"));
+        catProps.put("projectUnit", str("可选（任务级事故单）：项目单位代码"));
+        catProps.put("dragFloorNum", integer("可选（地库牵引/地库+加小轮）：地库层数"));
+        catProps.put("wheelGroupNum", integer("可选（加小轮类项目）：小轮组数，默认 1"));
+        list.add(new AgentTool("update_rescue_category",
+                "修改订单或救援任务的服务项目（写操作，需用户确认）：订单在未派单/已派单/供应商已签收（0/10/20，签收中无需退回）走订单级修改，"
+                        + "已调度且技师未签收（任务状态 22）走任务级修改；使用客服账号执行并按平台配置同步上游。",
+                schema(catProps, "caseId", "rescueCategory"), true,
+                args -> {
+                    OrderOperations.CategoryPlan plan = operations.planCategory(
+                            requireCaseId(args, "caseId"),
+                            args.get("rescueCategory"),
+                            strArg(args, "projectUnit", null),
+                            args.get("dragFloorNum") == null ? null : intArg(args, "dragFloorNum", 0),
+                            args.get("wheelGroupNum") == null ? null : intArg(args, "wheelGroupNum", 1));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> operations.runCategory(plan));
+                }));
+
+        Map<String, Object> arriveProps = new LinkedHashMap<>();
+        arriveProps.put("caseId", str("订单号或外部单号"));
+        arriveProps.put("mode", enumOf("到达方式：auto 自动选择（默认，优先调度端提前到达，否则客服介入），dispatcher 供应商调度端到达，cs 客服介入到达",
+                "auto", "dispatcher", "cs"));
+        arriveProps.put("handleTime", str("可选：到达时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss，默认当前北京时间"));
+        list.add(new AgentTool("arrive_order",
+                "调度端或客服提前操作抵达（写操作，需用户确认）：非人保案件支持调度端提前点到达（rms/jis/dispatcherArrive）或客服介入到达（rms/jisArrive），"
+                        + "平台自动回传师傅信息并通知上游，后续师傅在 H5 再操作到达不会重复同步。人保系案件需传现场照，当前工具会预检拦截。",
+                schema(arriveProps, "caseId"), true,
+                args -> {
+                    OrderOperations.ArrivePlan plan = operations.planArrive(
+                            requireCaseId(args, "caseId"),
+                            strArg(args, "mode", "auto"),
+                            strArg(args, "handleTime", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> operations.runArrive(plan));
+                }));
+
+        Map<String, Object> bookProps = new LinkedHashMap<>();
+        bookProps.put("caseId", str("订单号或外部单号"));
+        bookProps.put("bookRescueTime", str("预约救援时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss，必须晚于当前时间"));
+        bookProps.put("mode", enumOf("操作身份：cs 坐席客服（默认），supplier 供应商调度", "cs", "supplier"));
+        list.add(new AgentTool("update_book_time",
+                "转预约 / 修改预约时间（写操作，需用户确认）：调用 order/updateBookRescueTime，默认使用坐席客服账号（mode=cs），"
+                        + "仅用户明确要求供应商转预约时传 mode=supplier；仅故障单且订单允许变更预约（isSupportChangeBookRescue=1）时可用；"
+                        + "若渠道不支持修改预约时间会直接拦截并提示改用下单携带或 submit_report 报备。",
+                schema(bookProps, "caseId", "bookRescueTime"), true,
+                args -> {
+                    OrderOperations.BookTimePlan plan = operations.planBookTime(
+                            requireCaseId(args, "caseId"),
+                            requireStr(args, "bookRescueTime"),
+                            strArg(args, "mode", "cs"));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> operations.runBookTime(plan));
+                }));
+
+        Map<String, Object> addRescueProps = new LinkedHashMap<>();
+        addRescueProps.put("caseId", str("订单号或外部单号"));
+        addRescueProps.put("targetType", enumOf("追加目标：company 救援公司（默认），technician 技师", "company", "technician"));
+        addRescueProps.put("company", str("可选（targetType=company 时）：救援公司编号或名称，不填默认原单救援公司"));
+        list.add(new AgentTool("add_rescue_case",
+                "追加救援（写操作，需用户确认）：调用 rms/additionRescueProcess，仅平台开放追加救援按钮（showAddRescueButton=1）的订单可用；"
+                        + "未开放时请改用 submit_report 报备 + reorder_case 按原单重下。",
+                schema(addRescueProps, "caseId"), true,
+                args -> {
+                    OrderOperations.AddRescuePlan plan = operations.planAddRescue(
+                            requireCaseId(args, "caseId"),
+                            strArg(args, "targetType", "company"),
+                            strArg(args, "company", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> operations.runAddRescue(plan));
+                }));
+
+        Map<String, Object> reorderProps = new LinkedHashMap<>();
+        reorderProps.put("sourceCaseId", str("原订单号或外部单号"));
+        reorderProps.put("rescueCategory", str("新单服务项目编号或名称（如 1 拖车、10 加小轮、4 困境救援）；不传沿用原单项目"));
+        reorderProps.put("rescueType", integer("可选：0 事故，1 故障；不传沿用原单"));
+        reorderProps.put("bookRescueTime", str("可选：新单预约时间 yyyy-MM-dd HH:mm[:ss]"));
+        reorderProps.put("additionalOrder", bool("是否标记为补单/附加单（additionalOrderFlag=1），默认 true"));
+        reorderProps.put("malfunctionDesc", str("可选：故障描述，不传按新项目给默认"));
+        list.add(new AgentTool("reorder_case",
+                "按原订单复制重新下单（写操作，需用户确认）：用于新增/补加附加服务项目时已下发订单无法接口新增项目、需要重新下单的场景；"
+                        + "自动复制原单来源机构、车主、车牌、救援地址与目的地，换上新服务项目和补单标识。提交前需确认已向迪迪报备同意。",
+                schema(reorderProps, "sourceCaseId"), true,
+                args -> {
+                    OrderCreation.Plan plan = creation.planReorder(
+                            requireCaseId(args, "sourceCaseId"),
+                            args.get("rescueCategory"),
+                            args.get("rescueType") == null ? null : intArg(args, "rescueType", 1),
+                            strArg(args, "bookRescueTime", null),
+                            boolArg(args, "additionalOrder", true),
+                            strArg(args, "malfunctionDesc", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
+                }));
+
+        Map<String, Object> addrProps = new LinkedHashMap<>();
+        addrProps.put("caseId", str("订单号或外部单号"));
+        addrProps.put("target", enumOf("修改目标：rescue 救援地点/报案地址（默认），destination 拖车目的地", "rescue", "destination"));
+        addrProps.put("address", str("新地址（中文地址，如「南京市鼓楼区中山北路100号」；不传经纬度时由高德自动解析坐标与区县编码）"));
+        addrProps.put("lon", str("可选：经度（高德 GCJ-02），不传由 address 自动地理编码"));
+        addrProps.put("lat", str("可选：纬度（高德 GCJ-02），不传由 address 自动地理编码"));
+        addrProps.put("city", str("可选：所在城市提示（如 南京），帮助高德更准确解析路名；不传默认用原单所在城市"));
+        list.add(new AgentTool("update_address",
+                "修改订单的救援地点或拖车目的地（写操作，需用户确认）：提供中文地址即可由高德自动解析坐标与区县编码。"
+                        + "修改救援地点（target=rescue）仅支持未派单/已派单/供应商已签收/已调度未签收（0/10/20/22），调用 order/updateRescueBaseInfo；"
+                        + "修改目的地（target=destination）调用 rms/updateRescueBaseDestAddressForWeb。",
+                schema(addrProps, "caseId"), true,
+                args -> {
+                    OrderOperations.AddressPlan plan = operations.planAddress(
+                            requireCaseId(args, "caseId"),
+                            strArg(args, "target", "rescue"),
+                            strArg(args, "address", null),
+                            strArg(args, "lon", null),
+                            strArg(args, "lat", null),
+                            strArg(args, "city", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> operations.runAddress(plan));
+                }));
+
+        Map<String, Object> auditProps = new LinkedHashMap<>();
+        auditProps.put("caseId", str("订单号或外部单号"));
+        auditProps.put("remark", str("可选：审核提交备注，默认「轨迹、操作、照片无异常」"));
+        list.add(new AgentTool("audit_order",
+                "执行订单核算审核一条龙流程（写操作，需用户确认）：自动以 admin@1000 登录检查核算信息与附件照片，"
+                        + "无核算信息直接拒绝；附件为空时自动从服务器 photo/ 图库补传必传照片；"
+                        + "将收入与支出核算状态均改为「待审核（0）」；核算绑定给当前账号（lockMethod=0）；最后提交审核（agentCommit）。",
+                schema(auditProps, "caseId"), true,
+                args -> {
+                    OrderAudit.Plan plan = audit.plan(requireCaseId(args, "caseId"), strArg(args, "remark", null));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> audit.run(plan));
+                }));
+
+        list.add(new AgentTool("list_duty_records",
+                "查询订单已有的值班记录，以及当前坐席账号对该订单可用的值班记录类型列表（caseId 支持平台单号或外部单号）。",
+                schema(Map.of("caseId", str("订单号或外部单号")), "caseId"), false,
+                args -> compact(duty.listDutyInfo(requireCaseId(args, "caseId")))));
+
+        Map<String, Object> dutyProps = new LinkedHashMap<>();
+        dutyProps.put("caseId", str("订单号或外部单号"));
+        dutyProps.put("remarkType", str("值班记录类型编号或名称（如 8/沟通、3/补贴、1 等，实时按平台 getRemarkType 匹配）；不传默认选「沟通（8）」"));
+        dutyProps.put("remark", str("值班记录描述内容（必填，≤1000 字；补贴类型可省略，自动填「补贴X元」）"));
+        dutyProps.put("secondRemarkType", str("可选：子类型编号或名称（仅 remarkType 为 1 / 12 / 13 时生效）"));
+        dutyProps.put("allowanceSubType", str("可选（仅补贴 remarkType=3）：补贴子类型编号或名称"));
+        dutyProps.put("allowanceCost", number("可选（仅补贴 remarkType=3）：补贴金额（元）；子类型为 21 路况补贴时传公里数"));
+        dutyProps.put("estimatedMileage", number("可选（仅补贴 remarkType=3）：预估里程（公里，>0），用于限价校验及子类型 2「增加全程一半公里数」"));
+        dutyProps.put("allowanceItems", Map.of(
+                "type", "array",
+                "description", "可选（仅补贴 remarkType=3 需要多条补贴子类型时）：每项含 subType（编号或名称）、cost（金额）、mileage（可选公里数）",
+                "items", Map.of("type", "object")));
+        list.add(new AgentTool("add_duty_record",
+                "坐席新增值班记录（写操作，需用户确认）：自动以坐席客服账号（kefugm@1000）实时获取该单可用值班类型并提交到 oms/caseDuty/addCaseDutyInfo。"
+                        + "支持普通沟通/备注、带子类型的记录（1/12/13）以及补贴记录（3，含补贴子类型与议价限价参考）；不支持本地传图/录音。",
+                schema(dutyProps, "caseId"), true,
+                args -> {
+                    List<OrderDuty.AllowanceInput> allowances = parseAllowanceInputs(args);
+                    Double estMileage = args.get("estimatedMileage") == null ? null : numArg(args, "estimatedMileage", 0);
+                    OrderDuty.Plan plan = duty.plan(new OrderDuty.Params(
+                            requireCaseId(args, "caseId"),
+                            args.get("remarkType"),
+                            strArg(args, "remark", null),
+                            args.get("secondRemarkType"),
+                            estMileage,
+                            allowances));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> duty.run(plan));
+                }));
+
+        list.add(new AgentTool("list_abnormals",
+                "查询订单的异常任务列表（待响应与已处理异常的 abnormalType、异常说明、产生时间、分配客服、recordId），caseId 支持平台单号或外部单号。",
+                schema(Map.of("caseId", str("订单号或外部单号")), "caseId"), false,
+                args -> compact(respond.listAbnormals(requireCaseId(args, "caseId")))));
+
+        Map<String, Object> respondProps = new LinkedHashMap<>();
+        respondProps.put("caseId", str("订单号或外部单号"));
+        respondProps.put("abnormalType", str("可选：要响应的异常类型编号或名称关键词（如 20、未派单、催单、电话）；订单仅 1 条待响应异常时可省略"));
+        respondProps.put("recordId", str("可选：指定异常记录 recordId"));
+        respondProps.put("remark", str("响应描述内容（不传默认「已联系核实，正常跟进处理」）"));
+        respondProps.put("remarkType", str("可选（普通异常联动值班记录类型）：编号或名称，不传默认「沟通（8）」"));
+        respondProps.put("secondRemarkType", str("可选：值班记录子类型（仅 remarkType 为 1/12/13 时有效）"));
+        respondProps.put("processDesc", str("可选：处理说明（≤250 字）"));
+        respondProps.put("closeAbnormalMinutes", integer("可选：关闭异常提醒分钟数，默认 0（不关闭）"));
+        respondProps.put("responseResults", enumOf("可选（仅电话异常 55）：已接通（默认）或 未接通", "已接通", "未接通"));
+        respondProps.put("destAddress", str("可选（仅事故无目的地异常 29 必填）：拖车目的地中文地址，由高德自动解析坐标"));
+        respondProps.put("respondAll", bool("订单有多条待响应异常时是否一次性全部响应，默认 false"));
+        list.add(new AgentTool("respond_order",
+                "坐席响应订单异常（写操作，需用户确认）：以坐席客服账号（kefugm@1000）查询订单待响应异常并执行响应。"
+                        + "普通异常自动调用 cdms/customerService/addResponse + oms/caseDuty/addCaseDutyInfo 补写值班记录；"
+                        + "电话(55)/大灾(60)/代驾无代步车(61)/搭电完成(66)/代驾完成(67)/预约到达(68) 自动走 cdms/commonAbnormal/updateCommonAbnormalInfo。",
+                schema(respondProps, "caseId"), true,
+                args -> {
+                    OrderRespond.Plan plan = respond.plan(new OrderRespond.Params(
+                            requireCaseId(args, "caseId"),
+                            args.get("abnormalType"),
+                            strArg(args, "recordId", null),
+                            strArg(args, "remark", null),
+                            args.get("remarkType"),
+                            args.get("secondRemarkType"),
+                            strArg(args, "processDesc", null),
+                            args.get("closeAbnormalMinutes") == null ? null : intArg(args, "closeAbnormalMinutes", 0),
+                            strArg(args, "responseResults", null),
+                            strArg(args, "destAddress", null),
+                            boolArg(args, "respondAll", false)));
+                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> respond.run(plan));
                 }));
 
         return list;
@@ -652,6 +868,38 @@ public class RescueAgentTools {
             for (String part : String.valueOf(v).split("[,，\\s]+")) if (!part.isBlank()) out.add(part.trim());
         }
         return out;
+    }
+
+    static List<OrderDuty.AllowanceInput> parseAllowanceInputs(Map<String, Object> args) {
+        List<OrderDuty.AllowanceInput> out = new ArrayList<>();
+        Object rawItems = args.get("allowanceItems");
+        if (rawItems instanceof Collection<?> col) {
+            for (Object item : col) {
+                if (!(item instanceof Map<?, ?> m)) continue;
+                Object sub = m.get("subType") != null ? m.get("subType") : m.get("type");
+                Double cost = optDouble(m.get("cost"));
+                Double mileage = optDouble(m.get("mileage"));
+                out.add(new OrderDuty.AllowanceInput(sub, cost, mileage));
+            }
+        }
+        if (out.isEmpty() && args.get("allowanceSubType") != null) {
+            out.add(new OrderDuty.AllowanceInput(
+                    args.get("allowanceSubType"),
+                    optDouble(args.get("allowanceCost")),
+                    optDouble(args.get("estimatedMileage"))));
+        }
+        return out;
+    }
+
+    private static Double optDouble(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.doubleValue();
+        try {
+            String s = String.valueOf(v).trim();
+            return s.isEmpty() ? null : Double.parseDouble(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String mark(boolean b) {
@@ -727,6 +975,39 @@ public class RescueAgentTools {
         String v = strArg(args, key, null);
         if (v == null) throw new IllegalArgumentException("缺少参数 " + key);
         return v;
+    }
+
+    /** 读取订单号参数：既支持 13 位平台 caseId，也支持外部单号/报案号（如 HGDD2612010001），自动反查解析 */
+    String requireCaseId(Map<String, Object> args, String key) {
+        return resolveCaseId(requireStr(args, key));
+    }
+
+    String resolveCaseId(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.matches("\\d{6,20}")) return s;
+        Object data = unwrap(orders.queryCaseIdListByKey(s));
+        List<Object> rows = rowsOf(data);
+        List<String> hits = new ArrayList<>();
+        List<String> details = new ArrayList<>();
+        for (Object o : rows) {
+            if (o instanceof Map<?, ?> m) {
+                String id = m.get("caseId") == null ? "" : String.valueOf(m.get("caseId")).trim();
+                if (!id.isEmpty() && !hits.contains(id)) {
+                    hits.add(id);
+                    String st = m.get("caseStatusName") == null ? "" : String.valueOf(m.get("caseStatusName"));
+                    String veh = m.get("vehNo") == null ? "" : String.valueOf(m.get("vehNo"));
+                    details.add(id + (st.isEmpty() && veh.isEmpty() ? "" : "（" + (veh + " " + st).trim() + "）"));
+                }
+            }
+        }
+        if (hits.isEmpty()) {
+            throw new IllegalArgumentException("按「" + s + "」在平台上查不到对应订单");
+        }
+        if (hits.size() > 1) {
+            throw new IllegalArgumentException("「" + s + "」匹配到 " + hits.size() + " 张订单，请指定要操作的订单号："
+                    + String.join("、", details.subList(0, Math.min(8, details.size()))));
+        }
+        return hits.get(0);
     }
 
     static String strArg(Map<String, Object> args, String key, String dft) {

@@ -1,8 +1,11 @@
 package com.rescue.agent;
 
 import com.rescue.dto.ApiResponse;
+import jakarta.annotation.PreDestroy;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,11 +15,15 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 自然语言控制入口。{@code /api/agent/**} 在 SecurityConfig 里要求登录（唯一要 JWT 的路由组）：
@@ -34,16 +41,22 @@ public class AgentController {
     private final PendingActions pendingActions;
     private final com.rescue.service.AmapService amap;
     private final BatchSimulation batches;
+    private final ExecutorService streamPool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "agent-sse");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @PreDestroy
+    void shutdown() {
+        streamPool.shutdown();
+    }
 
     /** 请求体 {@code {messages: [{role: user|assistant, content}]}}，最后一条是这次的提问 */
     @SuppressWarnings("unchecked")
     @PostMapping("/chat")
     public ApiResponse<AgentService.Reply> chat(@RequestBody Map<String, Object> body) {
-        Object raw = body == null ? null : body.get("messages");
-        List<Map<String, Object>> messages = new ArrayList<>();
-        if (raw instanceof List<?> list) {
-            for (Object o : list) if (o instanceof Map<?, ?> m) messages.add((Map<String, Object>) m);
-        }
+        List<Map<String, Object>> messages = extractMessages(body);
         try {
             boolean autoConfirm = body != null && Boolean.TRUE.equals(body.get("autoConfirm"));
             return ApiResponse.ok(agentService.chat(messages, currentUser(), autoConfirm));
@@ -52,6 +65,73 @@ public class AgentController {
         } catch (RuntimeException e) {
             log.error("[agent] chat failed", e);
             return ApiResponse.fail("对话失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 流式进度版对话（SSE）：实时推送思考阶段、正在执行的工具与耗时，最后推送完整 reply。
+     * 反向代理（nginx）需关闭缓冲，这里同时设 {@code X-Accel-Buffering: no}。
+     */
+    @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter chatStream(@RequestBody Map<String, Object> body, HttpServletResponse response) {
+        response.setHeader("X-Accel-Buffering", "no");
+        response.setHeader("Cache-Control", "no-cache");
+        List<Map<String, Object>> messages = extractMessages(body);
+        boolean autoConfirm = body != null && Boolean.TRUE.equals(body.get("autoConfirm"));
+        String owner = currentUser();
+
+        SseEmitter emitter = new SseEmitter(240_000L);
+        streamPool.submit(() -> {
+            AgentService.ProgressListener listener = new AgentService.ProgressListener() {
+                @Override
+                public void onStage(String stage, int round, String message) {
+                    sendEvent(emitter, "status", Map.of("stage", stage, "round", round, "message", message));
+                }
+
+                @Override
+                public void onToolStart(String tool, String label) {
+                    sendEvent(emitter, "tool_start", Map.of("tool", tool, "label", label));
+                }
+
+                @Override
+                public void onToolDone(String tool, String label, boolean ok, long tookMs) {
+                    sendEvent(emitter, "tool_done", Map.of("tool", tool, "label", label, "ok", ok, "tookMs", tookMs));
+                }
+            };
+            try {
+                AgentService.Reply reply = agentService.chat(messages, owner, autoConfirm, listener);
+                sendEvent(emitter, "reply", reply);
+                emitter.complete();
+            } catch (AgentException e) {
+                sendEvent(emitter, "error", Map.of("message", e.getMessage()));
+                emitter.complete();
+            } catch (RuntimeException e) {
+                log.error("[agent] chat/stream failed", e);
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                sendEvent(emitter, "error", Map.of("message", "对话失败：" + msg));
+                emitter.complete();
+            }
+        });
+        return emitter;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> extractMessages(Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("messages");
+        List<Map<String, Object>> messages = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object o : list) if (o instanceof Map<?, ?> m) messages.add((Map<String, Object>) m);
+        }
+        return messages;
+    }
+
+    private static void sendEvent(SseEmitter emitter, String name, Object data) {
+        try {
+            synchronized (emitter) {
+                emitter.send(SseEmitter.event().name(name).data(data, MediaType.APPLICATION_JSON));
+            }
+        } catch (IOException | IllegalStateException ignored) {
+            // 前端断开连接时忽略，让任务自然结束
         }
     }
 

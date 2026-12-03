@@ -165,4 +165,55 @@ class OrderCreationTest {
         assertEquals("123", OrderCreation.caseIdOf(123));
         verify(orders, never()).createOrder(anyMap(), anyString());
     }
+
+    @Test
+    void createOrdersCarriesBookRescueTimeAndRejectsPastTime() {
+        String future = com.rescue.util.PlatformTime.now().plusHours(4)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        OrderCreation.Params p = new OrderCreation.Params("南京", 1, 1, 3, null, null, 15, 10, null, future, 1);
+        OrderCreation.Plan plan = creation.plan(p);
+        assertEquals(future + ":00", plan.bookRescueTime());
+        assertEquals(1, plan.additionalOrderFlag());
+        assertTrue(plan.summary().contains("预约时间：" + future + ":00"));
+
+        Map<String, Object> body = OrderCreation.body(plan, plan.rows().get(0));
+        assertEquals(future + ":00", body.get("bookRescueTime"));
+        assertEquals(1, body.get("additionalOrderFlag"));
+
+        OrderCreation.Params past = new OrderCreation.Params("南京", 1, 1, 3, null, null, 15, 10, null, "2020-01-01 10:00", 0);
+        assertThrows(IllegalArgumentException.class, () -> creation.plan(past));
+    }
+
+    @Test
+    void planReorderCopiesOriginalOrderAndGeneratesDestinationWhenNeeded() {
+        Map<String, Object> orig = new java.util.HashMap<>();
+        orig.put("caseId", "2611300000099");
+        orig.put("caseFromOrgId", 1069);
+        orig.put("rescueType", 1);
+        orig.put("rescueCategory", 3);
+        orig.put("vehNo", "苏A88888");
+        orig.put("userName", "张测试");
+        orig.put("userPhone", "13800138000");
+        orig.put("rescueCityName", "南京市");
+        orig.put("rescueCountyCode", "320105");
+        orig.put("rescueAddress", "江苏省南京市建邺区奥体大街");
+        orig.put("rescueLon", "118.730000");
+        orig.put("rescueLat", "32.010000");
+        when(orders.queryOrder("2611300000099")).thenReturn(ApiResponse.ok(orig));
+
+        OrderCreation.Plan plan = creation.planReorder("2611300000099", "拖车", null, null, true, null);
+        assertEquals("2611300000099", plan.sourceCaseId());
+        assertEquals(1, plan.rescueCategory());
+        assertEquals(1, plan.additionalOrderFlag());
+        assertEquals("苏A88888", plan.rows().get(0).vehNo());
+        assertTrue(plan.rows().get(0).hasDest(), "原搭电单无目的地，重下拖车时自动生成目的地");
+        assertTrue(plan.summary().contains("复制原单 2611300000099"));
+        assertTrue(plan.summary().contains("补单/附加单"));
+
+        Map<String, Object> body = OrderCreation.body(plan, plan.rows().get(0));
+        assertEquals(1, body.get("additionalOrderFlag"));
+        assertEquals(1, body.get("rescueCategory"));
+        assertEquals("苏A88888", body.get("vehNo"));
+        assertEquals("江苏省南京市玄武区修理厂", body.get("expdestAddress"));
+    }
 }

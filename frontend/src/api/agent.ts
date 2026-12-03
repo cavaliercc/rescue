@@ -41,7 +41,7 @@ export interface AgentConfig {
 }
 
 /** 本系统登录拿到的 JWT；/api/agent/** 是唯一要求登录的路由组（http.ts 默认不带它） */
-function authHeaders() {
+function authHeaders(): Record<string, string> {
   const token = localStorage.getItem('token')
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
@@ -114,11 +114,108 @@ export class AgentAuthError extends Error {
   }
 }
 
+export type AgentProgressEvent =
+  | { type: 'status'; stage: string; round: number; message: string }
+  | { type: 'tool_start'; tool: string; label: string }
+  | { type: 'tool_done'; tool: string; label: string; ok: boolean; tookMs: number }
+
+async function chatStream(
+  messages: AgentMessage[],
+  autoConfirm = false,
+  onProgress?: (ev: AgentProgressEvent) => void,
+): Promise<AgentReply> {
+  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 240000)
+  try {
+    const res = await fetch(`${base}/api/agent/chat/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ messages, autoConfirm }),
+      signal: controller.signal,
+    })
+    if (res.status === 401) throw new AgentAuthError()
+    if (res.status === 404) {
+      return await call<AgentReply>('post', '/api/agent/chat', { messages, autoConfirm }, 180000)
+    }
+    if (!res.ok || !res.body) {
+      let msg = `请求失败（HTTP ${res.status}）`
+      try {
+        const j = await res.json()
+        if (j?.msg) msg = j.msg
+      } catch {
+        // ignore
+      }
+      throw new Error(msg)
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+    let finalReply: AgentReply | null = null
+    let streamError: string | null = null
+
+    const processBlock = (raw: string) => {
+      const lines = raw.split(/\r?\n/)
+      let eventName = 'message'
+      const dataLines: string[] = []
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventName = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+      }
+      if (!dataLines.length) return
+      const payload = JSON.parse(dataLines.join('\n'))
+      if (eventName === 'status') {
+        onProgress?.({ type: 'status', stage: payload.stage, round: payload.round, message: payload.message })
+      } else if (eventName === 'tool_start') {
+        onProgress?.({ type: 'tool_start', tool: payload.tool, label: payload.label })
+      } else if (eventName === 'tool_done') {
+        onProgress?.({ type: 'tool_done', tool: payload.tool, label: payload.label, ok: !!payload.ok, tookMs: Number(payload.tookMs || 0) })
+      } else if (eventName === 'reply') {
+        finalReply = payload as AgentReply
+      } else if (eventName === 'error') {
+        streamError = payload?.message || '对话失败'
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (value) {
+        buffer += decoder.decode(value, { stream: !done })
+        let idx = buffer.indexOf('\n\n')
+        while (idx !== -1) {
+          const block = buffer.slice(0, idx)
+          buffer = buffer.slice(idx + 2)
+          if (block.trim()) processBlock(block)
+          idx = buffer.indexOf('\n\n')
+        }
+      }
+      if (done) break
+    }
+    if (buffer.trim()) processBlock(buffer)
+    if (streamError) throw new Error(streamError)
+    if (!finalReply) throw new Error('连接已断开，未收到完整回复')
+    return finalReply
+  } catch (e: any) {
+    if (e instanceof AgentAuthError) throw e
+    if (e?.name === 'AbortError') throw new Error('等待超时：大模型或平台响应太慢')
+    throw new Error(e?.message || '请求失败')
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 export const agentApi = {
   config: () => call<AgentConfig>('get', '/api/agent/config'),
   /** 一轮里可能串好几次工具 + 平台调用，给足 3 分钟 */
   chat: (messages: AgentMessage[], autoConfirm = false) =>
     call<AgentReply>('post', '/api/agent/chat', { messages, autoConfirm }, 180000),
+  /** SSE 进度版：实时反馈思考阶段和工具执行耗时 */
+  chatStream,
   /** 模拟一单：随机终点 + 路线规划 + 派单调度 + 启动，十几到几十秒 */
   confirm: (id: string) => call<unknown>('post', `/api/agent/actions/${id}/confirm`, undefined, 180000),
   cancel: (id: string) => call<null>('post', `/api/agent/actions/${id}/cancel`),

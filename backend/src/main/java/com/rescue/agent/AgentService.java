@@ -2,20 +2,30 @@ package com.rescue.agent;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 一轮对话：系统提示 + 前端带来的文本历史 → 调模型 → 有 tool_calls 就执行再喂回去，直到模型给出文本答复。
  * 后端不存会话：前端每次把 user/assistant 文本历史整段带上来，工具调用的中间消息只活在这一轮里。
+ * <p>
+ * 响应速度优化：
+ * <ul>
+ *   <li>同一轮多工具调用并发执行（非免确认模式）；</li>
+ *   <li>写操作全部生成待确认卡时直接返回，不再多绕一次大模型总结（省一次 LLM 往返）；</li>
+ *   <li>通过 {@link ProgressListener} 向 SSE 实时推送当前阶段与工具耗时。</li>
+ * </ul>
  */
 @Slf4j
 @Service
@@ -25,61 +35,109 @@ public class AgentService {
     static final int MAX_TOOL_CHARS = 8000;
     /** 返回给前端展示的工具结果预览上限 */
     static final int MAX_PREVIEW_CHARS = 2000;
-    static final int MAX_HISTORY = 20;
+    /** 保留最近 10 条（5 轮对话），减少无关旧上下文拖慢和干扰工具选择 */
+    static final int MAX_HISTORY = 10;
     static final int MAX_USER_CHARS = 4000;
 
+    /** 免确认模式下一轮最多自动执行几个写操作，超过的照常等确认（防止模型理解错了连着动平台） */
+    static final int MAX_AUTO_ACTIONS = 3;
+
+    private static final Map<String, String> TOOL_LABELS = Map.ofEntries(
+            Map.entry("platform_status", "检查平台连通性"),
+            Map.entry("query_order", "查询订单详情"),
+            Map.entry("find_orders_by_key", "按外部单号反查"),
+            Map.entry("list_orders", "查询订单列表"),
+            Map.entry("task_status", "查询模拟任务状态"),
+            Map.entry("task_logs", "查询 GPS 上报日志"),
+            Map.entry("list_customers", "查询客户名录"),
+            Map.entry("list_platform_report_scenes", "查询平台报备场景"),
+            Map.entry("list_report_records", "查询模拟报备记录"),
+            Map.entry("action_history", "查询操作记录"),
+            Map.entry("tech_busy", "检查技师占用"),
+            Map.entry("batch_status", "查询批量模拟进度"),
+            Map.entry("create_orders", "生成建单预览"),
+            Map.entry("reorder_case", "复制原单重下预览"),
+            Map.entry("update_rescue_category", "预检修改服务项目"),
+            Map.entry("update_address", "解析新地址并预检"),
+            Map.entry("arrive_order", "预检到达操作"),
+            Map.entry("update_book_time", "预检修改预约时间"),
+            Map.entry("add_rescue_case", "预检追加救援"),
+            Map.entry("simulate_order", "规划路线并预检模拟"),
+            Map.entry("simulate_orders", "预检批量模拟"),
+            Map.entry("resume_order", "预检续跑任务"),
+            Map.entry("dispatch_order", "预检派单调度"),
+            Map.entry("cancel_task", "预检撤回技师"),
+            Map.entry("empty_run", "预检技师空驶"),
+            Map.entry("retract_order", "预检收回订单"),
+            Map.entry("cancel_order", "预检取消订单"),
+            Map.entry("submit_report", "预检提交报备"),
+            Map.entry("task_control", "预检任务控制"),
+            Map.entry("audit_order", "检查核算信息与附件"),
+            Map.entry("list_duty_records", "查询值班记录与可用类型"),
+            Map.entry("add_duty_record", "预检坐席新增值班记录"),
+            Map.entry("list_abnormals", "查询订单异常任务"),
+            Map.entry("respond_order", "预检坐席异常响应")
+    );
+
     private static final String SYSTEM_PROMPT = """
-            你是「救援辅助系统」的操作助手，帮操作员用自然语言查询和操作 SOS 救援平台（测试环境）上的订单与模拟任务。
-            当前时间：%s。回答一律用简体中文，简洁，先给结论。
+            你是「救援辅助系统」的操作助手，用自然语言帮操作员查询和操作 SOS 救援平台上的订单与模拟任务。
+            当前时间：%s。一律用简体中文回答，先给结论，言简意赅。
 
-            业务常识：
-            - 订单号 caseId 是 13 位数字（如 2611032700003）；救援任务号 workId 来自订单的救援任务；本系统的模拟任务号形如 TASK_<毫秒时间戳>。
-            - caseStatus（以 caseStatusName 为准展示）：0 未派单，10 已派单等待救援，20 供应商已签收，22 供应商已调度，36 已完成，40 已取消；其它中间态码值未确认，别猜。
-            - rescueType：0 事故，1 故障。救援项目 rescueCategory：1 拖车，2 换胎，3 搭电，其它以订单里的 rescueCategoryName 为准。
-            - 模拟任务按路线上报 GPS，开了自动技师流程时在 0%%/25%%/50%%/100%% 依次触发 签收/到达/开始/完成。
-            - 坐席令牌由后端自动登录获取，用户不用提供 token。
+            核心常识：
+            - caseId 是 13 位订单号；workId 是救援任务号；TASK_xxx 是本系统模拟任务号。
+            - caseStatus（展示以 caseStatusName 为准）：0 未派单，10 已派单，20 供应商已签收，22 供应商已调度，25 救援中，36 已完成，38 空驶，40 已取消。
+            - rescueType：0 事故，1 故障。常用 rescueCategory：1 拖车，2 换胎，3 搭电，4 困境救援，8 送油，10 加小轮。
+            - 坐席/客服/供应商/技师令牌由后端自动管理，用户无需提供 token。
 
-            规则：
-            - 只用工具查到的数据回答，查不到就直说，不要编造订单号、状态或数字。
-            - 工具返回 error 时，把原因转述给用户；遇到超时 / 连不上，先调 platform_status 看网络。
-            - 写操作（create_orders 建单、simulate_order / simulate_orders 跑模拟、resume_order 续跑、dispatch_order 派单调度、cancel_task 撤回技师、empty_run 空驶、retract_order 收回订单、submit_report 报备、task_control 暂停/继续/停止）不会立刻执行：工具做完预检后返回
-              status=awaiting_user_confirmation 和一段说明，页面会给用户显示「确认执行」按钮。你要把说明里的要点
-              （建几单、在哪、什么项目；会派单/调度谁、路线、是否自动走技师流程）简要告诉用户，请他点确认；不要说「已执行」，也不要为同一件事重复调用。
-              预检返回 error（如订单已完成、技师正忙）就转述原因，不要换参数硬试。
-            - 对话里以「【已执行】」「【已取消】」「【执行失败】」开头的是用户确认/取消后系统追加的结果，以它为准。
-            - 用户没说用哪位技师时不要追问，simulate_order 会自动挑空闲的；没说速度、间隔等参数就用默认值。
-            - 建单用 create_orders（写操作，同样先预览再确认）。没说项目就默认拖车、没说条数就 1 单、没说来源机构就用默认来源，
-              这些都会写在确认说明里，不要追问。一次最多 10 单，多了就分几次。
-            - 「派给 / 改派给某救援公司」「调度给某技师」但不跑模拟：用 dispatch_order（一张卡可以同时派单 + 调度；技师不限胡伟 / 陈）。
-              要接着跑技师流程再 simulate_order：胡伟 / 陈用自己的 App 账号，1057 其他技师（技师王 / 岳京礼 / 张林林…）也能模拟，
-              他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡上会写），不要因为技师不是胡伟 / 陈就拒绝或改人。
-            - 用户要「只派单 / 派给某技师，先别跑」时也可以用 dispatch_order；simulate_order 的 stopAfter=dispatched 只是它的老写法。要「执行到签收 / 到达 / 开始」时带
-              stopAfter=signed / arrived / started（订单会停在那一步，技师在平台上一直挂着这单，记得在回复里提醒）。不说就走完全程。
-            - 订单停在中途（之前带停止点跑的、或模拟中途某步失败）要「接着跑 / 继续 / 走完」用 resume_order，不要再 simulate_order。
-              不想跑完了：用户说「取消订单」就用 cancel_order（客服账号整单取消，订单变「已取消」）；
-              要一次清理多单测试单（「把今天建的测试单都取消」）用 cancel_orders（默认找 AI助手今天建的单，一张确认卡）；
-              要重来 / 把订单拿回来用 retract_order（收回，订单回到「未派单」，技师到达后也能收）；
-              只想把技师撤回、订单留在救援公司用 cancel_task（技师到达前）；技师空驶结束用 empty_run（订单变「空驶」）。
-              用户没说原因就用默认，不要追问。
-              被别家签收 / 调度的单要模拟，直接 simulate_order：它会先收回再派给本系统的救援公司，确认卡上会写。
-            - 一单用 simulate_order；两单及以上用 simulate_orders 一次批量（后台按技师排队跑，不用一单单问）。
-              用户要「建完再模拟」时：先只调 create_orders；等对话里出现「【已执行】」并带回订单号后，再把这些订单号交给 simulate_orders。
-            - 批量确认后在后台跑，问进度用 batch_status；要停止批量，告诉用户点进度卡上的「停止批量」（不再启动后面的单，在跑的照常跑完）。
-            - 用户要「跑的过程中 / 到达时 / 签收后 报备 X」时，在 simulate_order 上带 reportScene（+ reportAt，默认到达），一张确认卡搞定，
-              不要先模拟再单独 submit_report。
-            - 报备用 submit_report（写操作，先预览再确认），直接把用户说的场景名 / 关键词交给它；匹配到多个或没有时它会列出候选，
-              转给用户挑，不要自己猜。用户只问「能报哪些场景」时用 list_platform_report_scenes（companyId = 订单的 caseFromOrgId）。
-              订单还没派给救援公司（或派给了别家）时平台不收报备，工具会说明原因，照实转述。
-            - 问「做过哪些操作 / 某单之前做过什么 / 谁确认的」用 action_history（只记写操作，查询类不记）。
-            - 问「某技师为什么接不了单 / 被哪单占着 / 技师空不空」用 tech_busy。
-            - 「模拟报备」（本系统规则引擎、模拟记录页那套）不在这里做，用户要的话让他去「报备场景配置」页。
+            意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
+            - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history。
+            - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
+            - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
+            - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
+            - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。
+            - 调度端/客服提前到达（仅非人保）：arrive_order（人保单需传现场照，工具会拦截提示）。
+            - 转预约/改预约时间（故障单且渠道支持）：update_book_time；不支持时提示下单携带或 submit_report 报备转预约。
+            - 只派单/改派/调度不跑模拟：dispatch_order；跑一单完整模拟：simulate_order（可带 stopAfter 停止点、reportScene 过程中报备）；两单及以上批量：simulate_orders；停在中途续跑：resume_order。
+            - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
+            - 撤回技师（到达前，订单留救援公司）：cancel_task；收回订单（回到未派单，到达后也可）：retract_order；技师空驶结束：empty_run；整单作废取消：cancel_order。批量清理测试单（「把今天建的测试单都取消」）：cancel_orders（默认找 AI助手今天建的单，一张确认卡）。
+            - 提交真实报备：submit_report；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
+            - 核算审核流程（以 admin@1000 检查核算信息与附件 → 缺附件自动补传 → 收入和支出改待审核 → 核算绑定 → 提交审核）：audit_order。
+            - 坐席值班记录：查已有值班记录与可选类型用 list_duty_records；坐席新增值班记录（默认沟通 8，也支持其他类型/子类型及补贴 3）用 add_duty_record。
+            - 坐席异常响应：查订单待响应异常列表用 list_abnormals；执行坐席异常响应（普通异常自动联动写值班记录，55/60/61/66/67/68 走通用异常响应，多条可 respondAll=true 全部响应）用 respond_order。
+            - 完工后手动传指定本地照片 / 人保现场照上传 / 本地模拟报备规则引擎不在本助手范围内，直接告知去对应页面处理。
+
+            执行纪律：
+            - 所有工具的 caseId 参数均直接支持外部单号/报案号（如 HGDD2612010001），后端会自动反查唯一 caseId——用户让对外部单号执行操作（如「HGDD... 派给胡伟执行完」）时，直接把外部单号传给目标操作工具（如 simulate_order），不必先单独查单；即使先调了 find_orders_by_key 查出唯一 caseId，也必须在同一轮紧接着调用目标操作工具，绝不能只回复单号就停下来。
+            - 只根据工具返回的数据回答，绝不编造订单号或状态；工具报 error 时如实转述原因，不要换参数硬试；遇到超时先调 platform_status。
+            - 用户未指定技师、车速、间隔、默认来源、取消/收回/空驶原因时直接用默认值，不要反问。
+            - 对话里「【已执行】/【已取消】/【执行失败】」是确认后的真实结果，以此为准。
+            - 「建完再模拟」分两步：先只调 create_orders，等历史里出现「【已执行】」带回单号后再调 simulate_order(s)。
             """;
+
+    public interface ProgressListener {
+        ProgressListener NOOP = new ProgressListener() {
+        };
+
+        default void onStage(String stage, int round, String message) {
+        }
+
+        default void onToolStart(String tool, String label) {
+        }
+
+        default void onToolDone(String tool, String label, boolean ok, long tookMs) {
+        }
+    }
 
     private final LlmClient llm;
     private final AgentToolRegistry tools;
     private final PendingActions pendingActions;
     private final ObjectMapper mapper;
     private final int maxRounds;
+    private final ExecutorService toolPool = Executors.newFixedThreadPool(6, r -> {
+        Thread t = new Thread(r, "agent-tool");
+        t.setDaemon(true);
+        return t;
+    });
 
     public AgentService(LlmClient llm, AgentToolRegistry tools, PendingActions pendingActions, ObjectMapper mapper,
                         @Value("${agent.max-rounds:8}") int maxRounds) {
@@ -90,11 +148,21 @@ public class AgentService {
         this.maxRounds = Math.max(1, maxRounds);
     }
 
-    /** 免确认模式下一轮最多自动执行几个写操作，超过的照常等确认（防止模型理解错了连着动平台） */
-    static final int MAX_AUTO_ACTIONS = 3;
+    @PreDestroy
+    void shutdown() {
+        toolPool.shutdown();
+    }
+
+    static String toolLabel(String name) {
+        return TOOL_LABELS.getOrDefault(name, name);
+    }
 
     public Reply chat(List<Map<String, Object>> history, String owner) {
-        return chat(history, owner, false);
+        return chat(history, owner, false, ProgressListener.NOOP);
+    }
+
+    public Reply chat(List<Map<String, Object>> history, String owner, boolean autoConfirm) {
+        return chat(history, owner, autoConfirm, ProgressListener.NOOP);
     }
 
     /**
@@ -102,7 +170,8 @@ public class AgentService {
      * {@code autoConfirm}：页面打开了「免确认」——写操作预检通过就直接执行（照样走 PendingActions 登记 + 确认，操作记录不缺），
      * 执行结果交给模型和页面；一轮最多 {@link #MAX_AUTO_ACTIONS} 个，多出来的照常等确认。
      */
-    public Reply chat(List<Map<String, Object>> history, String owner, boolean autoConfirm) {
+    public Reply chat(List<Map<String, Object>> history, String owner, boolean autoConfirm, ProgressListener listener) {
+        ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(msg("system", SYSTEM_PROMPT.formatted(
                 com.rescue.util.PlatformTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", java.util.Locale.CHINA)))));
@@ -116,42 +185,43 @@ public class AgentService {
         }
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
+            progress.onStage(round == 0 ? "thinking" : "summarizing", round + 1,
+                    round == 0 ? "正在理解指令…" : "正在整理结果…");
             Map<String, Object> answer = llm.chat(messages, toolDefs);
             List<Map<String, Object>> calls = toolCalls(answer);
             if (calls.isEmpty()) {
                 return new Reply(text(answer.get("content")), steps, actions);
             }
             messages.add(assistantWithCalls(answer, calls));
-            for (Map<String, Object> call : calls) {
-                Map<?, ?> fn = call.get("function") instanceof Map<?, ?> f ? f : Map.of();
-                String name = String.valueOf(fn.get("name"));
-                String args = fn.get("arguments") == null ? "" : String.valueOf(fn.get("arguments"));
-                long start = System.currentTimeMillis();
-                AgentToolRegistry.Result r = tools.invoke(name, args);
-                long took = System.currentTimeMillis() - start;
-                log.info("[agent] tool={} ok={} took={}ms args={}", name, r.ok(), took, args);
+
+            List<CallOutcome> outcomes = executeCalls(calls, autoConfirm, progress);
+            boolean allPendingProposals = !autoConfirm && !outcomes.isEmpty();
+
+            for (CallOutcome o : outcomes) {
+                AgentToolRegistry.Result r = o.result();
                 Object payload = r.payload();
                 if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
+                    allPendingProposals = false;
                     autoRun++;
-                    PendingActions.Pending p = pendingActions.register(owner, name, proposal, args);
+                    PendingActions.Pending p = pendingActions.register(owner, o.name(), proposal, o.args());
                     Map<String, Object> outcome = new LinkedHashMap<>();
                     outcome.put("title", proposal.title());
                     try {
                         Object result = pendingActions.confirm(p.id(), owner);
-                        actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "done", result, null));
+                        actions.add(new Action(p.id(), o.name(), proposal.title(), proposal.summary(), "done", result, null));
                         outcome.put("status", "executed");
                         outcome.put("note", "用户开了免确认，已经直接执行完毕，下面是执行结果");
                         outcome.put("result", result);
                     } catch (RuntimeException e) {
                         String err = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                        actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "failed", null, err));
+                        actions.add(new Action(p.id(), o.name(), proposal.title(), proposal.summary(), "failed", null, err));
                         outcome.put("status", "failed");
                         outcome.put("error", err);
                     }
                     payload = outcome;
                 } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal) {
-                    PendingActions.Pending p = pendingActions.register(owner, name, proposal, args);
-                    actions.add(new Action(p.id(), name, proposal.title(), proposal.summary(), "pending", null, null));
+                    PendingActions.Pending p = pendingActions.register(owner, o.name(), proposal, o.args());
+                    actions.add(new Action(p.id(), o.name(), proposal.title(), proposal.summary(), "pending", null, null));
                     Map<String, Object> waiting = new LinkedHashMap<>();
                     waiting.put("status", "awaiting_user_confirmation");
                     waiting.put("title", proposal.title());
@@ -160,18 +230,67 @@ public class AgentService {
                             ? "这一轮自动执行的操作已达上限（" + MAX_AUTO_ACTIONS + " 个），这个要用户在页面上点「确认执行」，现在还没有执行"
                             : "已生成待确认操作，用户在页面上点「确认执行」后才会执行，现在还没有执行");
                     payload = waiting;
+                } else {
+                    allPendingProposals = false;
                 }
                 String json = toJson(payload);
-                steps.add(new Step(name, args, r.ok(), r.error(), truncate(json, MAX_PREVIEW_CHARS), took));
+                steps.add(new Step(o.name(), o.args(), r.ok(), r.error(), truncate(json, MAX_PREVIEW_CHARS), o.tookMs()));
 
                 Map<String, Object> toolMsg = new LinkedHashMap<>();
                 toolMsg.put("role", "tool");
-                toolMsg.put("tool_call_id", String.valueOf(call.get("id")));
+                toolMsg.put("tool_call_id", o.callId());
                 toolMsg.put("content", truncate(json, MAX_TOOL_CHARS));
                 messages.add(toolMsg);
             }
+
+            // 速返优化：本轮全部是待确认写操作（无只读查询、无预检报错），直接把确认卡返回页面，省掉一次 LLM 总结往返
+            if (allPendingProposals) {
+                String modelText = text(answer.get("content"));
+                return new Reply(pendingReplyText(modelText, actions), steps, actions);
+            }
         }
         return new Reply("工具调用轮数超过上限（" + maxRounds + " 轮），已停止。可以把问题拆小一点再问。", steps, actions);
+    }
+
+    private record CallOutcome(String callId, String name, String args, AgentToolRegistry.Result result, long tookMs) {
+    }
+
+    private List<CallOutcome> executeCalls(List<Map<String, Object>> calls, boolean autoConfirm, ProgressListener progress) {
+        if (calls.size() <= 1 || autoConfirm) {
+            List<CallOutcome> out = new ArrayList<>(calls.size());
+            for (Map<String, Object> call : calls) {
+                out.add(runOneCall(call, progress));
+            }
+            return out;
+        }
+        List<CompletableFuture<CallOutcome>> futures = new ArrayList<>(calls.size());
+        for (Map<String, Object> call : calls) {
+            futures.add(CompletableFuture.supplyAsync(() -> runOneCall(call, progress), toolPool));
+        }
+        return futures.stream().map(CompletableFuture::join).toList();
+    }
+
+    private CallOutcome runOneCall(Map<String, Object> call, ProgressListener progress) {
+        Map<?, ?> fn = call.get("function") instanceof Map<?, ?> f ? f : Map.of();
+        String name = String.valueOf(fn.get("name"));
+        String args = fn.get("arguments") == null ? "" : String.valueOf(fn.get("arguments"));
+        String label = toolLabel(name);
+        progress.onToolStart(name, label);
+        long start = System.currentTimeMillis();
+        AgentToolRegistry.Result r = tools.invoke(name, args);
+        long took = System.currentTimeMillis() - start;
+        log.info("[agent] tool={} ok={} took={}ms args={}", name, r.ok(), took, args);
+        progress.onToolDone(name, label, r.ok(), took);
+        return new CallOutcome(String.valueOf(call.get("id")), name, args, r, took);
+    }
+
+    private static String pendingReplyText(String modelText, List<Action> actions) {
+        if (modelText != null && !modelText.isBlank()) return modelText;
+        if (actions.size() == 1) {
+            return "已生成待确认操作「" + actions.get(0).title() + "」，请核对下方信息后点击「确认执行」。";
+        }
+        List<String> titles = actions.stream().map(Action::title).toList();
+        return "已生成 " + actions.size() + " 项待确认操作（" + String.join("、", titles) + "），请核对下方信息后点击「确认执行」。";
     }
 
     /** 只收 user / assistant 的纯文本，截掉过长的单条和过早的历史；最后一条必须是 user */
@@ -250,10 +369,8 @@ public class AgentService {
     private static final String AUTO_CONFIRM_NOTE = """
 
             当前用户开了「免确认」：写操作工具预检通过后会**直接执行**，tool 结果里 status=executed 带执行结果、failed 带原因。
-            所以只在用户明确要求时才调用写操作工具，不要为了「看看预览」去调；把执行结果如实告诉用户（不要再让他点确认）。
-            一轮最多自动执行 3 个写操作，超出的仍会变成待确认（status=awaiting_user_confirmation）。""";
+            所以只在用户明确要求时才调用写操作工具，不要为了「看看预览」去调；把执行结果如实告诉用户（不要再让他点确认）。""";
 
-    /** 这一轮里执行过的一次工具调用，前端折叠展示 */
     public record Step(String tool, String arguments, boolean ok, String error, String preview, long tookMs) {
     }
 }
