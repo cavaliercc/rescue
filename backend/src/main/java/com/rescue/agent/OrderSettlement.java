@@ -492,11 +492,27 @@ public class OrderSettlement {
     /** 最近结束的后台结算：caseId → 结果一句话（内存里，最多留 200 条） */
     private final Map<String, String> recentOutcome = new ConcurrentHashMap<>();
 
-    /** 这单后台结算的情况：还在等 / 刚结束的结果；都没有返回 null */
+    /** 这单后台结算的情况：还在等 / 结束的结果（内存里没有就查操作记录，重启后也在）；都没有返回 null */
     public String settleStatus(String caseId) {
         String w = waitingState(caseId);
         if (w != null) return "后台等：" + w;
-        return recentOutcome.get(caseId);
+        String mem = recentOutcome.get(caseId);
+        if (mem != null) return mem;
+        for (ActionLog.Background b : actionLog.background(null, caseId, null, 5)) {
+            if (!"settle_order".equals(b.tool())) continue;
+            String outcome = outcomeLabel(b.status()) + "：" + b.text();
+            remember(caseId, outcome);
+            return outcome;
+        }
+        return null;
+    }
+
+    static String outcomeLabel(String status) {
+        return switch (status) {
+            case "done" -> "完成";
+            case "cancelled" -> "撤销";
+            default -> "失败";
+        };
     }
 
     private void remember(String caseId, String outcome) {
@@ -529,7 +545,7 @@ public class OrderSettlement {
         } else {
             Waiter w = waiting.get(caseId);
             if (w == null) {
-                String last = recentOutcome.get(caseId);
+                String last = settleStatus(caseId);
                 throw new IllegalStateException("订单 " + caseId + " 不在后台排队" + (last == null ? "" : "（已经结束：" + last + "）")
                         + "；现在排着的：" + String.join("、", waiting.keySet()));
             }
@@ -545,7 +561,8 @@ public class OrderSettlement {
             for (String id : plan.targets().keySet()) {
                 Waiter w = waiting.get(id);
                 if (w == null) {
-                    done.add("· " + id + "：已经结束了（" + recentOutcome.getOrDefault(id, "看操作记录") + "），不用撤");
+                    String last = settleStatus(id);
+                    done.add("· " + id + "：已经结束了（" + (last == null ? "看操作记录" : last) + "），不用撤");
                     continue;
                 }
                 w.finish("cancelled", null, "被 " + who + " 撤销，剩下的核算步骤没走");
@@ -617,11 +634,7 @@ public class OrderSettlement {
             waiting.remove(row.caseId(), this);
             if (store != null) store.delete(row.caseId());
             long ms = Duration.between(row.createdAt(), Instant.now()).toMillis();
-            String label = switch (status) {
-                case "done" -> "完成";
-                case "cancelled" -> "撤销";
-                default -> "失败";
-            };
+            String label = outcomeLabel(status);
             log.info("[agent] 核算链 {} 后台{}：{}", row.caseId(), label, error == null ? result : error);
             remember(row.caseId(), label + "：" + (error != null ? error : lastLine(result)));
             PendingActions.Pending p = new PendingActions.Pending(UUID.randomUUID().toString(), row.owner(), "settle_order",

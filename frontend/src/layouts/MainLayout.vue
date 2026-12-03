@@ -139,6 +139,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useExternalTokenStore } from '@/stores/externalToken'
 import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
+import { startAgentNotices, stopAgentNotices } from '@/utils/agentNotices'
 
 const route = useRoute()
 const router = useRouter()
@@ -237,10 +238,12 @@ onMounted(() => {
   window.addEventListener('resize', syncMobile)
   tokenStore.load()
   tokenTimer = window.setInterval(() => tokenStore.load(), 60_000)
+  startAgentNotices(router)
 })
 onUnmounted(() => {
   window.removeEventListener('resize', syncMobile)
   window.clearInterval(tokenTimer)
+  stopAgentNotices()
   document.body.style.overflow = ''
 })
 

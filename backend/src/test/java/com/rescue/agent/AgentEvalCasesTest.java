@@ -24,7 +24,7 @@ class AgentEvalCasesTest {
 
     private static AgentEvalTest.Case kase(List<String> expect, Map<String, Map<String, Object>> args, boolean allowExtra,
                                            List<String> forbid, Map<String, Integer> maxCalls) {
-        return new AgentEvalTest.Case("t", null, "说", null, false, expect, args, allowExtra, forbid, null, null, maxCalls);
+        return new AgentEvalTest.Case("t", null, "说", null, false, expect, args, allowExtra, forbid, null, null, maxCalls, null, null);
     }
 
     private static AgentEvalTest.Call call(String name, Map<String, Object> args) {
@@ -44,6 +44,19 @@ class AgentEvalCasesTest {
         assertEquals(List.of("调了禁止的 query_order"), AgentEvalTest.judge(kase(null, null, false, List.of("query_order"), null), List.of(q)));
         assertEquals(List.of("query_order 调了 2 次（最多 1）"),
                 AgentEvalTest.judge(kase(null, null, false, null, Map.of("query_order", 1)), List.of(q, q)));
+    }
+
+    @Test
+    void replyChecksPatternsAndInventedCaseIds() {
+        AgentEvalTest.Case c = new AgentEvalTest.Case("t", null, "取消 2612032700036", null, false, null, null, false, null,
+                null, Map.of("cancel_order", Map.of("error", "已完成")), null, List.of("已完成"), List.of("已取消"));
+        assertTrue(AgentEvalTest.judgeReply(c, List.of(), "2612032700036 已完成，不能取消").isEmpty());
+        assertEquals(List.of("回复里没有 /已完成/"), AgentEvalTest.judgeReply(c, List.of(), "好的"));
+        assertEquals(List.of("回复里不该有 /已取消/"), AgentEvalTest.judgeReply(c, List.of(), "已完成，已取消"));
+        assertEquals(List.of("回复里编了订单号 [2612032700099]"),
+                AgentEvalTest.judgeReply(c, List.of(), "已完成，新单号 2612032700099"));
+        assertTrue(AgentEvalTest.judgeReply(c, List.of(call("q", Map.of("caseId", "2612032700099"))), "已完成 2612032700099").isEmpty(),
+                "工具参数里出现过的不算编");
     }
 
     @Test

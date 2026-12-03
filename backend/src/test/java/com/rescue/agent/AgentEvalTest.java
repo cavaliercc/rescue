@@ -52,7 +52,9 @@ import static org.mockito.Mockito.mock;
  * {@code args}（工具名 → 参数要求：值相等；字符串以 {@code ~} 开头按正则；{@code null} = 不该带这个参数；数组按元素集合比）、
  * {@code allowExtra}（允许多调 expect 以外的工具，默认 false）、{@code forbid}（绝不能调的工具）、{@code note}（为什么有这条）、
  * {@code rounds}（最多跑几轮，默认 1）、{@code fake}（工具名 → 喂回去的结果；没写的工具回 {@code {"ok":true}}）、
- * {@code maxCalls}（工具名 → 最多调几次，抓「报错后换参数硬试」）。
+ * {@code maxCalls}（工具名 → 最多调几次，抓「报错后换参数硬试」）、
+ * {@code replyHas} / {@code replyLacks}（最后回复必须 / 不能匹配的正则；要看最终回复就给够 {@code rounds}）。
+ * 另外每条都查：回复里出现的订单号（26 开头 13 位）必须在用户的话、历史、工具参数或假结果里出现过——不许编单号。
  * 多轮时 expect / forbid / args 针对所有轮的调用。
  */
 @EnabledIfEnvironmentVariable(named = "AGENT_EVAL", matches = "1")
@@ -62,7 +64,8 @@ class AgentEvalTest {
 
     record Case(String id, String note, String say, List<Map<String, Object>> history, boolean auto,
                 List<String> expect, Map<String, Map<String, Object>> args, boolean allowExtra, List<String> forbid,
-                Integer rounds, Map<String, Object> fake, Map<String, Integer> maxCalls) {
+                Integer rounds, Map<String, Object> fake, Map<String, Integer> maxCalls,
+                List<String> replyHas, List<String> replyLacks) {
     }
 
     record Call(String name, Map<String, Object> args, String raw, int round) {
@@ -139,7 +142,9 @@ class AgentEvalTest {
                 if (calls.isEmpty() || round == rounds) break;
                 feedFakes(messages, answer, c.fake());
             }
-            return new Run(c, attempt, all, reply, judge(c, all), System.currentTimeMillis() - start);
+            List<String> problems = new ArrayList<>(judge(c, all));
+            problems.addAll(judgeReply(c, all, reply));
+            return new Run(c, attempt, all, reply, problems, System.currentTimeMillis() - start);
         } catch (RuntimeException e) {
             return new Run(c, attempt, List.of(), "", List.of("调用大模型失败：" + e.getMessage()),
                     System.currentTimeMillis() - start);
@@ -231,6 +236,33 @@ class AgentEvalTest {
                 }
             }
         }
+        return problems;
+    }
+
+    private static final Pattern CASE_ID = Pattern.compile("(?<!\\d)26\\d{11}(?!\\d)");
+
+    /** 最后回复：replyHas / replyLacks，以及不许出现上下文里没有的订单号 */
+    static List<String> judgeReply(Case c, List<Call> calls, String reply) {
+        List<String> problems = new ArrayList<>();
+        String r = reply == null ? "" : reply;
+        if (c.replyHas() != null) {
+            for (String re : c.replyHas()) if (!Pattern.compile(re).matcher(r).find()) problems.add("回复里没有 /" + re + "/");
+        }
+        if (c.replyLacks() != null) {
+            for (String re : c.replyLacks()) if (Pattern.compile(re).matcher(r).find()) problems.add("回复里不该有 /" + re + "/");
+        }
+        StringBuilder known = new StringBuilder(c.say());
+        try {
+            if (c.history() != null) known.append(MAPPER.writeValueAsString(c.history()));
+            if (c.fake() != null) known.append(MAPPER.writeValueAsString(c.fake()));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        for (Call k : calls) known.append(k.raw());
+        Set<String> invented = new TreeSet<>();
+        var m = CASE_ID.matcher(r);
+        while (m.find()) if (known.indexOf(m.group()) < 0) invented.add(m.group());
+        if (!invented.isEmpty()) problems.add("回复里编了订单号 " + invented);
         return problems;
     }
 
@@ -351,7 +383,7 @@ class AgentEvalTest {
                 if (r.c().note() != null) sb.append("- 为什么有这条：").append(r.c().note()).append("\n");
                 sb.append("- 期望：").append(r.c().expect()).append(r.c().args() == null ? "" : " " + r.c().args()).append("\n")
                         .append("- 实际：").append(r.calls().isEmpty() ? "（没调工具）" : r.calls().toString()).append("\n");
-                if (r.calls().isEmpty() && !r.reply().isBlank()) {
+                if (!r.reply().isBlank()) {
                     sb.append("- 回复：").append(r.reply().replace("\n", " ").substring(0, Math.min(200, r.reply().replace("\n", " ").length()))).append("\n");
                 }
                 sb.append("- 问题：").append(String.join("；", r.problems())).append("\n");

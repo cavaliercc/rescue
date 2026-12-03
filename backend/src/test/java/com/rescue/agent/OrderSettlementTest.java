@@ -516,6 +516,35 @@ class OrderSettlementTest {
     }
 
     @Test
+    void afterARestartTheOutcomeComesFromTheActionLog() {
+        String[] asked = new String[1];
+        settlement.setActionLog(new ActionLog() {
+            @Override
+            public void proposed(PendingActions.Pending p) {
+            }
+
+            @Override
+            public void finished(String id, String status, Object result, String error, long durationMs) {
+            }
+
+            @Override
+            public Map<String, Object> list(String owner, String tool, String status, String keyword, int page, int size) {
+                return Map.of();
+            }
+
+            @Override
+            public List<Background> background(String owner, String caseId, Instant after, int limit) {
+                asked[0] = caseId;
+                return List.of(new Background("x", "bob", "simulate_orders", "批量模拟 BATCH_1 1 单（后台跑完）", "done", "跑完", Instant.now()),
+                        new Background("y", "bob", "settle_order", "核算全流程 " + caseId + "（后台等待后执行）", "failed",
+                                "等了 45 分钟还没就绪", Instant.now()));
+            }
+        });
+        assertEquals("失败：等了 45 分钟还没就绪", settlement.settleStatus(CASE), "内存里没有（重启了）就查操作记录，跳过批量那条");
+        assertEquals(CASE, asked[0]);
+    }
+
+    @Test
     void cancelWaitsForAChainThatIsRunningRightNow() throws Exception {
         costReady = false;
         settlement.run(settlement.plan(CASE, null, null));

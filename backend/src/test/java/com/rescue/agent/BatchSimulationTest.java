@@ -209,6 +209,43 @@ class BatchSimulationTest {
     }
 
     @Test
+    void aFinishedBatchLeavesABackgroundRecordForTheOwner() throws Exception {
+        List<Object[]> logged = new CopyOnWriteArrayList<>();
+        batch.setActionLog(new ActionLog() {
+            @Override
+            public void proposed(PendingActions.Pending p) {
+                logged.add(new Object[]{"proposed", p.owner(), p.tool(), p.proposal().title()});
+            }
+
+            @Override
+            public void finished(String id, String status, Object result, String error, long durationMs) {
+                logged.add(new Object[]{"finished", status, result, error});
+            }
+
+            @Override
+            public Map<String, Object> list(String owner, String tool, String status, String keyword, int page, int size) {
+                return Map.of();
+            }
+        });
+        orders("A", null, "B", null);
+        when(sim.run(eq(new OrderSimulation.Params("A", "hu", null, 60, 30, 5, true, true, 20))))
+                .thenThrow(new IllegalStateException("调度失败"));
+        String id = (String) batch.start(batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true)),
+                "alice").get("batchId");
+        awaitStarted(1);
+        taskStates.put("TASK_B", TaskService.TaskState.completed);
+        awaitFinished(id);
+        for (int i = 0; i < 200 && logged.size() < 2; i++) Thread.sleep(10);
+
+        assertEquals("alice", logged.get(0)[1]);
+        assertEquals("simulate_orders", logged.get(0)[2]);
+        assertTrue(String.valueOf(logged.get(0)[3]).contains(ActionLog.BACKGROUND_MARK), String.valueOf(logged.get(0)[3]));
+        assertEquals("done", logged.get(1)[1], "有成功的就记 done");
+        String text = String.valueOf(logged.get(1)[2]);
+        assertTrue(text.contains("成功 1 单，失败 1 单") && text.contains("调度失败"), text);
+    }
+
+    @Test
     void stoppingSkipsOrdersNotYetStartedButLetsTheRunningOneFinish() throws Exception {
         orders("A", null, "B", null);
         BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
