@@ -36,6 +36,8 @@ class BatchSimulationTest {
         batch = new BatchSimulation(sim, tasks, 5, 10_000);
         when(sim.techOf("hu")).thenReturn(new OrderSimulation.Tech("hu", "101", "胡伟", "t1"));
         when(sim.techOf("chen")).thenReturn(new OrderSimulation.Tech("chen", "102", "陈", "t2"));
+        when(sim.candidates()).thenReturn(List.of(new OrderSimulation.Tech("hu", "101", "胡伟", "t1"),
+                new OrderSimulation.Tech("chen", "102", "陈", "t2")));
         when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of());
         when(tasks.getStatus(anyString())).thenAnswer(inv -> {
             TaskService.TaskStatus st = new TaskService.TaskStatus();
@@ -241,5 +243,33 @@ class BatchSimulationTest {
         awaitStarted(2);
         taskStates.put("TASK_B", TaskService.TaskState.completed);
         awaitFinished(id);
+    }
+
+    @Test
+    void withoutNamedTechniciansEveryIdleTechnicianOfTheCompanyGetsAShare() {
+        OrderSimulation.Tech wang = new OrderSimulation.Tech("19021999000001", "19021999000001", "技师王", null);
+        OrderSimulation.Tech yue = new OrderSimulation.Tech("19021999000002", "19021999000002", "岳京礼", null);
+        when(sim.candidates()).thenReturn(List.of(new OrderSimulation.Tech("hu", "101", "胡伟", "t1"),
+                new OrderSimulation.Tech("chen", "102", "陈", "t2"), wang, yue));
+        when(sim.techOf("19021999000001")).thenReturn(wang);
+        when(sim.techOf("19021999000002")).thenReturn(yue);
+        // 岳京礼在本系统手上有任务：不点名时先不排他
+        when(tasks.activeTaskIds(isNull(), eq("19021999000002"))).thenReturn(List.of("TASK_busy"));
+        orders();
+
+        BatchSimulation.Plan plan = batch.plan(params("A", "B", "C", "D"));
+
+        assertEquals(List.of("hu", "chen", "19021999000001", "hu"), plan.items().stream().map(BatchSimulation.PlannedItem::techKey).toList());
+        assertEquals(List.of("hu", "chen", "19021999000001"), plan.params().techs());
+        assertTrue(plan.summary().contains("技师王 没有 App 账号"), plan.summary());
+        assertTrue(plan.summary().contains("3 位技师并行"), plan.summary());
+    }
+
+    @Test
+    void whenEveryoneIsBusyLocallyTheyAllQueue() {
+        when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of("TASK_busy"));
+        orders();
+        BatchSimulation.Plan plan = batch.plan(params("A", "B"));
+        assertEquals(List.of("hu", "chen"), plan.items().stream().map(BatchSimulation.PlannedItem::techKey).toList());
     }
 }

@@ -295,7 +295,7 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   **技师不限 hu / chen**：`OrderSimulation.candidates()` = hu / chen + `VehicleTasks.bindings()`（1057 绑了车的技师），`tech` 可以是
   key / 姓名（唯一包含也行）/ jisId。没有 App 账号的技师（`Tech.app()==false`，key=jisId）任务走 `KEFU` 通道、由客服账号代点，确认卡会写；
   已调度给非 hu/chen 的单也照此跑。没点名技师、默认那位在平台上被别的单占着时，`RescueAgentTools.swapBusyTech` 自动换一位本地和平台都空着的
-  （路线不重算，确认卡第一条 ⚠ 写明换人）。`resume_order` / `tech_busy` / `simulate_orders(techs)` 同样认这些技师（批量不点名仍只用 hu / chen）。
+  （路线不重算，确认卡第一条 ⚠ 写明换人）。`resume_order` / `tech_busy` / `simulate_orders(techs)` 同样认这些技师；批量不点名时用 1057 所有绑了车、本系统手上没任务的技师（见下）。
   车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
   **平台自动派给别家的单先改派**：2026-11-30 起平台新单约 50 秒后自动派到 1030 三盟。订单还在「已派单」(10) 且 `caseToOrgId`
   不是要派的机构（默认 1057）时 `needAssign=true`，确认卡写「改派：从「三盟（1030）」改派给救援机构 1057」，执行时照样 `agentAssign`
@@ -409,7 +409,8 @@ H5 验证码签收、GPS 上报、到达/开始按 H5 清单自动补拍、完�
   任务状态和进度卡都会显示。
 - **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
   每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
-  两位并行，谁先跑完谁先接。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
+  各位技师并行，谁先跑完谁先接。**不点名技师**时用 `sim.candidates()` 全部（hu / chen + 1057 绑了车的技师，其他人走 KEFU 客服代点），
+  本系统手上有任务的先不排（全都有任务才排他们、排队等），已调度单的派单技师一定在内；确认卡写明哪几位由客服代点。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
   已调度的单（`!needDispatch`）绑派单技师，其余按队列长度轮流分。确认后**立刻返回 `batchId`**，后台跑；同一时间只允许一批。
   一单（含等技师）最长 60 分钟，超时放弃接着排。`GET /api/agent/batches/{id}`（`batch_status` 同源）回每单状态 + 任务进度 / 四个节点；
   `POST /api/agent/batches/{id}/stop` 只是不再启动后面的单，在跑的照常跑完（页面「停止批量」按钮，按钮本身即确认）。

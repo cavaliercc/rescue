@@ -25,7 +25,8 @@ import java.util.function.BooleanSupplier;
 /**
  * 批量模拟：多订单发起页「轮转（多技师）+ 分波次」的服务端版，但按<b>技师各自排队</b>而不是整波等待——
  * 平台规定一位技师同时只能有一个执行中任务，所以每位技师一条队列、一个后台线程：
- * 等技师空闲 → {@link OrderSimulation#run} → 等这单的模拟任务跑完 → 下一单。两位技师并行，谁先跑完谁先接下一单。
+ * 等技师空闲 → {@link OrderSimulation#run} → 等这单的模拟任务跑完 → 下一单。各位技师并行，谁先跑完谁先接下一单。
+ * 不点名技师时用救援公司（1057）所有绑了车的技师：hu / chen 用 App 账号，其他人由客服账号代点（KEFU 通道）。
  * <p>
  * 已调度给某位技师的单只能进他的队列；其余单按队列长度轮流分配。确认后立刻返回批次号，进度走
  * {@link #status}（页面每 5 s 拉一次）。停止只是不再启动后面的单，已经在跑的任务照常跑完（要停用 task_control）。
@@ -104,13 +105,18 @@ public class BatchSimulation {
             Map<String, List<PlannedItem>> byTech = new LinkedHashMap<>();
             for (PlannedItem it : items) byTech.computeIfAbsent(it.techName(), k -> new ArrayList<>()).add(it);
             List<String> lines = new ArrayList<>();
-            lines.add("批量模拟 " + items.size() + " 单，" + byTech.size() + " 位技师各自排队：一单跑完（技师空闲）再启动他的下一单");
+            lines.add("批量模拟 " + items.size() + " 单，" + byTech.size() + " 位技师并行、各自排队：一单跑完（技师空闲）再启动他的下一单");
             for (Map.Entry<String, List<PlannedItem>> e : byTech.entrySet()) {
                 lines.add("· " + e.getKey() + "：");
                 for (int i = 0; i < e.getValue().size(); i++) {
                     PlannedItem it = e.getValue().get(i);
                     lines.add("    " + (i + 1) + ". " + it.caseId() + "（" + it.orderNote() + "）" + (it.bound() ? "，已调度给他" : ""));
                 }
+            }
+            List<String> kefu = items.stream().filter(it -> !OrderSimulation.TECHS.contains(it.techKey()))
+                    .map(PlannedItem::techName).distinct().toList();
+            if (!kefu.isEmpty()) {
+                lines.add("· " + String.join("、", kefu) + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点，GPS 和照片照常");
             }
             lines.add("· 每单：未派单先派单，未调度先调度（救援项目保持原项目），没有目的地随机约 "
                     + params.randomDestKm() + " km 的终点；GPS " + (int) params.speedKmh() + " km/h、每 "
@@ -193,10 +199,6 @@ public class BatchSimulation {
         ids.removeIf(s -> s == null || s.isBlank());
         if (ids.size() < 2) throw new IllegalArgumentException("批量至少 2 单；只有一单用 simulate_order");
         if (ids.size() > MAX_ORDERS) throw new IllegalArgumentException("一批最多 " + MAX_ORDERS + " 单（收到 " + ids.size() + "）");
-        // 不指定只用 hu / chen（App 账号）；也可以点名救援公司里别的技师（姓名 / 编号），他们的步骤由客服代点
-        List<String> techs = p.techs() == null || p.techs().isEmpty() ? OrderSimulation.TECHS
-                : p.techs().stream().map(t -> sim.techOf(t.trim()).key()).distinct().toList();
-
         // 逐单只读预检（不要求技师此刻空闲，批量会排队等）；任何一单不行整批不出确认卡，免得跑一半才发现
         List<String> errors = new ArrayList<>();
         List<OrderSimulation.Plan> checks = new ArrayList<>();
@@ -210,6 +212,11 @@ public class BatchSimulation {
         if (!errors.isEmpty()) {
             throw new IllegalStateException("有 " + errors.size() + " 单不能模拟，去掉后再试：\n" + String.join("\n", errors));
         }
+        // 点名了就用点名的（姓名 / 编号 / hu / chen）；不点名用救援公司所有绑了车的技师（hu / chen 之外的由客服代点）
+        boolean named = p.techs() != null && !p.techs().isEmpty();
+        List<String> techs = named
+                ? p.techs().stream().map(t -> sim.techOf(t.trim()).key()).distinct().toList()
+                : defaultTechs(checks);
 
         // 技师在平台上被这批以外的单占着（本系统可能查不到）：签收必然失败，不分给他
         List<String> warnings = new ArrayList<>();
@@ -276,6 +283,23 @@ public class BatchSimulation {
         }
         return new Plan(new Params(ids, techs, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(), p.randomDestKm(),
                 p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter()), List.copyOf(items), warnings);
+    }
+
+    /**
+     * 不点名时的技师：救援公司里所有能模拟的技师（先 hu / chen，再其他绑了车的），本系统手上有任务的先不排
+     * （全都有任务才排他们，排队等）；已调度单的派单技师一定在内。
+     */
+    private List<String> defaultTechs(List<OrderSimulation.Plan> checks) {
+        List<OrderSimulation.Tech> all = sim.candidates();
+        List<String> out = new ArrayList<>();
+        for (OrderSimulation.Tech t : all) {
+            if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) out.add(t.key());
+        }
+        if (out.isEmpty()) all.forEach(t -> out.add(t.key()));
+        for (OrderSimulation.Plan c : checks) {
+            if (!c.needDispatch() && !out.contains(c.tech().key())) out.add(c.tech().key());
+        }
+        return out;
     }
 
     private static String noteOf(OrderSimulation.Plan c) {

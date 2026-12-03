@@ -480,7 +480,7 @@ public class RescueAgentTools {
                 "description", "要模拟的订单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
         batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string"),
                 "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
-                        + "步骤由客服账号代点）。默认 hu + chen"));
+                        + "步骤由客服账号代点）。不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
         batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
         batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
@@ -490,7 +490,7 @@ public class RescueAgentTools {
         batchProps.put("stopAfter", enumOf("每单走到哪一步就停，取值同 simulate_order；停在中途时每位技师只能分到一单",
                 "dispatched", "signed", "arrived", "started", "completed"));
         list.add(new AgentTool("simulate_orders",
-                "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，两位技师并行；"
+                "批量模拟多单（写操作，需用户确认）：每位技师一条队列，一单跑完再启动他的下一单，各位技师并行；"
                         + "已调度的单只给派单技师，其余轮流分。确认后在后台跑，立刻返回批次号，用 batch_status 看进度。"
                         + "只有一单时用 simulate_order。",
                 schema(batchProps, "caseIds"), true,
