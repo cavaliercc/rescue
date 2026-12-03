@@ -597,6 +597,10 @@ public class OrderSimulation {
             // 停在中途时预计时长按那一步的进度算
             double share = autoFlow ? p.flowShare() : 1.0;
             int minutes = (int) Math.ceil(Math.max(1, Math.ceil(points.size() * share)) * (double) p.intervalSeconds() / 60);
+            // 明说「刚启动、还没跑完」：模型曾把「已启动模拟任务」说成「已启动并跑完全程模拟」（2026-12-03 评测 5/10）
+            done.add("模拟刚启动，现在还在跑，约 " + Math.max(1, minutes) + " 分钟后"
+                    + (autoFlow && p.flowStop() != null ? "走到「" + STOP_LABEL.get(p.flowStop()) + "」" : "跑完")
+                    + "（进度看进度卡或 task_status）");
             return new Result(started.getTaskId(), workId, tech.name(), points.size(),
                     route.km(), minutes, randomDest, autoFlow, photos, done);
         } catch (RuntimeException e) {
