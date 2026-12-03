@@ -1,0 +1,102 @@
+# 外部平台对接（SOS 平台 API、照片上传、自动登录、手动令牌、订单状态码、双令牌）
+
+> 从 CLAUDE.md 拆出（2026-12-03），内容原样保留；CLAUDE.md 里只留要点和索引。
+
+## External API Integration
+
+`ExternalRescueApiService` calls `sos.jsecode.com` using `RestTemplate`. All calls forward the `X-Esb-Token` request header as `esb-token` to the external service. Responses use `retCode`/`retMsg` (not `code`/`msg`), and the single place that decides success is `ExternalRetCode.isSuccess`: **only `0` and `1` are success** (every observed success is `retCode=1` / `Operate Successful!`). Do not go back to "`>= 0` means success" — `retCode=10001` 「任务状态已变更，请刷新列表」 is an *error* that slipped through that rule and made `jisArrive` report success, marking the task `arrived` while the platform had moved on.
+
+`ExternalOrderController` directly uses `RestTemplate` (not `ExternalRescueApiService`) for order query/create endpoints. Network errors (timeout, unreachable) return structured Chinese error messages suggesting `HTTP_PROXY_HOST`/`HTTP_PROXY_PORT` if the external service is unreachable.
+
+`supplierDispatch` carries **`realRescueCategory`（实际救援项目）and the platform overwrites the case's
+救援项目 with it**, so it must always be the case's own `rescueCategory` read back from the order
+(`MultiOrderView.dispatchCategoryOf` falls back to the queried `detail`, `TaskView.resolveRescueCategory` uses
+`orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select is
+the deliberate override: 保持订单原项目 (`sim.dispatchCategory === ''`, the default) keeps each row's own
+project, picking a category means intentionally rewriting it on the platform. Both used to send a fixed value — the batch page sent
+the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently turned 搭电/换胎 cases into 拖车 on dispatch.
+`agentAssign` only sends caseId + rescueOrgId and never touches the project.
+
+**Auto image upload** lives in `CaseFileService`. The required set is **per 救援项目**: `queryCaseInfo` reads
+`caseFromOrgId` **and `rescueCategory`** off `queryOrderByCaseId` (after dispatch that field already holds the
+project actually dispatched, see `realRescueCategory` above) and passes the category to `getRescueSampleImage`
+— measured on 2026-08-26: 拖车 `1` → 7 required (`2,202,4,101,108,102,3`), 换胎 `2` → 6 (`…,104,105,…`),
+搭电 `3` → 8 (`…,501,10301,10302,502,…`). `companyId=2200` and `rescueResult=36` are still fixed in the URL.
+A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
+For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
+
+The manual `POST /api/external/caseFile/autoUpload` (单任务模拟's 自动上传照片 button) still uses the old `caseFile/uploadImage` all-at-once path.
+
+**救援中分步上传**（`uploadPhotos=true` + 自动技师流程，`CaseFileService.uploadStepPhotosAsync`）follows the technician App
+(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep` — step 2 = 到场照 (现场照/人车合影/行驶证), step 3…N =
+施救/完工照 (背车上下车/门头照/确认书, 搭电照…). jisSign → step 1, jisArrive → step 2, jisStart → steps ≥3, and
+`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done** (App: 拍完才能点开始/救援完成).
+If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
+Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
+(`gpsType=gcj02`), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
+Progress is exposed as `photoMessage` in task status (in memory only). Verified 2026-10-29 on 2610292700008 (拖车, 3+4 photos,
+ended 36 已完成); uploading step-2 photos at 供应商已调度 did not change the case status. Note the test platform returns the
+image pixel-identical — no watermark is actually drawn, so `photo/` assets keep their original watermark.
+
+`ExternalAuthController` (`/api/external/auth/*`) is a **server-side auto-login proxy** so the frontend rarely needs to hand-enter a token:
+- `POST /login` runs the external 3-step operator login (fetchVerifyCode → getPublicKey → `v2/login` with the password SM2-encrypted by `Sm2Util.encryptC1C3C2`) and caches the result per `loginName` for `token-ttl-minutes` (default 60). `POST /refresh` (or `forceRefresh=true`) forces a re-login. Verify code is fixed (`1234` in test).
+- `getCachedToken()` / `getCachedToken(true)` expose the cached operator token to other beans. `ExternalOrderController` calls it for order query/create and retries once with a forced refresh if the external call rejects the token — so `X-Esb-Token` is auto-supplied when the client omits it.
+- `POST /app-login?tech=hu|chen` performs the technician **App** login (single POST to `/api/auth/v2/appLogin`); its passwords in config are already SM2 ciphertext and are forwarded verbatim (no re-encryption, not cached). **Each technician must send their own `appUUID`/`deviceToken`** (`app-uuid-2`/`device-token-2` for the second one): the platform keeps one App session per device, so logging two technicians in from the same device identity silently invalidates the first one's token and every later jis* call answers `[-999] 无效的token凭证`. Adding a third technician means adding a third uuid/device-token pair too.
+- All external calls retry transient failures (timeout/unreachable **and** truncated large-response extraction errors) up to `MAX_RETRIES` with linear backoff; HTTP 4xx/5xx are not retried.
+
+**手动令牌**（自动登录用不了时）：顶栏「令牌」按钮 → `components/layout/TokenSettingsDialog.vue`，贴一个从平台网页
+F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken()` 的所有调用方）和 `supplier`
+（报备账号，`getSupplierToken()`，只用于 `problemReport/record/add`）。**填了就优先用、完全不走自动登录**——
+`getCachedToken(true)` 也回手动令牌（被拒的可能是前端带来的旧头令牌），`/login` `/refresh` 直接回它并带 `manual:true`；
+清除才恢复自动登录。`ExternalCaller` 遇 401 且在用手动令牌时**不重试**，标 `rejectedAt` 并提示去顶栏换，
+顶栏每 60 s 拉一次状态，被拒就变红。`/manual-token/verify` 拿令牌调一次 `oms/getDictItemList` 判断平台认不认。
+令牌存在 `app_setting` 表（`ManualTokenService` 启动时 `CREATE TABLE IF NOT EXISTS`，老库不用手工迁移），重启不丢；
+后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
+`localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
+单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
+⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 前后这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout，
+网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。2026-11-29 实测已恢复（自动登录 + 查单正常）。
+
+Credentials and App-login device params live under `external.rescue.auth.*` / `external.rescue.app-login.*` in `application.yml` (env-overridable, e.g. `EXTERNAL_RESCUE_LOGIN_NAME`, `EXTERNAL_RESCUE_APP_PASSWORD`).
+
+**`TaskController` note**: manually maps raw `Map<String, Object>` body → `TaskStartRequest` setters. When renaming/adding fields in `TaskStartRequest`, update `TaskController` setters too.
+
+## RescueCase Status Codes
+
+`caseStatus` values from the external platform. **Verified** against live data on 2026-08-25 —
+36 orders pulled through `POST /api/external/order/query` plus one case walked to completion:
+
+| caseStatus | caseStatusName |
+|---|---|
+| `0` | 未派单 |
+| `10` | 已派单，等待救援 |
+| `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
+| `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
+| `25` | 救援中（2026-11-29 在订单列表里看到；2026-11-30 实测技师签收 + 到达后就是 25） |
+| `36` | 已完成 |
+| `38` | 空驶（2026-11-29 在订单列表里看到） |
+| `40` | 已取消 |
+
+**Unverified**: the supplier/technician intermediate steps (供应商签收 / 已调度技师 / 技师签收 / 到达 / 开始)
+have their own codes, but none could be observed — no order sat in one of those states at the time, and the
+`rescue_case` table is empty because the inbound callback is unused. An earlier version of this table listed
+`20/30/40/50/60/70` for them; that guess is known wrong for at least `40` (已取消, not 技师已签收) and `70`
+(完成 is `36`), so treat the remaining numbers as unknown and read the real value off an in-flight order
+rather than trusting a remembered one.
+
+What the code actually branches on: `TaskView.vue` and `MultiOrderView.vue` treat `< 10` as "needs
+agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
+sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
+status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
+
+## Two-Token Pattern (Frontend)
+
+`TaskView.vue` manages two separate tokens stored in `localStorage`:
+- **SOS Token** (`X-Sos-Token`): used for querying order details from the external platform
+- **ESB Token** (`X-Esb-Token`): used for technician lifecycle actions (sign/arrive/start/complete) AND GPS location uploads (passed as `esbToken` in task start params, stored in `TaskService`, forwarded to `uploadAppCurPosition`)
+
+These are passed as custom headers and forwarded by the backend to the external SOS API. Note that order query/create no longer strictly require the client's ESB token — `ExternalOrderController` falls back to `ExternalAuthController.getCachedToken()` (see External API Integration) when the header is absent or rejected.
+
+**GPS upload notes**:
+- First point uploads after first `intervalSeconds` delay (not immediately on task start)
+- `uploadAppCurPosition` succeeds without esb-token (`retCode=1`)

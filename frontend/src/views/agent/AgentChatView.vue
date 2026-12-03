@@ -164,6 +164,10 @@ const RUNNING_HINT: Record<string, string> = {
   retract_order: '收回订单中…',
   cancel_order: '整单取消中…',
   task_control: '执行中…',
+  cancel_orders: '逐单取消中…',
+  audit_order: '核算审核中（补照片 / 绑定 / 提交）…',
+  add_duty_record: '提交值班记录…',
+  respond_order: '提交异常响应…',
 }
 
 const ACTION_LABEL: Record<ActionState, string> = {
