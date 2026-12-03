@@ -112,9 +112,12 @@ public class KefuIntervene {
         }
     }
 
+    /** 调度介入要坐席角色（100101）：客服账号没有就换有的管理员账号，都没有就报错（步骤记失败） */
     private String token(boolean refresh) {
-        String t = auth.getCsToken(refresh);
-        if (t == null || t.isBlank()) throw new IllegalStateException("客服账号（" + auth.csLoginName() + "）登录失败，代点不了技师步骤");
+        com.rescue.agent.PlatformAccounts.Pick pick =
+                com.rescue.agent.PlatformAccounts.pickCs(auth, com.rescue.agent.PlatformAccounts.zuoxi("客服介入代点技师步骤"));
+        String t = com.rescue.agent.PlatformAccounts.token(auth, pick.account(), refresh);
+        if (t == null || t.isBlank()) throw new IllegalStateException("账号（" + pick.loginName() + "）登录失败，代点不了技师步骤");
         return t;
     }
 

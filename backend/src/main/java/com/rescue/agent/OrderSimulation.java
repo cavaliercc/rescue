@@ -317,6 +317,11 @@ public class OrderSimulation {
         // 已派单的单属于 caseToOrgId 那家，调度 / 查车都按它；要派 / 改派的按派给的那家
         int ownerOrg = needAssign || toOrg == null ? orgId : toOrg;
         List<String> warnings = new ArrayList<>();
+        if (!tech.app() && !p.dispatchOnly() && p.autoTechnicianFlow()) {
+            // 客服代点四步要坐席角色：客服账号没有就换管理员账号（确认卡提示），都没有在预检就拒
+            PlatformAccounts.Pick kefu = PlatformAccounts.pickCs(auth, PlatformAccounts.zuoxi("客服介入代点技师步骤"));
+            if (kefu.note() != null) warnings.add(kefu.note());
+        }
         if (!needAssign && needDispatch && toOrg != null && toOrg != defaultRescueOrgId) {
             warnings.add("这单已派给「" + str(order.get("caseToOrgName")) + "」（" + toOrg + "），本系统的技师属于 "
                     + defaultRescueOrgId + "，平台可能拒绝调度（未验证）");

@@ -278,6 +278,45 @@ public class ExternalAuthController {
         return null;
     }
 
+    /** AI助手可用的两个后台账号：客服（默认 kefugm@1000）、管理员 / 核算（默认 admin@1000） */
+    public enum Account { CS, ADMIN }
+
+    /** 账号在平台上的角色：{@code modules} = 登录返回的 {@code user.moduleIdList}（平台前端按它控制按钮） */
+    public record AccountRoles(Account account, String loginName, java.util.Set<String> modules, List<String> roleNames) {
+        public String label() {
+            return loginName + (roleNames.isEmpty() ? "" : "（" + String.join("、", roleNames) + "）");
+        }
+    }
+
+    /** 读账号的角色（用缓存的登录结果）；登录失败或响应里没有 moduleIdList 时返回 null = 不知道 */
+    @SuppressWarnings("unchecked")
+    public AccountRoles rolesOf(Account account) {
+        String name = account == Account.CS ? csLoginName : adminLoginName;
+        String own = account == Account.CS ? csPassword : adminPassword;
+        String pwd = own == null || own.isBlank() ? defaultPassword : own;
+        Map<String, Object> login;
+        try {
+            login = cachedLogin(name, pwd, false);
+        } catch (RuntimeException e) {
+            log.warn("读账号 {} 的角色失败: {}", name, e.getMessage());
+            return null;
+        }
+        if (login == null || !(login.get("user") instanceof Map<?, ?> u)) return null;
+        if (!(u.get("moduleIdList") instanceof java.util.Collection<?> mods)) return null;
+        java.util.Set<String> modules = new java.util.LinkedHashSet<>();
+        for (Object m : mods) if (m != null) modules.add(String.valueOf(m).trim());
+        List<String> roles = new java.util.ArrayList<>();
+        if (u.get("roleList") instanceof java.util.Collection<?> rl) {
+            for (Object r : rl) {
+                if (r instanceof Map<?, ?> rm) {
+                    Object n = rm.get("roleName") != null ? rm.get("roleName") : rm.get("name");
+                    if (n != null && !String.valueOf(n).isBlank()) roles.add(String.valueOf(n).trim());
+                }
+            }
+        }
+        return new AccountRoles(account, name, modules, roles);
+    }
+
     /** 管理员/核算账号名（默认 admin@1000） */
     public String adminLoginName() {
         return adminLoginName;

@@ -77,7 +77,7 @@ public class OrderAudit {
                        int photoCount, boolean needUploadPhotos, String workId,
                        boolean needResetStatus, boolean needUnlock, boolean needBind, String boundToName,
                        int isSendRepair, String sendRepairCarDealer, String completedAddrCityCode,
-                       String remark) {
+                       String remark, ExternalAuthController.Account account, String accountNote) {
 
         public String title() {
             return "核算审核提交 " + caseId;
@@ -86,6 +86,7 @@ public class OrderAudit {
         public String summary() {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + caseId + "（" + statusName + "，账号 " + operatorLogin + " / acctId=" + operatorAcctId + "）");
+            if (accountNote != null) lines.add("· 账号：" + accountNote);
             lines.add("· 核算信息：已有数据（收入：" + statusText(incomeStatus, incomeStatusDesc)
                     + (incomeTotalCost == null ? "" : " " + incomeTotalCost + " 元")
                     + "；支出：" + statusText(expenseStatus, expenseStatusDesc)
@@ -120,10 +121,13 @@ public class OrderAudit {
 
     public Plan plan(String caseId, String remarkArg) {
         String id = requireCaseId(caseId);
-        String operatorLogin = auth.adminLoginName();
-        String acctId = auth.getAdminAcctId();
+        // 改状态 / 绑定 / 提交都要核算员角色：默认管理员账号，没有就换客服账号，都没有就拒
+        PlatformAccounts.Pick pick = PlatformAccounts.pick(auth, PlatformAccounts.audit(),
+                ExternalAuthController.Account.ADMIN, ExternalAuthController.Account.CS);
+        String operatorLogin = pick.loginName();
+        String acctId = PlatformAccounts.acctId(auth, pick.account());
         if (acctId == null || acctId.isBlank()) {
-            throw new IllegalStateException("无法获取管理员账号 " + operatorLogin + " 的 acctId（请确认自动登录可用）");
+            throw new IllegalStateException("无法获取账号 " + operatorLogin + " 的 acctId（请确认自动登录可用）");
         }
 
         Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(id), "查订单");
@@ -180,7 +184,7 @@ public class OrderAudit {
                 expenseStatus, expenseDesc, expenseTotal,
                 photoCount, needUpload, workId,
                 needReset, needUnlock, needBind, boundName.isBlank() ? boundAcctId : boundName,
-                isSendRepair, dealer, completedCity, remark);
+                isSendRepair, dealer, completedCity, remark, pick.account(), pick.note());
     }
 
     // ── 执行 ────────────────────────────────────────────────────
@@ -190,7 +194,7 @@ public class OrderAudit {
         try {
             // 1. 附件为空时补传必传照片
             if (plan.needUploadPhotos()) {
-                ApiResponse<String> up = caller.callAsAdmin("补传照片",
+                ApiResponse<String> up = PlatformAccounts.call(caller, plan.account(), "补传照片",
                         token -> ApiResponse.ok(caseFileService.uploadRequiredPhotos(plan.caseId(), plan.workId(), token)));
                 if (up == null || up.getCode() != 200) {
                     throw new IllegalStateException("补传照片失败：" + (up == null ? "无响应" : up.getMsg()));
@@ -208,7 +212,7 @@ public class OrderAudit {
                 resetBody.put("expenseStatus", STATUS_WAIT_AUDIT);
                 resetBody.put("statusReason", -1);
                 resetBody.put("remark", "AI助手审核流程修改为待审核");
-                ApiResponse<Map<String, Object>> resetRes = caller.callAsAdmin("修改核算状态为待审核",
+                ApiResponse<Map<String, Object>> resetRes = PlatformAccounts.call(caller, plan.account(), "修改核算状态为待审核",
                         token -> postJson("/api/oms/recalculate/resetCostStatus", resetBody, token, "修改核算状态"));
                 if (resetRes == null || resetRes.getCode() != 200) {
                     throw new IllegalStateException(resetRes == null ? "修改核算状态无响应" : resetRes.getMsg());
@@ -220,7 +224,7 @@ public class OrderAudit {
 
             // 3. 核算绑定（已被别人绑定时先解绑）
             if (plan.needUnlock()) {
-                ApiResponse<Map<String, Object>> unlockRes = caller.callAsAdmin("核算解绑",
+                ApiResponse<Map<String, Object>> unlockRes = PlatformAccounts.call(caller, plan.account(), "核算解绑",
                         token -> postJson("/api/oms/unlockCase", Map.of("caseId", plan.caseId()), token, "核算解绑"));
                 if (unlockRes == null || unlockRes.getCode() != 200) {
                     throw new IllegalStateException(unlockRes == null ? "核算解绑无响应" : unlockRes.getMsg());
@@ -232,7 +236,7 @@ public class OrderAudit {
                 lockBody.put("caseId", plan.caseId());
                 lockBody.put("acctId", plan.operatorAcctId());
                 lockBody.put("lockMethod", LOCK_METHOD_AUDIT);
-                ApiResponse<Map<String, Object>> lockRes = caller.callAsAdmin("核算绑定",
+                ApiResponse<Map<String, Object>> lockRes = PlatformAccounts.call(caller, plan.account(), "核算绑定",
                         token -> postJson("/api/oms/lockCase", lockBody, token, "核算绑定"));
                 if (lockRes == null || lockRes.getCode() != 200) {
                     throw new IllegalStateException(lockRes == null ? "核算绑定无响应" : lockRes.getMsg());
@@ -253,7 +257,7 @@ public class OrderAudit {
             }
             form.add("executeFlag", "");
 
-            ApiResponse<Map<String, Object>> commitRes = caller.callAsAdmin("提交核算审核",
+            ApiResponse<Map<String, Object>> commitRes = PlatformAccounts.call(caller, plan.account(), "提交核算审核",
                     token -> postMultipart("/api/oms/agentCost/agentCommit", form, token, "提交审核"));
             if (commitRes == null || commitRes.getCode() != 200) {
                 throw new IllegalStateException(commitRes == null ? "提交审核无响应" : commitRes.getMsg());

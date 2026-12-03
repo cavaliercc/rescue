@@ -1,5 +1,6 @@
 package com.rescue.agent;
 
+import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.controller.PreDispatchController;
@@ -80,6 +81,31 @@ public class OrderOperations {
         this.liveImageGapMs = ms;
     }
 
+    /** 读后台账号角色（客服类操作选账号）；单测里可以不给，就照用客服账号 */
+    private ExternalAuthController auth;
+
+    @Autowired(required = false)
+    void setAuth(ExternalAuthController auth) {
+        this.auth = auth;
+    }
+
+    private PlatformAccounts.Pick pickCs(PlatformAccounts.Need need) {
+        return PlatformAccounts.pickCs(auth, need);
+    }
+
+    /** 确认卡上的账号说明：读得到就写账号名，否则写「客服账号」 */
+    static String csText(PlatformAccounts.Pick cs) {
+        return cs == null || cs.note() == null && "客服账号".equals(cs.loginName()) ? "客服账号" : "账号 " + cs.loginName();
+    }
+
+    static void csNote(List<String> lines, PlatformAccounts.Pick cs) {
+        if (cs != null && cs.note() != null) lines.add("· 换账号：" + cs.note());
+    }
+
+    private static ExternalAuthController.Account acct(PlatformAccounts.Pick cs) {
+        return cs == null ? ExternalAuthController.Account.CS : cs.account();
+    }
+
     @Autowired
     public OrderOperations(ExternalOrderController orders,
                            ExternalCaller caller,
@@ -104,7 +130,8 @@ public class OrderOperations {
     public record CategoryPlan(String caseId, String statusName, boolean taskLevel, String workId,
                                Integer oldCategory, String oldCategoryName,
                                int newCategory, String newCategoryName,
-                               String projectUnit, Integer dragFloorNum, Integer wheelGroupNum) {
+                               String projectUnit, Integer dragFloorNum, Integer wheelGroupNum,
+                               PlatformAccounts.Pick cs) {
 
         public String title() {
             return "修改服务项目 " + caseId + " → " + newCategoryName;
@@ -125,7 +152,8 @@ public class OrderOperations {
             } else {
                 lines.add("· 级别：订单级修改（签收中/未调度，无需退回案件，调用 order/updateRescueCategory）");
             }
-            lines.add("· 使用客服账号执行；如平台开启同步，变更后会自动同步上游");
+            lines.add("· 使用 " + csText(cs) + " 执行；如平台开启同步，变更后会自动同步上游");
+            csNote(lines, cs);
             return String.join("\n", lines);
         }
     }
@@ -163,7 +191,7 @@ public class OrderOperations {
 
         if (status == 0 || status == 10 || status == 20) {
             return new CategoryPlan(id, statusName, false, null, oldCat, oldCatName, newCat, newCatName,
-                    null, null, null);
+                    null, null, null, pickCs(PlatformAccounts.zuoxi("修改服务项目")));
         }
         if (status == 22) {
             if (rescueType != null && rescueType == 9) {
@@ -183,7 +211,7 @@ public class OrderOperations {
             Integer wheel = needWheel ? (wheelGroupNum == null ? 1 : wheelGroupNum) : null;
             String unit = (projectUnit == null || projectUnit.isBlank()) ? null : projectUnit.trim();
             return new CategoryPlan(id, statusName, true, task.taskId(), oldCat, oldCatName, newCat, newCatName,
-                    unit, floor, wheel);
+                    unit, floor, wheel, pickCs(PlatformAccounts.zuoxi("修改服务项目")));
         }
         throw new IllegalStateException("订单 " + id + " 当前状态为「" + statusName + "」（" + status
                 + "），仅未派单/已派单/供应商已签收（0/10/20）或技师未签收（22）时支持修改服务项目");
@@ -201,7 +229,7 @@ public class OrderOperations {
             if (plan.wheelGroupNum() != null) body.put("wheelGroupNum", plan.wheelGroupNum());
         }
 
-        ApiResponse<Map<String, Object>> res = postWithCsAutoBind("修改服务项目", path, plan.caseId(), body);
+        ApiResponse<Map<String, Object>> res = postWithCsAutoBind(acct(plan.cs()), "修改服务项目", path, plan.caseId(), body);
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? "修改服务项目无响应" : res.getMsg());
         }
@@ -227,7 +255,14 @@ public class OrderOperations {
 
     public record ArrivePlan(String caseId, String statusName, ArriveMode mode,
                              Integer orgId, String orgName, String workId, String techName, int taskStatus,
-                             String lon, String lat, String address, String handleTime, boolean piccPhoto) {
+                             String lon, String lat, String address, String handleTime, boolean piccPhoto,
+                             PlatformAccounts.Pick cs) {
+
+        public ArrivePlan(String caseId, String statusName, ArriveMode mode,
+                          Integer orgId, String orgName, String workId, String techName, int taskStatus,
+                          String lon, String lat, String address, String handleTime, boolean piccPhoto) {
+            this(caseId, statusName, mode, orgId, orgName, workId, techName, taskStatus, lon, lat, address, handleTime, piccPhoto, null);
+        }
 
         public ArrivePlan(String caseId, String statusName, ArriveMode mode,
                           Integer orgId, String orgName, String workId, String techName, int taskStatus,
@@ -250,7 +285,8 @@ public class OrderOperations {
                 lines.add("· 到达地点：" + address + "（" + lon + ", " + lat + "）");
                 if (!piccPhoto) lines.add("· 非人保单到达后由平台自动回传师傅信息并通知上游；后续师傅在 H5 操作到达不会重复同步");
             } else {
-                lines.add("· 操作方式：客服介入到达（rms/jisArrive，使用客服账号）");
+                lines.add("· 操作方式：客服介入到达（rms/jisArrive，使用" + csText(cs) + "）");
+                csNote(lines, cs);
                 if (piccPhoto) {
                     lines.add("· 到达时间：" + handleTime);
                     lines.add("· 到达地点：" + address + "（" + lon + ", " + lat + "）");
@@ -340,8 +376,9 @@ public class OrderOperations {
             throw new IllegalStateException("订单 " + id + " 缺少救援地点坐标或地址，无法提交"
                     + (picc ? "人保系现场照和到达" : "调度端到达"));
         }
+        PlatformAccounts.Pick cs = mode == ArriveMode.CS ? pickCs(PlatformAccounts.zuoxi("客服介入到达")) : null;
         return new ArrivePlan(id, statusName, mode, orgId, orgName, task.taskId(), task.techName(),
-                task.taskStatus(), lon, lat, fullAddress, handleTime, picc);
+                task.taskStatus(), lon, lat, fullAddress, handleTime, picc, cs);
     }
 
     public Map<String, Object> runArrive(ArrivePlan plan) {
@@ -385,7 +422,7 @@ public class OrderOperations {
                 token -> ApiResponse.ok(caseFiles.uploadLiveImage(plan.caseId(), plan.workId(), token, plan.handleTime()));
         ApiResponse<CaseFileService.LiveSpot> r = plan.mode() == ArriveMode.DISPATCHER
                 ? preDispatch.callAsSupplier(plan.orgId(), "上传现场照", up)
-                : caller.callAsCustomerService("上传现场照", up);
+                : PlatformAccounts.call(caller, acct(plan.cs()), "上传现场照", up);
         if (r == null || r.getCode() != 200) {
             throw new IllegalStateException("人保系现场照上传失败，没有点到达：" + (r == null ? "无响应" : r.getMsg()));
         }
@@ -422,7 +459,7 @@ public class OrderOperations {
                 body.put("rescueRealAddressLat", plan.lat());
                 body.put("rescueRealAddress", plan.address());
             }
-            res = postWithCsAutoBind("客服介入到达", "/api/rms/jisArrive", plan.caseId(), body);
+            res = postWithCsAutoBind(acct(plan.cs()), "客服介入到达", "/api/rms/jisArrive", plan.caseId(), body);
         }
         return res;
     }
@@ -432,7 +469,7 @@ public class OrderOperations {
     // ═══════════════════════════════════════════════════════════════
 
     public record BookTimePlan(String caseId, String statusName, String oldBookTime, String newBookTime,
-                               Integer supplierOrgId, String supplierOrgName) {
+                               Integer supplierOrgId, String supplierOrgName, PlatformAccounts.Pick cs) {
 
         public String title() {
             return "设置预约时间 " + caseId + " → " + newBookTime;
@@ -446,7 +483,8 @@ public class OrderOperations {
             }
             lines.add("· 新预约时间：" + newBookTime);
             lines.add("· 调用 order/updateBookRescueTime（使用"
-                    + (supplierOrgId != null ? "供应商调度账号 " + supplierOrgId : "坐席客服账号") + "）");
+                    + (supplierOrgId != null ? "供应商调度账号 " + supplierOrgId : csText(cs)) + "）");
+            csNote(lines, cs);
             return String.join("\n", lines);
         }
     }
@@ -494,7 +532,8 @@ public class OrderOperations {
             throw new IllegalArgumentException("mode 只能是 cs（坐席客服，默认）或 supplier（供应商调度），收到：" + mode);
         }
         return new BookTimePlan(id, statusName, OrderSimulation.str(order.get("bookRescueTime")),
-                normalized, supplierOrgId, supplierOrgName);
+                normalized, supplierOrgId, supplierOrgName,
+                supplierOrgId == null ? pickCs(PlatformAccounts.zuoxi("转预约")) : null);
     }
 
     public Map<String, Object> runBookTime(BookTimePlan plan) {
@@ -505,7 +544,7 @@ public class OrderOperations {
         ApiResponse<Map<String, Object>> res = plan.supplierOrgId() != null
                 ? preDispatch.callAsSupplier(plan.supplierOrgId(), "修改预约时间",
                 token -> postExternal("/api/order/updateBookRescueTime", body, token, "修改预约时间"))
-                : postWithCsAutoBind("修改预约时间", "/api/order/updateBookRescueTime", plan.caseId(), body);
+                : postWithCsAutoBind(acct(plan.cs()), "修改预约时间", "/api/order/updateBookRescueTime", plan.caseId(), body);
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? "修改预约时间无响应" : res.getMsg());
         }
@@ -612,7 +651,7 @@ public class OrderOperations {
     public record AddressPlan(String caseId, String statusName, AddressTarget target,
                               String oldAddress, String newAddress, String lon, String lat,
                               String provinceCode, String cityCode, String countyCode,
-                              String userName, String userPhone, String vehNo) {
+                              String userName, String userPhone, String vehNo, PlatformAccounts.Pick cs) {
 
         public String title() {
             return (target == AddressTarget.RESCUE ? "修改救援地点 " : "修改拖车目的地 ") + caseId;
@@ -626,8 +665,9 @@ public class OrderOperations {
             lines.add("· 新" + kind + "：" + newAddress);
             lines.add("· 坐标：" + lon + ", " + lat + "（区县编码 " + countyCode + "）");
             lines.add(target == AddressTarget.RESCUE
-                    ? "· 调用 order/updateRescueBaseInfo（客服账号）"
-                    : "· 调用 rms/updateRescueBaseDestAddressForWeb（客服账号）");
+                    ? "· 调用 order/updateRescueBaseInfo（" + csText(cs) + "）"
+                    : "· 调用 rms/updateRescueBaseDestAddressForWeb（" + csText(cs) + "）");
+            csNote(lines, cs);
             return String.join("\n", lines);
         }
     }
@@ -713,7 +753,8 @@ public class OrderOperations {
                 provinceCode, cityCode, adcode,
                 OrderSimulation.str(order.get("userName")),
                 OrderSimulation.str(order.get("userPhone")),
-                OrderSimulation.str(order.get("vehNo")));
+                OrderSimulation.str(order.get("vehNo")),
+                pickCs(PlatformAccounts.address()));
     }
 
     public Map<String, Object> runAddress(AddressPlan plan) {
@@ -740,7 +781,7 @@ public class OrderOperations {
         }
 
         String label = plan.target() == AddressTarget.RESCUE ? "修改救援地点" : "修改拖车目的地";
-        ApiResponse<Map<String, Object>> res = postWithCsAutoBind(label, path, plan.caseId(), body);
+        ApiResponse<Map<String, Object>> res = postWithCsAutoBind(acct(plan.cs()), label, path, plan.caseId(), body);
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? label + "无响应" : res.getMsg());
         }
@@ -842,17 +883,17 @@ public class OrderOperations {
         return null;
     }
 
-    private ApiResponse<Map<String, Object>> postWithCsAutoBind(String label, String path, String caseId,
-                                                                Map<String, Object> body) {
-        ApiResponse<Map<String, Object>> first = caller.callAsCustomerService(label,
+    private ApiResponse<Map<String, Object>> postWithCsAutoBind(ExternalAuthController.Account account, String label, String path,
+                                                                String caseId, Map<String, Object> body) {
+        ApiResponse<Map<String, Object>> first = PlatformAccounts.call(caller, account, label,
                 token -> postExternal(path, body, token, label));
         if (first != null && first.getCode() == 200) return first;
         String msg = first == null ? "" : String.valueOf(first.getMsg());
         if (msg.contains("绑定") || msg.contains("认领")) {
             log.info("[agent] {} 提示未绑定案件 {}，先自动绑定后重试", label, caseId);
-            caller.callAsCustomerService("绑定案件",
+            PlatformAccounts.call(caller, account, "绑定案件",
                     token -> postExternal("/api/cdms/customerService/bindCase", Map.of("caseId", caseId), token, "绑定案件"));
-            return caller.callAsCustomerService(label, token -> postExternal(path, body, token, label));
+            return PlatformAccounts.call(caller, account, label, token -> postExternal(path, body, token, label));
         }
         return first;
     }

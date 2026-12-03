@@ -1,5 +1,6 @@
 package com.rescue.agent;
 
+import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.controller.PreDispatchController;
@@ -41,6 +42,7 @@ class OrderOperationsTest {
     private OrderDispatch dispatch;
     private AmapService amap;
     private OrderOperations ops;
+    private ExternalCaller caller;
     private final List<Object[]> requests = new ArrayList<>();
     private Map<String, Object> nextResponse = Map.of("retCode", 1, "retMsg", "Operate Successful!");
     private boolean simulateUnboundFirstCall = false;
@@ -49,7 +51,7 @@ class OrderOperationsTest {
     @SuppressWarnings({"unchecked", "rawtypes"})
     void setUp() {
         orders = mock(ExternalOrderController.class);
-        ExternalCaller caller = mock(ExternalCaller.class);
+        caller = mock(ExternalCaller.class);
         preDispatch = mock(PreDispatchController.class);
         dispatch = mock(OrderDispatch.class);
         amap = mock(AmapService.class);
@@ -357,6 +359,39 @@ class OrderOperationsTest {
     }
 
     // ── 修改救援地点 / 拖车目的地 ───────────────────────────────
+
+    private ExternalAuthController roles(String csModule, String adminModule) {
+        ExternalAuthController auth = mock(ExternalAuthController.class);
+        when(auth.csLoginName()).thenReturn("kefugm@1000");
+        when(auth.adminLoginName()).thenReturn("admin@1000");
+        when(auth.rolesOf(ExternalAuthController.Account.CS)).thenReturn(new ExternalAuthController.AccountRoles(
+                ExternalAuthController.Account.CS, "kefugm@1000", java.util.Set.of(csModule), List.of("客服岗")));
+        when(auth.rolesOf(ExternalAuthController.Account.ADMIN)).thenReturn(new ExternalAuthController.AccountRoles(
+                ExternalAuthController.Account.ADMIN, "admin@1000", java.util.Set.of(adminModule), List.of("系统管理员")));
+        return auth;
+    }
+
+    @Test
+    void aCustomerServiceAccountWithoutTheRoleHandsTheAddressChangeToTheAdmin() {
+        when(caller.callAsAdmin(anyString(), any())).thenAnswer(inv -> ((ExternalCaller.Attempt<?>) inv.getArgument(1)).run("admin-token"));
+        ops.setAuth(roles("1001", "100108"));   // 客服账号没坐席，管理员是供应商经理
+        order(baseOrder(20, "供应商已签收"));
+
+        OrderOperations.AddressPlan plan = ops.planAddress(CASE, "rescue", "南京市鼓楼区中山北路100号", null, null, null);
+        assertTrue(plan.summary().contains("（账号 admin@1000）"), plan.summary());
+        assertTrue(plan.summary().contains("换账号：默认账号 kefugm@1000（客服岗） 没有修改地址要的"), plan.summary());
+        ops.runAddress(plan);
+        assertEquals("admin-token", requests.get(0)[3]);
+    }
+
+    @Test
+    void seatOnlyOperationsAreRefusedWhenNoAccountIsASeat() {
+        ops.setAuth(roles("1001", "100108"));
+        order(baseOrder(20, "供应商已签收"));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> ops.planCategory(CASE, 1, null, null, null));
+        assertTrue(e.getMessage().contains("坐席（代理商客服）"), e.getMessage());
+        assertTrue(requests.isEmpty());
+    }
 
     @Test
     @SuppressWarnings("unchecked")

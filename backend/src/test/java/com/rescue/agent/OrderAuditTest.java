@@ -38,6 +38,7 @@ class OrderAuditTest {
     private ExternalAuthController auth;
     private CaseFileService caseFileService;
     private OrderAudit audit;
+    private ExternalCaller caller;
 
     private final List<Object[]> writes = new ArrayList<>();
     private Map<String, Object> costResp;
@@ -47,7 +48,7 @@ class OrderAuditTest {
     @SuppressWarnings({"unchecked", "rawtypes"})
     void setUp() {
         orders = mock(ExternalOrderController.class);
-        ExternalCaller caller = mock(ExternalCaller.class);
+        caller = mock(ExternalCaller.class);
         auth = mock(ExternalAuthController.class);
         caseFileService = mock(CaseFileService.class);
         RestTemplate http = mock(RestTemplate.class);
@@ -185,6 +186,47 @@ class OrderAuditTest {
         assertEquals("https://sos.example/api/oms/unlockCase", writes.get(1)[0]);
         assertEquals("https://sos.example/api/oms/lockCase", writes.get(2)[0]);
         assertEquals("https://sos.example/api/oms/agentCost/agentCommit", writes.get(3)[0]);
+    }
+
+    private static ExternalAuthController.AccountRoles roles(ExternalAuthController.Account a, String name,
+                                                            String role, String... modules) {
+        return new ExternalAuthController.AccountRoles(a, name, java.util.Set.of(modules), List.of(role));
+    }
+
+    @Test
+    void anAdminWithoutTheAuditorRoleHandsTheWholeWriteSideToTheAccountThatHasIt() {
+        when(auth.rolesOf(ExternalAuthController.Account.ADMIN))
+                .thenReturn(roles(ExternalAuthController.Account.ADMIN, "admin@1000", "系统管理员", "100102"));
+        when(auth.rolesOf(ExternalAuthController.Account.CS))
+                .thenReturn(roles(ExternalAuthController.Account.CS, "kefugm@1000", "客服岗", "100101", "100111"));
+        when(auth.csLoginName()).thenReturn("kefugm@1000");
+        when(auth.getCsAcctId()).thenReturn("20002");
+        when(caller.callAsCustomerService(anyString(), any()))
+                .thenAnswer(inv -> ((ExternalCaller.Attempt<?>) inv.getArgument(1)).run("cs-token"));
+        when(caseFileService.uploadRequiredPhotos(CASE, "W88", "cs-token")).thenReturn("成功上传 7 / 7 张必传照片");
+
+        OrderAudit.Plan plan = audit.plan(CASE, null);
+        assertEquals(ExternalAuthController.Account.CS, plan.account());
+        assertTrue(plan.summary().contains("改用 kefugm@1000（客服岗）"), plan.summary());
+        assertTrue(plan.summary().contains("admin@1000（系统管理员） 没有核算审核要的"), plan.summary());
+
+        audit.run(plan);
+        assertEquals(3, writes.size());
+        for (Object[] w : writes) assertEquals("cs-token", w[2], String.valueOf(w[0]));
+        assertEquals("20002", ((Map<?, ?>) writes.get(1)[1]).get("acctId"));
+    }
+
+    @Test
+    void noConfiguredAccountWithTheAuditorRoleIsRefusedBeforeAnyCard() {
+        when(auth.rolesOf(ExternalAuthController.Account.ADMIN))
+                .thenReturn(roles(ExternalAuthController.Account.ADMIN, "admin@1000", "系统管理员", "100102"));
+        when(auth.rolesOf(ExternalAuthController.Account.CS))
+                .thenReturn(roles(ExternalAuthController.Account.CS, "kefugm@1000", "客服岗", "100101"));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> audit.plan(CASE, null));
+        assertTrue(e.getMessage().contains("代理商核算员"), e.getMessage());
+        assertTrue(e.getMessage().contains("admin@1000（系统管理员） 没有；kefugm@1000（客服岗） 没有"), e.getMessage());
+        assertTrue(writes.isEmpty());
     }
 
     @Test

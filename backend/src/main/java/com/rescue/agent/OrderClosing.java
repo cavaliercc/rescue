@@ -1,5 +1,6 @@
 package com.rescue.agent;
 
+import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.dto.ApiResponse;
@@ -62,6 +63,13 @@ public class OrderClosing {
     private final RestTemplate http;
     private final TaskService taskService;
     private final String baseUrl;
+    /** 读后台账号角色（取消订单选账号）；单测里可以不给，就照用客服账号 */
+    private ExternalAuthController auth;
+
+    @Autowired(required = false)
+    void setAuth(ExternalAuthController auth) {
+        this.auth = auth;
+    }
 
     @Autowired
     public OrderClosing(ExternalOrderController orders, ExternalCaller caller, RestTemplate http, TaskService taskService,
@@ -85,7 +93,13 @@ public class OrderClosing {
 
     /** workId / techName 在收回 / 取消一张还没派技师的单时为 null；fromOrg 只有收回时用；subReason 只有取消订单时用（可为 null） */
     public record Plan(Kind kind, String caseId, String statusName, String workId, String techName, Option reason,
-                       String remark, List<String> localTasks, String fromOrg, Option subReason) {
+                       String remark, List<String> localTasks, String fromOrg, Option subReason,
+                       PlatformAccounts.Pick cs) {
+
+        public Plan(Kind kind, String caseId, String statusName, String workId, String techName, Option reason,
+                    String remark, List<String> localTasks, String fromOrg, Option subReason) {
+            this(kind, caseId, statusName, workId, techName, reason, remark, localTasks, fromOrg, subReason, null);
+        }
 
         public Plan(Kind kind, String caseId, String statusName, String workId, String techName, Option reason,
                     String remark, List<String> localTasks, String fromOrg) {
@@ -110,7 +124,9 @@ public class OrderClosing {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + caseId + "（平台：" + statusName + "）");
             if (kind == Kind.CANCEL_ORDER) {
-                lines.add("· 用客服账号在平台上整单取消，订单变成「已取消」，这单就结束了，不能再派单 / 模拟");
+                lines.add("· 用 " + (cs == null || cs.unchecked() && cs.note() == null ? "客服账号" : "账号 " + cs.loginName())
+                        + " 在平台上整单取消，订单变成「已取消」，这单就结束了，不能再派单 / 模拟");
+                if (cs != null && cs.note() != null) lines.add("· 换账号：" + cs.note());
                 lines.add(workId == null ? "· 还没派技师" : "· 当前救援任务 " + workId + "（技师 " + techName + "）随订单一起结束，技师放出来");
                 lines.add("· 取消原因：" + reason.label() + (subReason == null ? "" : " / " + subReason.label()) + "；备注：" + remark);
                 lines.add("· 只想重来（订单回到未派单）用收回订单，不用取消");
@@ -159,8 +175,10 @@ public class OrderClosing {
             Option sub = subs.isEmpty() ? null : pick(subs, subReason,
                     why.key() == DEFAULT_CANCEL_REASON ? DEFAULT_CANCEL_SUB_REASON : subs.get(0).key(), "「" + why.label() + "」的子原因");
             String note = remark == null || remark.isBlank() ? "【AI助手】测试单取消" : remark.trim();
+            // 坐席取消（agentStaffCancel）要坐席角色：客服账号没有就换管理员账号，都没有就拒
+            PlatformAccounts.Pick cs = PlatformAccounts.pickCs(auth, PlatformAccounts.zuoxi("取消订单"));
             return new Plan(kind, id, statusName, task == null ? null : task.workId(), task == null ? null : task.techName(),
-                    why, note, taskService.activeTaskIds(id, null), null, sub);
+                    why, note, taskService.activeTaskIds(id, null), null, sub, cs);
         }
         if (kind == Kind.RETRACT) {
             if (status < 10) throw new IllegalStateException("订单 " + id + " 还是「" + statusName + "」，没派给任何救援公司，不用收回");
@@ -247,7 +265,7 @@ public class OrderClosing {
             case RETRACT -> "收回订单";
             case CANCEL_ORDER -> "取消订单";
         };
-        postChecked(path, body, label, asCs);
+        postChecked(path, body, label, asCs ? (fresh.cs() == null ? ExternalAuthController.Account.CS : fresh.cs().account()) : null);
         log.info("[agent] {} {} 任务 {}", label, fresh.caseId(), fresh.workId());
 
         List<String> done = new ArrayList<>();
@@ -290,14 +308,15 @@ public class OrderClosing {
         body.put("caseId", caseId);
         body.put("handleReason", DEFAULT_RETRACT_REASON);
         body.put("remark", "【AI助手】从「" + fromOrg + "」收回，改派后模拟");
-        postChecked("/api/rms/retractToAgent", body, "收回订单", false);
+        postChecked("/api/rms/retractToAgent", body, "收回订单", null);
         log.info("[agent] 模拟前收回 {}（原属 {}）", caseId, fromOrg);
     }
 
     // ── 平台调用 ────────────────────────────────────────────────
 
-    private void postChecked(String path, Object body, String label, boolean asCustomerService) {
-        Map<String, Object> resp = asCustomerService ? postAsCs(path, body, label) : post(path, body, label);
+    /** {@code csAccount} 非空 = 用这个后台账号（取消订单），null = 坐席令牌 */
+    private void postChecked(String path, Object body, String label, ExternalAuthController.Account csAccount) {
+        Map<String, Object> resp = csAccount != null ? postAsCs(csAccount, path, body, label) : post(path, body, label);
         Object retCode = resp.get("retCode");
         if (retCode != null && !ExternalRetCode.isSuccess(retCode)) {
             throw new IllegalStateException(label + "被平台拒绝 [" + retCode + "] " + resp.getOrDefault("retMsg", ""));
@@ -349,8 +368,8 @@ public class OrderClosing {
         return null;
     }
 
-    private Map<String, Object> postAsCs(String path, Object body, String label) {
-        ApiResponse<Map<String, Object>> r = caller.callAsCustomerService(label + "失败",
+    private Map<String, Object> postAsCs(ExternalAuthController.Account account, String path, Object body, String label) {
+        ApiResponse<Map<String, Object>> r = PlatformAccounts.call(caller, account, label + "失败",
                 token -> ApiResponse.ok(exchange(HttpMethod.POST, baseUrl + path, body, token)));
         if (r.getCode() != 200 || r.getData() == null) throw new IllegalStateException(r.getMsg());
         return r.getData();

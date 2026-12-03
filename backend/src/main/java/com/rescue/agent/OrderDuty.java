@@ -120,7 +120,9 @@ public class OrderDuty {
                        List<AllowanceEntry> allowanceEntries,
                        Double allowanceTotalCost,
                        String priceLimitTip,
-                       boolean exceedsPriceLimit) {
+                       boolean exceedsPriceLimit,
+                       ExternalAuthController.Account account,
+                       String accountNote) {
 
         public String title() {
             return "新增值班记录 " + caseId + "（" + remarkTypeName + "）";
@@ -132,7 +134,9 @@ public class OrderDuty {
             if (statusName != null && !statusName.isBlank()) head.append("（").append(statusName).append("）");
             if (vehNo != null && !vehNo.isBlank()) head.append("  ").append(vehNo);
             lines.add(head.toString());
-            lines.add("· 操作身份：坐席客服（" + csAccount + "）");
+            lines.add("· 操作身份：" + (account == ExternalAuthController.Account.ADMIN ? "管理员账号" : "坐席客服")
+                    + "（" + csAccount + "）");
+            if (accountNote != null) lines.add("· 换账号：" + accountNote);
             String typeLine = "· 记录类型：" + remarkTypeName + "（" + remarkType + "）";
             if (secondRemarkType != null && !secondRemarkType.isBlank()) {
                 typeLine += " / 子类型：" + (secondRemarkTypeName != null && !secondRemarkTypeName.isBlank()
@@ -202,6 +206,10 @@ public class OrderDuty {
 
         RemarkTypeOption chosenType = resolveRemarkType(params.remarkType(), available);
 
+        // 写值班记录要坐席 / 核算员（或订单完成后的监管员）：默认客服账号，没有就换管理员账号
+        PlatformAccounts.Pick pick = PlatformAccounts.pick(auth, PlatformAccounts.duty(OrderSimulation.statusOf(order)),
+                ExternalAuthController.Account.CS, ExternalAuthController.Account.ADMIN);
+
         String secondKey = null;
         String secondLabel = null;
         if (params.secondRemarkType() != null && !String.valueOf(params.secondRemarkType()).isBlank()) {
@@ -245,7 +253,7 @@ public class OrderDuty {
                 id,
                 vehNo,
                 statusName,
-                auth.csLoginName(),
+                pick.loginName(),
                 chosenType.remarkType(),
                 chosenType.remarkName(),
                 secondKey,
@@ -254,7 +262,9 @@ public class OrderDuty {
                 allowanceEntries,
                 allowanceTotalCost,
                 priceLimitTip,
-                exceedsPriceLimit
+                exceedsPriceLimit,
+                pick.account(),
+                pick.note()
         );
     }
 
@@ -285,7 +295,7 @@ public class OrderDuty {
             }
         }
 
-        ApiResponse<Map<String, Object>> res = caller.callAsCustomerService("坐席新增值班记录",
+        ApiResponse<Map<String, Object>> res = PlatformAccounts.call(caller, plan.account(), "新增值班记录",
                 token -> postMultipart("/api/oms/caseDuty/addCaseDutyInfo", form, token, "新增值班记录"));
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? "新增值班记录无响应" : res.getMsg());
@@ -306,7 +316,7 @@ public class OrderDuty {
             out.put("allowanceTotalCost", trimNumber(plan.allowanceTotalCost()));
         }
         out.put("remark", plan.remark());
-        out.put("done", "✓ 坐席（" + plan.csAccount() + "）已新增「" + plan.remarkTypeName() + "」值班记录：" + plan.remark());
+        out.put("done", "✓ " + plan.csAccount() + " 已新增「" + plan.remarkTypeName() + "」值班记录：" + plan.remark());
         return out;
     }
 

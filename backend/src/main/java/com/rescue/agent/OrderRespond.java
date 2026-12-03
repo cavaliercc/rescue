@@ -132,7 +132,9 @@ public class OrderRespond {
                        String remarkTypeName,
                        String secondRemarkType,
                        String secondRemarkTypeName,
-                       AmapService.Located destLocated) {
+                       AmapService.Located destLocated,
+                       ExternalAuthController.Account account,
+                       String accountNote) {
 
         public String title() {
             if (targets.size() == 1) {
@@ -146,7 +148,9 @@ public class OrderRespond {
             StringBuilder head = new StringBuilder("订单 ").append(caseId);
             if (vehNo != null && !vehNo.isBlank()) head.append("  ").append(vehNo);
             lines.add(head.toString());
-            lines.add("· 操作身份：坐席客服（" + csAccount + "）");
+            lines.add("· 操作身份：" + (account == ExternalAuthController.Account.ADMIN ? "管理员账号" : "坐席客服")
+                    + "（" + csAccount + "）");
+            if (accountNote != null) lines.add("· 换账号：" + accountNote);
             String targetText = targets.stream().map(t -> {
                 String s = t.abnormalDesc() + "（" + t.abnormalType() + "）";
                 if (t.dispatchUserName() != null && !t.dispatchUserName().isBlank()) {
@@ -271,10 +275,14 @@ public class OrderRespond {
             destLocated = amap.geocode(rawDest, qr.cityName());
         }
 
+        // 响应要坐席 / 监管员，普通异常还要能写值班记录：默认客服账号，没有就换管理员账号
+        PlatformAccounts.Pick pick = PlatformAccounts.pick(auth, PlatformAccounts.respond(hasNormal, qr.caseStatus()),
+                ExternalAuthController.Account.CS, ExternalAuthController.Account.ADMIN);
+
         return new Plan(
                 id,
                 qr.vehNo(),
-                auth.csLoginName(),
+                pick.loginName(),
                 targets,
                 remark,
                 processDesc,
@@ -284,7 +292,9 @@ public class OrderRespond {
                 remarkTypeName,
                 secondKey,
                 secondLabel,
-                destLocated
+                destLocated,
+                pick.account(),
+                pick.note()
         );
     }
 
@@ -294,9 +304,9 @@ public class OrderRespond {
         String acctId = null;
         boolean hasNormal = plan.targets().stream().anyMatch(t -> !t.isCommon());
         if (hasNormal) {
-            acctId = auth.getCsAcctId();
+            acctId = PlatformAccounts.acctId(auth, plan.account());
             if (acctId == null || acctId.isBlank()) {
-                throw new IllegalStateException("获取坐席客服账号（" + plan.csAccount() + "）的 acctId 失败，请检查账号登录配置");
+                throw new IllegalStateException("获取账号（" + plan.csAccount() + "）的 acctId 失败，请检查账号登录配置");
             }
         }
 
@@ -334,7 +344,7 @@ public class OrderRespond {
         body.put("handleRemark", handleRemark);
         body.put("processDesc", procDesc);
 
-        ApiResponse<Map<String, Object>> res = caller.callAsCustomerService("响应特殊异常",
+        ApiResponse<Map<String, Object>> res = PlatformAccounts.call(caller, plan.account(), "响应特殊异常",
                 token -> postJson("/api/cdms/commonAbnormal/updateCommonAbnormalInfo", body, token, "响应异常"));
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? "响应异常无响应" : res.getMsg());
@@ -370,7 +380,7 @@ public class OrderRespond {
             }
         }
 
-        ApiResponse<Map<String, Object>> resp = caller.callAsCustomerService("坐席异常响应",
+        ApiResponse<Map<String, Object>> resp = PlatformAccounts.call(caller, plan.account(), "坐席异常响应",
                 token -> postJson("/api/cdms/customerService/addResponse", pa, token, "异常响应"));
         if (resp == null || resp.getCode() != 200) {
             throw new IllegalStateException(resp == null ? "异常响应无响应" : resp.getMsg());
@@ -388,7 +398,7 @@ public class OrderRespond {
             fd.add("roleType", "0");
         }
 
-        ApiResponse<Map<String, Object>> dutyRes = caller.callAsCustomerService("异常响应写值班记录",
+        ApiResponse<Map<String, Object>> dutyRes = PlatformAccounts.call(caller, plan.account(), "异常响应写值班记录",
                 token -> postMultipart("/api/oms/caseDuty/addCaseDutyInfo", fd, token, "写值班记录"));
         if (dutyRes == null || dutyRes.getCode() != 200) {
             throw new IllegalStateException("异常响应已提交，但写入值班记录失败："
@@ -448,7 +458,8 @@ public class OrderRespond {
 
     // ── 平台查询与 HTTP 封装 ───────────────────────────────────────
 
-    private record AbnormalQueryResult(List<AbnormalItem> items, String vehNo, String cityName) {
+    /** caseStatus 取自 caseBaseInfo，取不到为 0（只用来判断监管员能不能写值班记录） */
+    private record AbnormalQueryResult(List<AbnormalItem> items, String vehNo, String cityName, int caseStatus) {
     }
 
     private AbnormalQueryResult queryAbnormalTasks(String caseId) {
@@ -461,9 +472,12 @@ public class OrderRespond {
         Map<String, Object> data = res.getData();
         String vehNo = "";
         String cityName = "";
+        int caseStatus = 0;
         if (data.get("caseBaseInfo") instanceof Map<?, ?> base) {
             vehNo = OrderSimulation.str(base.get("vehNo"));
             cityName = OrderSimulation.str(base.get("rescueCityName"));
+            Integer st = OrderSimulation.intOrNull(base.get("caseStatus"));
+            if (st != null) caseStatus = st;
         }
 
         List<AbnormalItem> items = new ArrayList<>();
@@ -489,7 +503,7 @@ public class OrderRespond {
                 ));
             }
         }
-        return new AbnormalQueryResult(items, vehNo, cityName);
+        return new AbnormalQueryResult(items, vehNo, cityName, caseStatus);
     }
 
     private String queryReminderNo(String recordId) {
