@@ -51,7 +51,37 @@ public class ExternalRescueApiService {
         Map<String, Object> body = new HashMap<>();
         body.put("caseId", caseId);
         body.put("rescueOrgId", rescueOrgId);
-        return post("/api/rms/agentAssign", body, esbToken);
+        try {
+            return post("/api/rms/agentAssign", body, esbToken);
+        } catch (RuntimeException e) {
+            String plain = explainSupplierSystem(e.getMessage(), "派单给救援公司 " + rescueOrgId);
+            if (plain == null) throw e;
+            log.warn("agentAssign caseId={} rescueOrgId={} 对接系统失败，原文: {}", caseId, rescueOrgId, e.getMessage());
+            throw new RuntimeException(plain, e);
+        }
+    }
+
+    private static final java.util.regex.Pattern SUPPLIER_HOST =
+            java.util.regex.Pattern.compile("(?:https?://)?(\\d{1,3}(?:\\.\\d{1,3}){3}(?::\\d+)?|[a-zA-Z0-9-]+(?:\\.[a-zA-Z0-9-]+)+(?::\\d+)?)/");
+    private static final java.util.regex.Pattern HTTP_STATUS =
+            java.util.regex.Pattern.compile("\\b(40[0-9]|50[0-9])\\b");
+
+    /**
+     * 救援公司接了自己的系统（如 2114）时，平台派单要先调对方的接口；对方不通时平台回
+     * 「[-1] 对接供应商系统接口派单失败…106.12.75.33:8099/api/v3/DidiSos/rescueNewCase 404 …」外加一大段原始响应。
+     * 换成一句人话（原文只进日志）；不是这类错误返回 null。
+     */
+    static String explainSupplierSystem(String msg, String action) {
+        int at = msg == null ? -1 : msg.indexOf("对接供应商系统");
+        if (at < 0) return null;
+        String tail = msg.substring(at);
+        java.util.regex.Matcher h = SUPPLIER_HOST.matcher(tail);
+        String host = h.find() ? h.group(1) : null;
+        java.util.regex.Matcher st = HTTP_STATUS.matcher(tail);
+        String status = st.find() ? st.group(1) : null;
+        return action + " 失败：这家公司接的是自己的系统，平台派单时要先调它的接口，对方接口"
+                + (host == null ? "" : " " + host) + (status == null ? "调用失败" : " 返回 " + status)
+                + "，所以派不过去。这是对方系统的问题，换一家救援公司（比如 1057）再派。";
     }
 
     public Map<String, Object> dispatchTechnician(String caseId, DispatchTechnicianRequest req, String esbToken) {
