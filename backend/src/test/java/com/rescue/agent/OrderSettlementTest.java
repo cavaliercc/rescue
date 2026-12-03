@@ -4,13 +4,17 @@ import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.dto.ApiResponse;
+import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,6 +24,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** 假平台按 2026-12-03 在 2612032700021 上实测的状态流转走 */
@@ -39,6 +44,13 @@ class OrderSettlementTest {
     private CostAccounts accounts;
     private OrderSettlement settlement;
     private ExternalOrderController orders;
+    private OrderCostAdjust adjust;
+    private final Map<String, Object> order = new HashMap<>();
+    /** false：核算记录还没生成（平台回 -1 尚未产生核算记录） */
+    private boolean costReady = true;
+    private TaskService tasks;
+    private Runnable scheduled;
+    private final List<String[]> logged = new ArrayList<>();
 
     @BeforeEach
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -59,7 +71,7 @@ class OrderSettlementTest {
         when(accounts.find(1016, CostAccounts.CUSTOMER_HESUAN)).thenReturn(
                 new CostAccounts.Account("hesuan@1016", "x", 1016, "客户", "C1", "客户核算", Set.of("3005")));
 
-        Map<String, Object> order = new HashMap<>(Map.of("caseId", CASE, "caseStatus", 36, "caseStatusName", "已完成",
+        order.putAll(Map.of("caseId", CASE, "caseStatus", 36, "caseStatusName", "已完成",
                 "caseToOrgId", 1057, "caseToOrgName", "123", "caseFromOrgId", 1016));
         when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(order));
 
@@ -68,6 +80,7 @@ class OrderSettlementTest {
             String who = ((HttpEntity<?>) inv.getArgument(2)).getHeaders().getFirst("esb-token");
             String path = url.substring(url.indexOf("/api/") + 4);
             if (path.equals("/oms/commonCost/consoleCostInfo")) {
+                if (!costReady) return ResponseEntity.ok((Map) Map.of("retCode", -1, "retMsg", "订单未同步完成，尚未产生核算记录"));
                 Map<String, Object> d = new HashMap<>();
                 d.put("expenseStatus", expense);
                 d.put("incomeStatus", transientReads-- > 0 ? 1 : income);
@@ -75,6 +88,11 @@ class OrderSettlementTest {
                 d.put("incomeTotalCost", 0.0);
                 d.put("incomeBaseCost", 0.0);
                 return ResponseEntity.ok((Map) Map.of("retCode", 1, "detail", d));
+            }
+            if (path.equals("/oms/getDictItemList")) {
+                return ResponseEntity.ok((Map) Map.of("retCode", 1, "list", List.of(
+                        Map.of("key", "5", "label", "无救援照片"), Map.of("key", "11", "label", "其它"),
+                        Map.of("key", "2", "label", "多次救援"), Map.of("key", "7", "label", "其他"))));
             }
             calls.add(path + "@" + who);
             switch (path) {
@@ -88,6 +106,17 @@ class OrderSettlementTest {
                 case "/oms/insurerCost/insurerConfirm" -> { income = 2; expense = 2; }
                 case "/oms/agentCost/agentAccount" -> expense = 3;
                 case "/oms/insurerCost/insurerPay" -> income = 3;
+                case "/oms/agentCost/agentBack" -> { expense = -1; income = -1; }
+                case "/oms/insurerCost/insurerBack" -> income = 0;
+                case "/oms/rescueOrgCost/rescueOrgNonAccount" -> { expense = 9; income = 9; }
+                case "/oms/agentCost/agentNonAccount" -> {
+                    String type = String.valueOf(((Map<?, ?>) ((HttpEntity<?>) inv.getArgument(2)).getBody()).get("unAccountType"));
+                    switch (type) {
+                        case "1" -> { expense = 9; income = 2; }
+                        case "2" -> { expense = 2; income = 9; }
+                        default -> { expense = 9; income = 9; }
+                    }
+                }
                 case "/oms/lockCase" -> {
                     if (expense == 1 || income == 1) return ResponseEntity.ok((Map) Map.of("retCode", -1, "retMsg", "待提交/待确认不容许绑定操作"));
                 }
@@ -97,6 +126,32 @@ class OrderSettlementTest {
         });
         settlement = new OrderSettlement(orders, caller, auth, accounts, http, "https://sos.example");
         settlement.pauseScale = 0;
+        settlement.pollEvery = Duration.ofSeconds(1);
+        tasks = mock(TaskService.class);
+        when(tasks.activeTaskIds(eq(CASE), any())).thenReturn(List.of());
+        settlement.setTaskService(tasks);
+        TaskScheduler scheduler = mock(TaskScheduler.class);
+        when(scheduler.scheduleWithFixedDelay(any(Runnable.class), any(Instant.class), any(Duration.class))).thenAnswer(inv -> {
+            scheduled = inv.getArgument(0);
+            return mock(java.util.concurrent.ScheduledFuture.class);
+        });
+        settlement.setScheduler(scheduler);
+        settlement.setActionLog(new ActionLog() {
+            @Override
+            public void proposed(PendingActions.Pending p) {
+            }
+
+            @Override
+            public void finished(String id, String status, Object result, String error, long durationMs) {
+                logged.add(new String[]{status, String.valueOf(result), String.valueOf(error)});
+            }
+
+            @Override
+            public Map<String, Object> list(String owner, String tool, String status, String keyword, int page, int size) {
+                return Map.of();
+            }
+        });
+        adjust = new OrderCostAdjust(orders, caller, auth, accounts, settlement);
     }
 
     @Test
@@ -175,5 +230,160 @@ class OrderSettlementTest {
         assertEquals(1, expense);
         assertEquals(1, income);
         assertEquals(1, calls.stream().filter(c -> c.startsWith("/oms/agentCost/agentCommit")).count());
+    }
+
+    // ── 后台等待 ──
+
+    @Test
+    void waitsInTheBackgroundWhileTheOrderIsStillRunning() {
+        order.put("caseStatus", 25);
+        order.put("caseStatusName", "救援中");
+        when(tasks.activeTaskIds(eq(CASE), any())).thenReturn(List.of("TASK_1"));
+
+        OrderSettlement.Plan plan = settlement.plan(CASE, null, null);
+        assertTrue(plan.deferred());
+        assertEquals(List.of(OrderSettlement.Step.values()), plan.steps());
+        assertTrue(plan.summary().contains("TASK_1"), plan.summary());
+        Map<String, Object> out = settlement.run(plan);
+        assertEquals(true, out.get("scheduled"));
+        assertNotNull(scheduled);
+        IllegalStateException dup = assertThrows(IllegalStateException.class, () -> settlement.plan(CASE, null, null));
+        assertTrue(dup.getMessage().contains("已经在后台"), dup.getMessage());
+
+        scheduled.run();                       // 还在跑
+        assertTrue(calls.isEmpty());
+        assertTrue(settlement.costInfo(CASE).get("backgroundSettle").toString().contains("TASK_1"));
+
+        order.put("caseStatus", 36);           // 跑完了，核算记录还没生成
+        order.put("caseStatusName", "已完成");
+        when(tasks.activeTaskIds(eq(CASE), any())).thenReturn(List.of());
+        costReady = false;
+        scheduled.run();
+        assertTrue(calls.isEmpty());
+
+        costReady = true;                      // 生成了 → 走完
+        scheduled.run();
+        assertEquals(3, expense);
+        assertEquals(3, income);
+        assertEquals(1, logged.size());
+        assertEquals("done", logged.get(0)[0]);
+        assertNull(settlement.waitingState(CASE));
+
+        scheduled.run();                       // 已结束，再触发什么也不做
+        assertEquals(1, logged.size());
+    }
+
+    @Test
+    void justCompletedOrderWithoutACostRecordAlsoWaits() {
+        costReady = false;
+        OrderSettlement.Plan plan = settlement.plan(CASE, "submitted", null);
+        assertTrue(plan.deferred());
+        assertEquals(List.of(OrderSettlement.Step.PROVIDER_COMMIT), plan.steps());
+        settlement.run(plan);
+        costReady = true;
+        scheduled.run();
+        assertEquals(0, expense);
+        assertEquals("done", logged.get(0)[0]);
+    }
+
+    @Test
+    void backgroundWaitEndsWhenTheOrderIsCancelledOrTheSimulationStops() {
+        order.put("caseStatus", 25);
+        order.put("caseStatusName", "救援中");
+        when(tasks.activeTaskIds(eq(CASE), any())).thenReturn(List.of("TASK_1"));
+        settlement.run(settlement.plan(CASE, null, null));
+        order.put("caseStatus", 40);
+        scheduled.run();
+        assertEquals("failed", logged.get(0)[0]);
+        assertTrue(logged.get(0)[2].contains("已取消"), logged.get(0)[2]);
+
+        order.put("caseStatus", 25);
+        settlement.run(settlement.plan(CASE, null, null));
+        when(tasks.activeTaskIds(eq(CASE), any())).thenReturn(List.of());
+        settlement.idleGrace = Duration.ZERO;
+        scheduled.run();                       // 刚停：宽限
+        scheduled.run();
+        assertEquals("failed", logged.get(1)[0]);
+        assertTrue(logged.get(1)[2].contains("不在跑"), logged.get(1)[2]);
+        assertTrue(calls.isEmpty());
+    }
+
+    @Test
+    void notRunningAndNotFinishedIsRefusedUpFront() {
+        order.put("caseStatus", 25);
+        order.put("caseStatusName", "救援中");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> settlement.plan(CASE, null, null));
+        assertTrue(e.getMessage().contains("没有在跑的模拟任务"), e.getMessage());
+    }
+
+    // ── 退回 / 不结算 ──
+
+    @Test
+    void platformReturnSendsItBackToTheSupplierAndSettleCanCarryOn() {
+        expense = 0;
+        income = 0;
+        OrderCostAdjust.ReturnPlan plan = adjust.planReturn(CASE, null, "照片", null);
+        assertTrue(plan.byPlatform());
+        assertEquals(5, plan.reason().key());
+        adjust.runReturn(plan);
+        assertEquals(-1, expense);
+        assertTrue(calls.contains("/oms/agentCost/agentBack@plat"), calls.toString());
+
+        settlement.run(settlement.plan(CASE, null, null));
+        assertEquals(3, expense);
+        assertEquals(3, income);
+    }
+
+    @Test
+    void customerReturnOnlyTouchesIncome() {
+        expense = 2;
+        income = 2;
+        OrderCostAdjust.ReturnPlan plan = adjust.planReturn(CASE, null, null, null);
+        assertFalse(plan.byPlatform());
+        assertEquals(11, plan.reason().key());
+        adjust.runReturn(plan);
+        assertEquals(2, expense);
+        assertEquals(0, income);
+        assertTrue(calls.contains("/oms/insurerCost/insurerBack@hesuan@1016"), calls.toString());
+
+        assertEquals(List.of(OrderSettlement.Step.PLATFORM_COMMIT, OrderSettlement.Step.CUSTOMER_CONFIRM,
+                OrderSettlement.Step.PLATFORM_SETTLE, OrderSettlement.Step.CUSTOMER_PAY), settlement.plan(CASE, null, null).steps());
+
+        expense = 3;
+        income = 3;
+        assertThrows(IllegalStateException.class, () -> adjust.planReturn(CASE, null, null, null));
+        assertThrows(IllegalStateException.class, () -> adjust.planReturn(CASE, "platform", null, null));
+        IllegalArgumentException bad = assertThrows(IllegalArgumentException.class, () -> {
+            expense = 0;
+            adjust.planReturn(CASE, null, "不存在的原因", null);
+        });
+        assertTrue(bad.getMessage().contains("可选"), bad.getMessage());
+    }
+
+    @Test
+    void skipPicksTheSupplierBeforeSubmissionAndThePlatformAfter() {
+        OrderCostAdjust.SkipPlan sup = adjust.planSkip(CASE, "expense", null, null);
+        assertTrue(sup.bySupplier());
+        assertTrue(sup.summary().contains("没法只改一边"), sup.summary());
+        adjust.runSkip(sup);
+        assertEquals(9, expense);
+        assertEquals(9, income);
+        assertThrows(IllegalStateException.class, () -> adjust.planSkip(CASE, null, null, null));
+
+        expense = 0;
+        income = 0;
+        OrderCostAdjust.SkipPlan plat = adjust.planSkip(CASE, "只收入", "多次救援", null);
+        assertFalse(plat.bySupplier());
+        assertEquals("income", plat.scope());
+        assertEquals(2, plat.reason().key());
+        adjust.runSkip(plat);
+        assertEquals(2, expense);
+        assertEquals(9, income);
+        // 剩下支出那边照样能结算
+        assertEquals(List.of(OrderSettlement.Step.PLATFORM_SETTLE), settlement.plan(CASE, null, null).steps());
+
+        expense = 1;
+        income = 1;
+        assertThrows(IllegalStateException.class, () -> adjust.planSkip(CASE, null, null, null));
     }
 }

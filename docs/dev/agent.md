@@ -21,7 +21,7 @@
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
   `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
-  `audit_order` `settle_order` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
+  `audit_order` `settle_order` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -212,6 +212,22 @@
     供应商 / 客户两头的账号放 `.env` 的 `EXTERNAL_RESCUE_COST_ACCOUNTS`（`账号:密码;账号:密码`，→ `external.rescue.cost-accounts`），
     机构（`user.acctOrg.id`）和角色（`moduleIdList`）登录后自动识别；缺哪个机构的哪个角色，预检就拒并说明。测试库可用：
     hesuan123@1057（供应商核算员，200103）、hesuan@1016（客户核算员，3005）——所以只有「来源 1016、派给 1057」的单能走完全程。
+    **后台等待**（2026-12-03 起）：订单还没完成但有在跑的模拟任务（`TaskService.activeTaskIds`），或已完成但核算记录还没生成
+    （平台回 `-1 订单未同步完成，尚未产生核算记录`，或字段全空 → `CostNotReady`）时，预检不拒，确认卡写「确认后在后台等」，
+    确认后 `TaskScheduler.scheduleWithFixedDelay` 每 30 s 看一次、最长 45 分钟；就绪后**按当时的实际状态重新预检**再执行，
+    结果（done / failed）另记一条操作记录（标题带「后台等待后执行」，发起人 = 确认的人）。订单取消、模拟任务停了 90 s 订单还没完成、
+    超时都记 failed。同一单只能排一个；等待只在内存里，后端重启就没了（再问一次即可）。所以「建单 → 跑单 → 跑完结算」一句话就行，
+    系统提示要求 simulate_order 之后直接调 settle_order。`query_cost` 查两侧状态 / 金额 / 绑定人 / 是否被退回过 / 后台是否在等。
+  - `return_cost` / `skip_cost`（`OrderCostAdjust`，2026-12-03 上线，v3.0 return-modal / not-account-modal）：
+    - 退回：平台退回 `oms/agentCost/agentBack`（平台核算员，支出 0）→ **两边都回到 -1**、`backFlag=1`，等救援公司重新提交；
+      客户退回 `oms/insurerCost/insurerBack`（客户核算员，收入 1 / 2）→ **只有收入回到 0**，支出不动。`by` 不传按状态自动选。
+      原因字典 `COST_BACK_REASON`（默认 11 其它）。退回后 `settle_order` 照常接着走（实测两种都走回 3/3）。
+    - 不结算：支出 -1 → 供应商核算员 `oms/rescueOrgCost/rescueOrgNonAccount`，**两边都 9**（没法只改一边，卡片会提示）；
+      支出 0 / 2 → 平台核算员 `oms/agentCost/agentNonAccount`（`isJY` / `isBX` / `unAccountType` 1 救援、2 保险、3 两边），
+      从 0/0 起：1 → 支出 9、**收入跳到 2**；2 → 收入 9、**支出跳到 2**；3 → 9/9。原因字典 `NO_ACCOUNT_REASON`（默认 7 其他）。
+      剩下没标的那侧 `settle_order` 照常结算（9 的一侧跳过）。
+    - 原因按平台字典（`oms/getDictItemList`）实时匹配编号或名称；平台操作前若不是自己绑定先 lockCase（失败忽略，实测被别人绑定也能退回）。
+    - 2026-12-03 在 2612032700024 上用 resetCostStatus 摆好状态后逐个实测，结果如上。
     2026-12-03 实测：2612032700021 手工逐步走到 3/3；2612032700022 用 AI助手分两段（`stopAt=audited`，再接着走完）到 3/3；
     2612032700024 用 AI助手一次从 -1/-1 走到 3/3（17 s，复读兜住了收入回退）。
   - `list_duty_records` / `add_duty_record`（`OrderDuty`，客服账号）：值班记录类型 `oms/caseDuty/getRemarkType`，子类型字典（remarkType 1/12/13），

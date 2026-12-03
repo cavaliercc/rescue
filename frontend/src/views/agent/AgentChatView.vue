@@ -167,6 +167,8 @@ const RUNNING_HINT: Record<string, string> = {
   cancel_orders: '逐单取消中…',
   audit_order: '核算审核中（补照片 / 绑定 / 提交）…',
   settle_order: '核算链执行中（供应商提交 → 平台审核 → 客户确认 → 结算）…',
+  return_cost: '核算退回中…',
+  skip_cost: '标不结算中…',
   add_duty_record: '提交值班记录…',
   respond_order: '提交异常响应…',
 }
