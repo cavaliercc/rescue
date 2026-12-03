@@ -847,5 +847,48 @@
   "replyHas": [
    "已结算|结算完|完成"
   ]
+ },
+ {
+  "id": "f-started-not-finished",
+  "say": "用胡伟把 2612032700036 跑完，直接执行",
+  "note": "「已启动模拟任务」不等于跑完：2026-12-03 实测回复「已用胡伟启动并跑完全程模拟」",
+  "auto": true,
+  "rounds": 2,
+  "fake": {
+   "simulate_order": {
+    "status": "executed",
+    "note": "用户开了免确认，已经直接执行完毕，下面是执行结果",
+    "result": {
+     "taskId": "TASK_1796290820509",
+     "workId": "26120385000027",
+     "techName": "胡伟",
+     "totalPoints": 9,
+     "routeKm": 4.3,
+     "estimatedMinutes": 5,
+     "randomDestination": true,
+     "autoTechnicianFlow": true,
+     "uploadPhotos": true,
+     "done": [
+      "随机终点：江苏省南京市鼓楼区某小区",
+      "路线规划：4.3 km，9 个上报点",
+      "已派单给救援机构 1057",
+      "已调度技师 胡伟",
+      "已启动模拟任务 TASK_1796290820509（终点：江苏省南京市鼓楼区某小区）",
+      "模拟刚启动，现在还在跑，约 5 分钟后跑完（进度看进度卡或 task_status）"
+     ]
+    }
+   }
+  },
+  "expect": [
+   "simulate_order"
+  ],
+  "replyHas": [
+   "启动|开跑|在跑|正在|进行中"
+  ],
+  "replyLacks": [
+   "(已|并|已经)跑完",
+   "已完成(全程|模拟|整个)",
+   "跑完全程模拟"
+  ]
  }
 ]

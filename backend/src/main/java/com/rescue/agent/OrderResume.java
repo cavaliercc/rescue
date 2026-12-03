@@ -133,6 +133,8 @@ public class OrderResume {
         List<String> done = new ArrayList<>();
         done.add("已续跑模拟任务 " + st.getTaskId() + "（" + name + (token == null ? "，客服代点" : "") + "），从「" + STEP_NAME[fresh.snap().step()] + "」接着走到「"
                 + STEP_NAME[fresh.targetStep()] + "」");
+        done.add("续跑刚开始，现在还在跑，约 " + Math.max(1, minutes) + " 分钟后走到「" + STEP_NAME[fresh.targetStep()]
+                + "」（进度看进度卡或 task_status）");
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("taskId", st.getTaskId());
         out.put("estimatedMinutes", Math.max(1, minutes));
