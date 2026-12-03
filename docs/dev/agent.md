@@ -222,6 +222,14 @@
       后端起来后 `OrderSettlement.resumeSaved`（`ApplicationReadyEvent`）读回接着等，开始时间沿用原来的（45 分钟照旧算）。
     - **一次只走一单**：所有后台等待共用 `execLock`，`tryLock` 拿不到这一轮直接跳过（不发请求、不占调度线程），免得同一批核算账号并发操作平台。
       已经能走的单 5 s 看一次锁，要等的 30 s 看一次。
+    - **撤销**：`cancel_settle`（单号或 `all=true`，需确认）先拿 `execLock`（= 没有哪一单正在执行，最多等正在走的那单这一轮走完），
+      再把等待器标结束、删库、记一条 `cancelled` 操作记录；已走的步骤不回退。最近结束（完成 / 失败 / 撤销）的结果在内存里留一句（≤200 单），
+      `query_cost` 的 `backgroundSettle` 和 `batch_status` 每单的 `settle` 字段显示它（或「后台等：…」）。
+    - **每一步执行前按实时状态再判断要不要走**（`needed`），不要就记「不用走，跳过」：**空驶单（38）审核提交直接到待结算（2），没有客户确认**
+      （2026-12-03 2612032700033 实测：第一次 agentCommit 支出 0→2、收入读到 2 又回 0，第二次收入 0→2，跳过客户确认，结算到 3/3）。
+    - **自费事故单**（`rescueType=0`、`ownExpenseFlag=1`）：完成后**支出直接是待结算（2），没有收入核算**（`incomeStatus` 为空，不是 9）。
+      为空的一侧按「没有这一侧」处理（`Side.on()`，显示「无」），只走平台结算支出；不需要客户核算员账号。
+      2026-12-03 2612032700031（事故拖车，388 元）实测结算到 3。事故单建单要 `accidentNo`（见 orders.md「多订单发起」）。
     - **批量**：`settle_orders`（≤30 单）逐单走 `plan(…, mayWait=true)`，走不了的列成「⚠ 跳过」，其余全部排进后台；
       `simulate_orders` 加 `settle` / `settleStopAt`：预检时核对每单「派给的救援公司 / 来源客户」的核算账号（`requireAccounts`），
       不能和 `stopAfter`、关掉技师流程同时用；每单跑完（任务 completed 且技师流程走到完成）调 `enqueueAfterSimulation` 排进后台，

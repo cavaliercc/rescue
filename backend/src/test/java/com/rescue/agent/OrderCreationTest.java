@@ -73,6 +73,16 @@ class OrderCreationTest {
     }
 
     @Test
+    void accidentOrdersCarryAnAccidentNumber() {
+        OrderCreation.Plan accident = creation.plan(new OrderCreation.Params("南京", 1, 0, 1, null, null, 15, 10, null));
+        Object no = OrderCreation.body(accident, accident.rows().get(0)).get("accidentNo");
+        assertTrue(String.valueOf(no).matches("C0211\\d{4}20\\d{2}\\d{6}"), String.valueOf(no));
+        OrderCreation.Plan fault = creation.plan(params(1, 3, null));
+        assertFalse(OrderCreation.body(fault, fault.rows().get(0)).containsKey("accidentNo"), "故障单不带");
+        assertEquals(19, OrderMock.randomAccidentNo(new java.util.Random(1), 2026).length(), "C0211 + 4 + 年份 4 + 6");
+    }
+
+    @Test
     void towingOrdersGetADestinationAndTheBodyMatchesTheMultiOrderPage() {
         OrderCreation.Plan plan = creation.plan(params(1, 1, null));
         OrderCreation.Row r = plan.rows().get(0);

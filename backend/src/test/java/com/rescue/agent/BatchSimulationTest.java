@@ -12,6 +12,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -292,6 +293,9 @@ class BatchSimulationTest {
         org.mockito.Mockito.verify(settle).enqueueAfterSimulation(eq("A"), eq("settled"), eq("admin"), anyString());
         org.mockito.Mockito.verify(settle).enqueueAfterSimulation(eq("B"), eq("settled"), eq("admin"), anyString());
         assertTrue(String.valueOf(row(batch.status(id), "A").get("message")).contains("已排上后台结算"), batch.status(id).toString());
+        when(settle.settleStatus("A")).thenReturn("完成：客户核算员结算收入 → 支出 已结算（3），收入 已结算（3）");
+        assertTrue(String.valueOf(row(batch.status(id), "A").get("settle")).startsWith("完成"), batch.status(id).toString());
+        assertNull(row(batch.status(id), "B").get("settle"));
 
         IllegalStateException mid = assertThrows(IllegalStateException.class, () -> batch.plan(new BatchSimulation.Params(
                 List.of("A", "B"), List.of("hu", "chen"), null, 60, 30, 5, true, true, "arrived", "settled")));

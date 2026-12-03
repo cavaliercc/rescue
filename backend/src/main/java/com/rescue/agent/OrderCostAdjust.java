@@ -169,7 +169,9 @@ public class OrderCostAdjust {
         Ctx ctx = ctx(caseId);
         int e = ctx.cost().expense().code();
         int i = ctx.cost().income().code();
-        if (e == 9 && i == 9) throw new IllegalStateException("订单 " + caseId + " 两边已经都是不结算了");
+        if (!ctx.cost().expense().on() && !ctx.cost().income().on()) {
+            throw new IllegalStateException("订单 " + caseId + " 两边都没有要结算的了（" + ctx.now() + "）");
+        }
         boolean supplier;
         if (e == -1) supplier = true;
         else if (e == 0 || e == 2) supplier = false;

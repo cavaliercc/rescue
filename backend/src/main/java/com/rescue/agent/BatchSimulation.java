@@ -520,6 +520,10 @@ public class BatchSimulation {
             row.put("bound", it.bound);
             row.put("state", it.state.name().toLowerCase());
             row.put("message", it.message);
+            if (b.params.settleStopAt() != null && settlement != null) {
+                String settle = settlement.settleStatus(it.caseId);
+                if (settle != null) row.put("settle", settle);
+            }
             if (it.taskId != null) {
                 row.put("taskId", it.taskId);
                 try {

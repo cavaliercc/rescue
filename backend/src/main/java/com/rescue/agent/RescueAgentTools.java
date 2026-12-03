@@ -816,9 +816,27 @@ public class RescueAgentTools {
                                 () -> settlement.runBatch(plan, AgentController.currentUser()));
                     }));
 
+            Map<String, Object> cancelProps = new LinkedHashMap<>();
+            cancelProps.put("caseId", str("要撤销的订单号或外部单号；撤销全部时不填、传 all=true"));
+            cancelProps.put("all", bool("撤销后台排着的全部结算"));
+            list.add(new AgentTool("cancel_settle",
+                    "撤销后台排队的核算（写操作，需用户确认）：settle_order / settle_orders / 批量模拟跑完自动结算排进后台、还没走完的单，"
+                            + "撤销后剩下的步骤不再走（已走的不回退）。用户说「别结算了 / 取消排队的结算」时用这个。",
+                    schema(cancelProps), true,
+                    args -> {
+                        String id = args.get("caseId") == null || String.valueOf(args.get("caseId")).isBlank()
+                                ? null : requireCaseId(args, "caseId");
+                        if (id == null && !boolArg(args, "all", false)) {
+                            throw new IllegalArgumentException("要撤哪一单？给 caseId，或 all=true 撤销全部");
+                        }
+                        OrderSettlement.CancelPlan plan = settlement.planCancel(id);
+                        return new PendingActions.Proposal(plan.title(), plan.summary(),
+                                () -> settlement.runCancel(plan, AgentController.currentUser()));
+                    }));
+
             list.add(new AgentTool("query_cost",
                     "查订单的核算情况：支出 / 收入核算状态（-1 待提交、0 待审核、1 待确认、2 待结算、3 已结算、9 不结算）、金额、"
-                            + "绑定的核算员、是否被退回过、异常说明，以及后台是否在等着走核算（settle_order 排队中）。",
+                            + "绑定的核算员、是否被退回过、异常说明，以及后台结算的情况（还在排队 / 刚结束的结果）。",
                     schema(Map.of("caseId", str("订单号或外部单号")), "caseId"), false,
                     args -> compact(settlement.costInfo(requireCaseId(args, "caseId")))));
         }
