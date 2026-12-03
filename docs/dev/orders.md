@@ -17,6 +17,9 @@ Per row:
    driving distance is within ±15% of target (max 4 tries, keeps the closest; a bearing with no drivable
    route is rotated away; a bearing that stays far off after 4 tries is abandoned for another one, up to 3 bearings).
    The displayed 里程 is the **driving** distance, not straight-line.
+   **事故单**（救援类型 = 事故，`rescueType=0`）：平台必填事故案件号，否则回「事故必填事故案件号，accidentNo」——
+   `bodyOf` 给每单随机一个 `accidentNo`（`utils/mock.ts randomAccidentNo`：`C0211` + 4 位 + 年份 + 6 位，与一体化事故订单页的报案号同格式；
+   AI助手建单走 `OrderMock.randomAccidentNo`，同一算法）。2026-12-03 起，之前事故单在这页和 AI助手里都建不出来。
 3. **车主信息** — `随机车主信息` on (default) gives each row its own random plate/name/phone; the plate prefix comes
    from `utils/mock.ts`'s city table (苏A/浙B/…, fallback 省简称+A) and stays editable. Off = fixed form values.
 

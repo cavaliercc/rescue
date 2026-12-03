@@ -40,6 +40,10 @@ class OrderSettlementTest {
     private boolean commitBoth = false;
     /** true：第一次 agentCommit 之后的那次查询读到瞬时状态 */
     private boolean flickerAfterCommit = false;
+    /** true：空驶单——审核提交直接到待结算（2），不经过客户确认 */
+    private boolean emptyRun = false;
+    /** true：自费事故单——没有收入核算（incomeStatus 为空） */
+    private boolean noIncome = false;
     private final List<String> calls = new ArrayList<>();
     private CostAccounts accounts;
     private OrderSettlement settlement;
@@ -83,7 +87,7 @@ class OrderSettlementTest {
                 if (!costReady) return ResponseEntity.ok((Map) Map.of("retCode", -1, "retMsg", "订单未同步完成，尚未产生核算记录"));
                 Map<String, Object> d = new HashMap<>();
                 d.put("expenseStatus", expense);
-                d.put("incomeStatus", transientReads-- > 0 ? 1 : income);
+                d.put("incomeStatus", noIncome ? null : transientReads-- > 0 ? (emptyRun ? 2 : 1) : income);
                 d.put("expenseTotalCost", 42.09);
                 d.put("incomeTotalCost", 0.0);
                 d.put("incomeBaseCost", 0.0);
@@ -99,7 +103,11 @@ class OrderSettlementTest {
                 case "/oms/rescueOrgCost/rescueOrgCommit" -> { expense = 0; income = 0; }
                 case "/oms/agentCost/agentCommit" -> {
                     if (flickerAfterCommit) { flickerAfterCommit = false; transientReads = 1; }
-                    if (commitBoth) { expense = 1; income = 1; }
+                    if (emptyRun) {
+                        if (expense == 0) { expense = 2; transientReads = 1; }
+                        else if (income == 0) income = 2;
+                    }
+                    else if (commitBoth) { expense = 1; income = 1; }
                     else if (expense == 0) expense = 1;
                     else if (income == 0) income = 1;
                 }
@@ -460,5 +468,92 @@ class OrderSettlementTest {
         other.join();
         scheduled.run();
         assertEquals(3, expense);
+    }
+
+    // ── 撤销 / 结果 ──
+
+    @Test
+    void aQueuedSettlementCanBeCancelled() {
+        SettleWaitStore store = mock(SettleWaitStore.class);
+        settlement.setStore(store);
+        IllegalStateException none = assertThrows(IllegalStateException.class, () -> settlement.planCancel(null));
+        assertTrue(none.getMessage().contains("没有在排队"), none.getMessage());
+
+        costReady = false;
+        settlement.run(settlement.plan(CASE, null, null));
+        OrderSettlement.CancelPlan plan = settlement.planCancel(CASE);
+        assertTrue(plan.summary().contains(CASE), plan.summary());
+        settlement.runCancel(plan, "bob");
+        verify(store).delete(CASE);
+        assertNull(settlement.waitingState(CASE));
+        assertEquals("cancelled", logged.get(0)[0]);
+        assertTrue(logged.get(0)[2].contains("bob"), logged.get(0)[2]);
+        assertTrue(settlement.settleStatus(CASE).startsWith("撤销"), settlement.settleStatus(CASE));
+
+        costReady = true;
+        scheduled.run();                       // 撤了以后再触发：什么都不做
+        assertTrue(calls.isEmpty());
+        assertEquals(1, logged.size());
+
+        IllegalStateException gone = assertThrows(IllegalStateException.class, () -> {
+            costReady = false;
+            settlement.run(settlement.plan(CASE, null, null));
+            settlement.planCancel("2612030000099");
+        });
+        assertTrue(gone.getMessage().contains("不在后台排队"), gone.getMessage());
+        assertEquals(1, settlement.planCancel(null).targets().size());
+    }
+
+    @Test
+    void finishedOutcomeIsKeptForQueryAndBatchStatus() {
+        costReady = false;
+        settlement.run(settlement.plan(CASE, "audited", null));
+        assertTrue(settlement.settleStatus(CASE).startsWith("后台等："), settlement.settleStatus(CASE));
+        costReady = true;
+        scheduled.run();
+        assertTrue(settlement.settleStatus(CASE).startsWith("完成：平台核算员审核提交"), settlement.settleStatus(CASE));
+        assertTrue(String.valueOf(settlement.costInfo(CASE).get("backgroundSettle")).startsWith("完成"));
+    }
+
+    @Test
+    void cancelWaitsForAChainThatIsRunningRightNow() throws Exception {
+        costReady = false;
+        settlement.run(settlement.plan(CASE, null, null));
+        OrderSettlement.CancelPlan plan = settlement.planCancel(CASE);
+        settlement.execLock.lock();            // 模拟：有一单正在走
+        Thread canceller = new Thread(() -> settlement.runCancel(plan, "bob"));
+        canceller.start();
+        Thread.sleep(100);
+        assertEquals(Thread.State.WAITING, canceller.getState());
+        assertNotNull(settlement.waitingState(CASE));
+        settlement.execLock.unlock();
+        canceller.join(2000);
+        assertNull(settlement.waitingState(CASE));
+    }
+
+    @Test
+    void anEmptyRunOrderSkipsCustomerConfirmation() {
+        order.put("caseStatus", 38);
+        order.put("caseStatusName", "空驶");
+        emptyRun = true;
+        Map<String, Object> out = settlement.run(settlement.plan(CASE, null, null));
+        assertEquals(3, expense);
+        assertEquals(3, income);
+        assertTrue(calls.stream().noneMatch(c -> c.startsWith("/oms/insurerCost/insurerConfirm")), calls.toString());
+        assertTrue(out.get("done").toString().contains("客户核算员确认：不用走"), out.toString());
+    }
+
+    @Test
+    void aSelfPaidAccidentHasNoIncomeSideAndOnlyTheExpenseIsSettled() {
+        noIncome = true;
+        expense = 2;                           // 实测：自费事故单完成后支出直接待结算
+        when(accounts.find(1016, CostAccounts.CUSTOMER_HESUAN)).thenReturn(null);   // 用不到客户核算员
+        OrderSettlement.Plan plan = settlement.plan(CASE, null, null);
+        assertEquals(List.of(OrderSettlement.Step.PLATFORM_SETTLE), plan.steps());
+        assertTrue(plan.summary().contains("收入 无"), plan.summary());
+        settlement.run(plan);
+        assertEquals(3, expense);
+        assertEquals("无收入核算（如自费事故单）", settlement.costInfo(CASE).get("income"));
+        assertThrows(IllegalStateException.class, () -> adjust.planSkip(CASE, null, null, null));
     }
 }

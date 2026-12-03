@@ -302,6 +302,9 @@ public class OrderCreation {
         b.put("rescueType", plan.rescueType());
         b.put("rescueCategory", plan.rescueCategory());
         b.put("isDragFloor", 0);
+        if (plan.rescueType() == 0) {
+            b.put("accidentNo", OrderMock.randomAccidentNo(new java.util.Random(), com.rescue.util.PlatformTime.now().getYear()));
+        }
         b.put("userName", r.userName());
         b.put("userPhone", Long.parseLong(r.userPhone()));
         b.put("callInPhone", Long.parseLong(r.userPhone()));

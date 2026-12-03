@@ -119,3 +119,15 @@ export function randomPhone(): string {
   for (let i = 0; i < 9; i++) phone += pick(DIGITS)
   return phone
 }
+
+/**
+ * 随机事故案件号：C0211 + 4 位 + 年份 + 6 位（与一体化事故订单页的报案号同格式；与后端 OrderMock.randomAccidentNo 一致）。
+ * 平台事故单（rescueType=0）建单必填 accidentNo，否则回「事故必填事故案件号」。
+ */
+export function randomAccidentNo(year: number = new Date().getFullYear()): string {
+  let no = 'C0211'
+  for (let i = 0; i < 4; i++) no += pick(DIGITS)
+  no += String(year)
+  for (let i = 0; i < 6; i++) no += pick(DIGITS)
+  return no
+}

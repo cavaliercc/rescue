@@ -718,7 +718,7 @@ import type { CreateOrderRequest, OrderDetail, TaskState } from '@/types/task'
 import { RESCUE_TYPES, RESCUE_CATEGORIES, CATEGORIES_NEED_DEST } from '@/constants/rescue'
 import { reportApi, REPORT_TRIGGERS, type ReportCategory, type ReportScene } from '@/api/report'
 import { reportCfgApi, type PlatformCategoryNode } from '@/api/reportCfg'
-import { platePrefixOf, randomPlate, randomName, randomPhone } from '@/utils/mock'
+import { platePrefixOf, randomPlate, randomName, randomPhone, randomAccidentNo } from '@/utils/mock'
 import { estimateBatchWavesMonteCarlo } from '@/utils/monteCarlo'
 import type { PreDispatchEntry } from '@/api/preDispatch'
 import PreDispatchDialog from '@/components/order/PreDispatchDialog.vue'
@@ -1076,6 +1076,7 @@ function bodyOf(row: PreviewRow): CreateOrderRequest {
     rescueType: form.rescueType,
     rescueCategory: form.rescueCategory,
     isDragFloor: 0,
+    ...(form.rescueType === 0 && { accidentNo: randomAccidentNo() }),
     userName: row.userName,
     userPhone: Number(row.userPhone),
     callInPhone: Number(row.userPhone),

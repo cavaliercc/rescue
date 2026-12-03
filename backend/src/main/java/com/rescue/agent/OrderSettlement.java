@@ -138,8 +138,14 @@ public class OrderSettlement {
             return status == null ? Integer.MIN_VALUE : status;
         }
 
+        /** 这一侧要核算：没有记录（自费事故单没有收入）或不结算（9）都不算 */
+        boolean on() {
+            return status != null && status != 9;
+        }
+
         String text() {
-            return (name == null || name.isBlank() ? "未知" : name) + (status == null ? "" : "（" + status + "）");
+            if (status == null) return "无";
+            return (name == null || name.isBlank() ? "未知" : name) + "（" + status + "）";
         }
     }
 
@@ -290,24 +296,31 @@ public class OrderSettlement {
         int i = cost.income().code();
         for (Side s : List.of(cost.expense(), cost.income())) {
             int c = s.code();
-            if (c != 9 && (c < -1 || c > 3)) {
+            if (s.status() != null && c != 9 && (c < -1 || c > 3)) {
                 throw new IllegalStateException("核算状态「" + s.text() + "」不在正常链路上（申诉等），请到平台处理，或用 audit_order 改回待审核");
             }
         }
-        boolean eOn = e != 9;
-        boolean iOn = i != 9;
-        List<Step> out = new ArrayList<>();
-        if (eOn && e == -1 || iOn && i == -1) out.add(Step.PROVIDER_COMMIT);
-        if (eOn && e <= 0 || iOn && i <= 0) out.add(Step.PLATFORM_COMMIT);
-        if (iOn && i <= 1) out.add(Step.CUSTOMER_CONFIRM);
-        if (eOn && e <= 2) out.add(Step.PLATFORM_SETTLE);
-        if (iOn && i <= 2) out.add(Step.CUSTOMER_PAY);
         List<Step> cut = new ArrayList<>();
         for (Step s : Step.values()) {
-            if (out.contains(s)) cut.add(s);
+            if (needed(s, cost)) cut.add(s);
             if (stopAt.equals(s.stopKey)) break;
         }
         return cut;
+    }
+
+    /** 按当前状态这一步还要不要走（9 不结算的一侧不算）；执行时每步前再判断一次——平台可能自己跳步（空驶单审核后直接到待结算） */
+    static boolean needed(Step s, Cost cost) {
+        int e = cost.expense().code();
+        int i = cost.income().code();
+        boolean eOn = cost.expense().on();
+        boolean iOn = cost.income().on();
+        return switch (s) {
+            case PROVIDER_COMMIT -> eOn && e == -1 || iOn && i == -1;
+            case PLATFORM_COMMIT -> eOn && e <= 0 || iOn && i <= 0;
+            case CUSTOMER_CONFIRM -> iOn && i <= 1;
+            case PLATFORM_SETTLE -> eOn && e <= 2;
+            case CUSTOMER_PAY -> iOn && i <= 2;
+        };
     }
 
     // ── 执行 ────────────────────────────────────────────────────
@@ -321,12 +334,13 @@ public class OrderSettlement {
         try {
             for (Step s : plan.steps()) {
                 final Cost c = readCost(plan.caseId(), pa);
+                if (!needed(s, c)) {
+                    done.add("· " + s.label + "：不用走（现在支出 " + c.expense().text() + "，收入 " + c.income().text() + "），跳过");
+                    log.info("[agent] 核算链 {} {} 跳过：支出 {} 收入 {}", plan.caseId(), s, c.expense().code(), c.income().code());
+                    continue;
+                }
                 switch (s) {
                     case PROVIDER_COMMIT -> {
-                        if (c.expense().code() != -1 && c.income().code() != -1) {
-                            done.add("· 供应商提交：已提交过，跳过");
-                            continue;
-                        }
                         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
                         form.add("caseId", plan.caseId());
                         form.add("attachmentDesc", plan.remark());
@@ -475,6 +489,76 @@ public class OrderSettlement {
         return w == null ? null : w.state;
     }
 
+    /** 最近结束的后台结算：caseId → 结果一句话（内存里，最多留 200 条） */
+    private final Map<String, String> recentOutcome = new ConcurrentHashMap<>();
+
+    /** 这单后台结算的情况：还在等 / 刚结束的结果；都没有返回 null */
+    public String settleStatus(String caseId) {
+        String w = waitingState(caseId);
+        if (w != null) return "后台等：" + w;
+        return recentOutcome.get(caseId);
+    }
+
+    private void remember(String caseId, String outcome) {
+        if (recentOutcome.size() >= 200) recentOutcome.keySet().stream().findFirst().ifPresent(recentOutcome::remove);
+        recentOutcome.put(caseId, outcome);
+    }
+
+    // ── 撤销 ────────────────────────────────────────────────────
+
+    public record CancelPlan(Map<String, String> targets) {
+        public String title() {
+            return targets.size() == 1 ? "撤销后台结算 " + targets.keySet().iterator().next() : "撤销后台结算 " + targets.size() + " 单";
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("撤销后台排队的核算（还没走的步骤都不走了，已经走完的步骤不会回退）：");
+            targets.forEach((id, st) -> lines.add("· " + id + "：" + st));
+            lines.add("· 正在执行的那一单会等它这一轮走完再撤（那时它可能已经结束，就不用撤了）");
+            return String.join("\n", lines);
+        }
+    }
+
+    /** caseId 为空 = 全部 */
+    public CancelPlan planCancel(String caseId) {
+        if (waiting.isEmpty()) throw new IllegalStateException("后台没有在排队的结算");
+        Map<String, String> targets = new LinkedHashMap<>();
+        if (caseId == null || caseId.isBlank()) {
+            waiting.forEach((id, w) -> targets.put(id, w.state));
+        } else {
+            Waiter w = waiting.get(caseId);
+            if (w == null) {
+                String last = recentOutcome.get(caseId);
+                throw new IllegalStateException("订单 " + caseId + " 不在后台排队" + (last == null ? "" : "（已经结束：" + last + "）")
+                        + "；现在排着的：" + String.join("、", waiting.keySet()));
+            }
+            targets.put(caseId, w.state);
+        }
+        return new CancelPlan(targets);
+    }
+
+    public Map<String, Object> runCancel(CancelPlan plan, String who) {
+        List<String> done = new ArrayList<>();
+        execLock.lock(); // 拿到锁 = 没有哪一单正在执行
+        try {
+            for (String id : plan.targets().keySet()) {
+                Waiter w = waiting.get(id);
+                if (w == null) {
+                    done.add("· " + id + "：已经结束了（" + recentOutcome.getOrDefault(id, "看操作记录") + "），不用撤");
+                    continue;
+                }
+                w.finish("cancelled", null, "被 " + who + " 撤销，剩下的核算步骤没走");
+                done.add("✓ " + id + "：已撤销");
+            }
+        } finally {
+            execLock.unlock();
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("done", done);
+        return out;
+    }
+
     /** 后台一次只走一单的核算（同一批账号并发操作平台容易互相打架）；拿不到锁这一轮就跳过，不发请求 */
     final java.util.concurrent.locks.ReentrantLock execLock = new java.util.concurrent.locks.ReentrantLock();
 
@@ -526,15 +610,20 @@ public class OrderSettlement {
             }
         }
 
-        private void finish(String status, Object result, String error) {
+        void finish(String status, Object result, String error) {
             finished = true;
             ScheduledFuture<?> f = future;
             if (f != null) f.cancel(false);
             waiting.remove(row.caseId(), this);
             if (store != null) store.delete(row.caseId());
             long ms = Duration.between(row.createdAt(), Instant.now()).toMillis();
-            log.info("[agent] 核算链 {} 后台{}：{}", row.caseId(), "done".equals(status) ? "完成" : "失败",
-                    error == null ? result : error);
+            String label = switch (status) {
+                case "done" -> "完成";
+                case "cancelled" -> "撤销";
+                default -> "失败";
+            };
+            log.info("[agent] 核算链 {} 后台{}：{}", row.caseId(), label, error == null ? result : error);
+            remember(row.caseId(), label + "：" + (error != null ? error : lastLine(result)));
             PendingActions.Pending p = new PendingActions.Pending(UUID.randomUUID().toString(), row.owner(), "settle_order",
                     new PendingActions.Proposal("核算全流程 " + row.caseId() + "（后台等待后执行）",
                             row.summary() == null ? "" : row.summary(), () -> null),
@@ -542,6 +631,14 @@ public class OrderSettlement {
             actionLog.proposed(p);
             actionLog.finished(p.id(), status, result, error, ms);
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String lastLine(Object result) {
+        if (result instanceof Map<?, ?> m && m.get("done") instanceof List<?> l && !l.isEmpty()) {
+            return String.valueOf(l.get(l.size() - 1)).replaceFirst("^✓ ", "");
+        }
+        return String.valueOf(result);
     }
 
     /** null = 可以走了；否则是还在等什么。订单取消 / 模拟任务停了订单又没完成 → 抛异常结束等待 */
@@ -654,8 +751,8 @@ public class OrderSettlement {
         out.put("caseStatusName", order.get("caseStatusName"));
         out.put("supplierOrg", order.get("caseToOrgId"));
         out.put("customerOrg", order.get("caseFromOrgId"));
-        String w = waitingState(caseId);
-        if (w != null) out.put("backgroundSettle", "后台在等着走核算：" + w);
+        String w = settleStatus(caseId);
+        if (w != null) out.put("backgroundSettle", w);
         ApiResponse<Map<String, Object>> r = PlatformAccounts.call(caller, ExternalAuthController.Account.ADMIN, "查询核算信息",
                 t -> postJson("/api/oms/commonCost/consoleCostInfo", Map.of("caseId", caseId), t, "查询核算信息"));
         if (r == null || r.getCode() != 200 || !(r.getData().get("detail") instanceof Map<?, ?> raw)) {
@@ -667,8 +764,10 @@ public class OrderSettlement {
             out.put("cost", "核算记录还没生成");
             return out;
         }
-        out.put("expense", name(d, "expense") + "（" + d.get("expenseStatus") + "）" + d.get("expenseTotalCost") + " 元");
-        out.put("income", name(d, "income") + "（" + d.get("incomeStatus") + "）" + d.get("incomeTotalCost") + " 元");
+        out.put("expense", d.get("expenseStatus") == null ? "无支出核算"
+                : name(d, "expense") + "（" + d.get("expenseStatus") + "）" + d.get("expenseTotalCost") + " 元");
+        out.put("income", d.get("incomeStatus") == null ? "无收入核算（如自费事故单）"
+                : name(d, "income") + "（" + d.get("incomeStatus") + "）" + d.get("incomeTotalCost") + " 元");
         out.put("profit", d.get("profit"));
         out.put("boundTo", d.get("costRealName"));
         Object back = d.get("backFlag");
@@ -693,9 +792,7 @@ public class OrderSettlement {
     }
 
     private static boolean needsCommit(Cost c) {
-        int e = c.expense().code();
-        int i = c.income().code();
-        return e != 9 && e <= 0 || i != 9 && i <= 0;
+        return needed(Step.PLATFORM_COMMIT, c);
     }
 
     private MultiValueMap<String, Object> commitForm(Plan plan, Cost c) {
