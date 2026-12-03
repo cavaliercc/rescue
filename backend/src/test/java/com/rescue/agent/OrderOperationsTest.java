@@ -315,11 +315,26 @@ class OrderOperationsTest {
         Map<String, Object> body = (Map<String, Object>) requests.get(0)[2];
         assertEquals(future + ":00", body.get("bookRescueTime"));
 
-        // 显式指定 supplier 时走供应商调度账号
+        // 显式指定 supplier 时走供应商调度账号（客户开了「供应商转预约」）
         requests.clear();
+        nextResponse = Map.of("retCode", 1, "orderGroup", Map.of("supplierBookedEnable", 1));
         OrderOperations.BookTimePlan supPlan = ops.planBookTime(CASE, future, "supplier");
+        assertEquals("https://sos.example/api/oms/company/business/abnormalCfg/1069", requests.get(requests.size() - 1)[1]);
+        nextResponse = Map.of("retCode", 1);
+        requests.clear();
         ops.runBookTime(supPlan);
         assertEquals("sup-token", requests.get(0)[3]);
+
+        // 客户没开 / 没配「供应商转预约」：预检就拦，提示改用坐席
+        nextResponse = Map.of("retCode", 1, "orderGroup", Map.of("supplierBookedEnable", 0));
+        IllegalStateException off = assertThrows(IllegalStateException.class, () -> ops.planBookTime(CASE, future, "supplier"));
+        assertTrue(off.getMessage().contains("供应商转预约") && off.getMessage().contains("mode=cs"), off.getMessage());
+        nextResponse = Map.of("retCode", 1, "pacifyGroup", Map.of());
+        assertThrows(IllegalStateException.class, () -> ops.planBookTime(CASE, future, "supplier"), "没配 orderGroup 也算没开");
+        // 读不到配置不拦
+        nextResponse = Map.of("retCode", -1, "retMsg", "无权限");
+        ops.planBookTime(CASE, future, "supplier");
+        nextResponse = Map.of("retCode", 1);
 
         // 渠道不支持变更预约时拦截
         Map<String, Object> unsupported = baseOrder(20, "供应商已签收");

@@ -526,6 +526,13 @@ public class OrderOperations {
             if (toOrgId == null || !preDispatch.hasAccount(toOrgId)) {
                 throw new IllegalStateException("订单 " + id + " 未配置所属救援公司的调度账号，请改用坐席模式（mode=cs）转预约");
             }
+            Integer fromOrgId = OrderSimulation.intOrNull(order.get("caseFromOrgId"));
+            if (fromOrgId != null && Boolean.FALSE.equals(supplierBookedEnabled(fromOrgId))) {
+                String from = OrderSimulation.str(order.get("caseFromOrgName"));
+                throw new IllegalStateException("订单 " + id + " 的客户「" + (from.isBlank() ? "" : from) + "（" + fromOrgId
+                        + "）」没开「供应商转预约」（平台 保险异常设置 → 订单 → 供应商转预约），供应商调度账号转预约平台会回"
+                        + "「您没有转预约的操作权限」；请改用坐席客服（mode=cs，默认），或先请平台管理员打开这个开关");
+            }
             supplierOrgId = toOrgId;
             supplierOrgName = OrderSimulation.str(order.get("caseToOrgName"));
         } else if (!"cs".equals(m) && !"auto".equals(m) && !m.isEmpty()) {
@@ -534,6 +541,25 @@ public class OrderOperations {
         return new BookTimePlan(id, statusName, OrderSimulation.str(order.get("bookRescueTime")),
                 normalized, supplierOrgId, supplierOrgName,
                 supplierOrgId == null ? pickCs(PlatformAccounts.zuoxi("转预约")) : null);
+    }
+
+    /**
+     * 客户的「供应商转预约」开关（{@code GET /api/oms/company/business/abnormalCfg/{客户}} 的 {@code orderGroup.supplierBookedEnable}，
+     * 平台 保险异常设置 页）。没开时供应商调度账号转预约平台回 [99]「您没有转预约的操作权限」（2026-12-01 实测 2612012700021，
+     * 客户 4098 没配 → 连续 3 次失败，坐席账号成功）。读成功：开 = true，0 或没配 = false；读失败 = null（不拦，交给平台）。
+     */
+    Boolean supplierBookedEnabled(int customerOrgId) {
+        try {
+            ApiResponse<Map<String, Object>> res = caller.call("读客户异常配置",
+                    token -> getExternal("/api/oms/company/business/abnormalCfg/" + customerOrgId, token, "读客户异常配置"));
+            if (res == null || res.getCode() != 200 || res.getData() == null) return null;
+            Object group = res.getData().get("orderGroup");
+            Integer on = group instanceof Map<?, ?> g ? OrderSimulation.intOrNull(g.get("supplierBookedEnable")) : null;
+            return on != null && on == 1;
+        } catch (RuntimeException e) {
+            log.warn("[agent] 读客户 {} 异常配置失败，不拦供应商转预约: {}", customerOrgId, e.getMessage());
+            return null;
+        }
     }
 
     public Map<String, Object> runBookTime(BookTimePlan plan) {

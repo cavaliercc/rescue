@@ -39,8 +39,12 @@ public class AgentService {
     static final int MAX_HISTORY = 10;
     static final int MAX_USER_CHARS = 4000;
 
-    /** 免确认模式下一轮最多自动执行几个写操作，超过的照常等确认（防止模型理解错了连着动平台） */
-    static final int MAX_AUTO_ACTIONS = 3;
+    /**
+     * 免确认模式下一轮最多自动执行几个写操作，超过的照常等确认（防止模型理解错了连着动平台）。
+     * 原来是 3：「建 3 单并派单」= 建单 1 + 派单 3，第 4 个变成确认卡没人看见、10 分钟后过期——
+     * 线上 9 次派单过期全是这么来的（2026-11-30 ~ 12-02）。12 = 一次最多建 10 单 + 建单本身 + 余量。
+     */
+    static final int MAX_AUTO_ACTIONS = 12;
 
     private static final Map<String, String> TOOL_LABELS = Map.ofEntries(
             Map.entry("platform_status", "检查平台连通性"),
@@ -167,6 +171,13 @@ public class AgentService {
         toolPool.shutdown();
     }
 
+    /** 一轮对话的 system 消息（带当前北京时间；免确认时追加说明）。回归评测 AgentEvalTest 也用它，保证测的就是线上这份 */
+    static String systemPrompt(boolean autoConfirm) {
+        String now = com.rescue.util.PlatformTime.now()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", java.util.Locale.CHINA));
+        return SYSTEM_PROMPT.formatted(now) + (autoConfirm ? AUTO_CONFIRM_NOTE : "");
+    }
+
     static String toolLabel(String name) {
         return TOOL_LABELS.getOrDefault(name, name);
     }
@@ -187,16 +198,12 @@ public class AgentService {
     public Reply chat(List<Map<String, Object>> history, String owner, boolean autoConfirm, ProgressListener listener) {
         ProgressListener progress = listener == null ? ProgressListener.NOOP : listener;
         List<Map<String, Object>> messages = new ArrayList<>();
-        messages.add(msg("system", SYSTEM_PROMPT.formatted(
-                com.rescue.util.PlatformTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm（EEEE）", java.util.Locale.CHINA)))));
+        messages.add(msg("system", systemPrompt(autoConfirm)));
         messages.addAll(sanitize(history));
 
         List<Step> steps = new ArrayList<>();
         List<Action> actions = new ArrayList<>();
         int autoRun = 0;
-        if (autoConfirm) {
-            messages.get(0).put("content", messages.get(0).get("content") + AUTO_CONFIRM_NOTE);
-        }
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
             progress.onStage(round == 0 ? "thinking" : "summarizing", round + 1,

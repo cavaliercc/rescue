@@ -36,7 +36,9 @@
 - **免确认**（页面右上角开关，`localStorage.agentAutoConfirm`，默认关）：`POST /api/agent/chat` 带 `autoConfirm:true` 时，
   写工具预检通过就在这一轮里**直接执行**——仍然 `PendingActions.register` + `confirm`（操作记录照常），`Action.state` 回 done / failed
   带 `result` / `error`，tool 结果给模型的是 `status=executed` / `failed`；页面照手动确认的样子追加「【已执行】/【执行失败】」说明和进度卡。
-  一轮最多自动执行 `MAX_AUTO_ACTIONS`=3 个，多出来的照常等确认；系统提示里另加一段，让模型只在用户明确要求时才调写工具。
+  一轮最多自动执行 `MAX_AUTO_ACTIONS`=12 个，多出来的照常等确认；系统提示里另加一段，让模型只在用户明确要求时才调写工具。
+  （原来是 3：「建 3 单并派单」是 4 个写操作，第 4 个变成确认卡没人看见、10 分钟后过期，2026-11-30 ~ 12-02 线上 9 次派单过期全是这个，
+  其中 5 次用户事后又手动让它派了一遍。12 = 一次最多建 10 单 + 建单本身 + 余量。）
   预检拒绝的照样拒（技师被占、订单已结束…）。2026-11-30 用真实模型 + 假单号任务验证：开着「暂停任务」直接暂停，关着照常出确认卡。
 - **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
   只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
@@ -259,7 +261,10 @@
     `CaseFileService.uploadLiveImage` 传现场照（拍照时间 = 到达时间），等 3 s 再到达，客服介入时另带 `handleTime` + `rescueRealAddress*`；
     不在人保系名单里但平台回「没有现场照片」的也补传重试一次。2026-12-03 实测 2612032700013（1129）：客服介入到达 30→32；
     这单 `allowDispatcherArrive=0`，调度端那条路线没实跑）；`update_book_time`（`order/updateBookRescueTime`，
-    限故障单且 `isSupportChangeBookRescue=1`）；`add_rescue_case`（`rms/additionRescueProcess`，要 `showAddRescueButton=1`）；
+    限故障单且 `isSupportChangeBookRescue=1`；`mode=supplier` 时还要订单客户开了「供应商转预约」——
+    `GET oms/company/business/abnormalCfg/{客户}` 的 `orderGroup.supplierBookedEnable`（平台 保险异常设置 页），没开 / 没配就在预检拒绝并提示改用坐席，
+    读不到配置不拦。2026-12-01 2612012700021（客户 4098 没配）供应商调度账号连续 3 次「[99] 您没有转预约的操作权限」，坐席账号一次成功；
+    2026-12-03 查测试平台全部 8 个客户，这个开关都是 0 或没配）；`add_rescue_case`（`rms/additionRescueProcess`，要 `showAddRescueButton=1`）；
     `update_address`（中文地址经高德解析坐标 / 区县编码）；`reorder_case`（按原单复制重新下单，`OrderCreation` 新增
     `bookRescueTime` / `additionalOrderFlag` 补单标识 / `sourceCaseId`）。
   - **平台角色预检**（`PlatformAccounts`）：平台按登录返回的 `user.moduleIdList` 控制按钮（v3.0 `useRoleAuthority`）。
@@ -279,6 +284,23 @@
   「正在理解指令… / ● 查询订单… / ✓ 查询订单 820ms」。nginx 对这个 location 关了缓冲（`proxy_buffering off`），`/api/` 读超时也放到 240 s；
   `SecurityConfig` 放行 ASYNC / ERROR 分发（SSE 结束时 Tomcat 会再分发一次，STATELESS 下没有认证会 403）。
 - **multipart 中文**：`RestTemplateConfig` 把 `FormHttpMessageConverter` 的字符集改成 UTF-8（默认 ISO-8859-1，值班记录 / 审核提交的中文会乱码）。
+- **回归评测**（`AgentEvalTest` + `src/test/resources/agent-eval/cases.json`，2026-12-03 起）：一句话 → 应该调哪些工具、带什么参数。
+  用真实大模型、线上同一份系统提示词（`AgentService.systemPrompt`）和工具定义，工具全是 mock——不碰平台、不建单。**改系统提示词或加 / 改工具前后都跑一遍。**
+  - 平时 `mvn test` 跳过（`AGENT_EVAL=1` 才跑）；只把 `.env` 里的 `LLM_*` 传进去（别 `source .env`，账号串里有分号）：
+    ```bash
+    cd backend
+    docker run --rm --add-host=host.docker.internal:host-gateway -e AGENT_EVAL=1 -e AGENT_EVAL_REPEAT=2 \
+      $(grep -E '^LLM_(BASE_URL|API_KEY|MODEL)=' ../.env | sed 's/^/-e /') \
+      -v "$PWD":/w -v /root/.m2:/root/.m2 -w /w maven:3.9-eclipse-temurin-17 mvn -q -o test -Dtest=AgentEvalTest
+    ```
+    可选 `AGENT_EVAL_ONLY`（用例 id 正则）、`AGENT_EVAL_THREADS`（默认 4）、`AGENT_EVAL_MIN`（及格线，默认 0.95）。
+    报告在 `target/agent-eval/report.md`（没通过的列出期望 / 实际 / 问题），工具 schema 导出在 `target/agent-eval/tools.json`。
+  - 用例字段见 `AgentEvalTest` 类注释：`expect`（必须调的工具，`[]` = 不该调、不写 = 不检查）、`args`（相等 / `~正则` / `null` = 不该带 / 数组按集合）、
+    `allowExtra`、`forbid`、`maxCalls`；`rounds` + `fake` 把假结果喂回去跑多轮，抓「第一步报错后开始乱试」。
+  - `AgentEvalCasesTest`（不调模型，跟着 `mvn test` 跑）检查用例 id 不重复、用到的工具名都存在、判定逻辑本身。
+  - 2026-12-03：52 条用例 × 2 次全过（grok-4.7）。验证过能抓问题：删掉「X 跑完后把核算走完 → 只调 settle_order」那条规则，
+    `k-settle-running-noctx` 10 次只过 2 次（模拟报错后去 task_status / resume_order 试探，有的最后没结算），加回来 10/10。
+  - 线上出过的问题、新加的规则都补一条用例，`note` 写来历。
 - **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
   同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
 - **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；

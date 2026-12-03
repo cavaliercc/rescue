@@ -242,17 +242,41 @@ class AgentServiceTest {
     }
 
     @Test
-    void atMostThreeWritesRunAutomaticallyPerTurn() {
-        answers(toolCallAnswer("c", "w", "{}"), toolCallAnswer("c", "w", "{}"), toolCallAnswer("c", "w", "{}"),
-                toolCallAnswer("c", "w", "{}"), textAnswer("好了"));
+    void writesBeyondTheAutoLimitWaitForConfirmation() {
+        int max = AgentService.MAX_AUTO_ACTIONS;
+        Map<String, Object>[] replies = new Map[max + 2];
+        for (int i = 0; i <= max; i++) replies[i] = toolCallAnswer("c" + i, "w", "{}");
+        replies[max + 1] = textAnswer("好了");
+        answers(replies);
         int[] runs = {0};
-        AgentService svc = service(8, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(max + 3, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("写", "s", () -> ++runs[0])));
 
-        AgentService.Reply reply = svc.chat(ask("连着做四次"), "admin", true);
+        AgentService.Reply reply = svc.chat(ask("连着做很多次"), "admin", true);
 
-        assertEquals(3, runs[0]);
-        assertEquals(List.of("done", "done", "done", "pending"), reply.actions().stream().map(AgentService.Action::state).toList());
+        assertEquals(max, runs[0]);
+        List<String> states = reply.actions().stream().map(AgentService.Action::state).toList();
+        assertEquals(max + 1, states.size());
+        assertEquals("pending", states.get(max), "超过上限的那个等确认");
+        assertTrue(states.subList(0, max).stream().allMatch("done"::equals));
+    }
+
+    @Test
+    void createThreeOrdersAndDispatchThemAllRunsInOneTurn() {
+        // 线上 9 次派单过期都是「建 3 单并派单」：上限原来是 3，第 4 个写操作变成没人看见的确认卡
+        answers(toolCallAnswer("c1", "create_orders", "{}"), toolCallAnswer("d1", "dispatch_order", "{}"),
+                toolCallAnswer("d2", "dispatch_order", "{}"), toolCallAnswer("d3", "dispatch_order", "{}"), textAnswer("都派好了"));
+        int[] runs = {0};
+        AgentService svc = service(8,
+                new AgentTool("create_orders", "t", RescueAgentTools.schema(Map.of()), true,
+                        args -> new PendingActions.Proposal("建单", "s", () -> ++runs[0])),
+                new AgentTool("dispatch_order", "t", RescueAgentTools.schema(Map.of()), true,
+                        args -> new PendingActions.Proposal("派单", "s", () -> ++runs[0])));
+
+        AgentService.Reply reply = svc.chat(ask("建 3 单并派单"), "admin", true);
+
+        assertEquals(4, runs[0]);
+        assertTrue(reply.actions().stream().allMatch(a -> "done".equals(a.state())), reply.actions().toString());
     }
 
     @Test
