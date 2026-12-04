@@ -45,6 +45,14 @@ fileLat, gpsType=wgs84, fileTime, fileInfo`(= app-login `client-name`)`, fileTyp
 fileFromClient=Android, aiCheckPoints=""` — field names from the platform OMS swagger, matched 1:1 to a real iOS log (2612042700008,
 shown on the platform as `fileFromClient=iOS(即拍即传)`). Then, like the App, `GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}`
 (skipped for 确认书 `3`; fileId parsed from the upload response). If the App upload is rejected/throws it **falls back to the H5 upload** below.
+**Whole-track upload after completion (since 2026-12-04)**: after a successful jisComplete on an App-channel task
+(App and KEFU — batch runs use KEFU for technicians without an App account, token empty → operator token; not H5), `TaskService.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
+`POST oms/addRescueAppPosPoints` (JSON, technician token) like the real App does right after 完成: `caseId, taskId`(workId)`,
+kilomiles`(haversine over the reported route, km, 2 dp)`, posPointsSignToArrive, posPointsArriveToFinish`; each point
+`{lat, lon, type:"unknow", time, ang:-1, speed:-1}` in WGS-84 with Beijing time (report logs are server-local/UTC). The split is the
+reported-point count when jisArrive succeeded (in memory; falls back to 25 %). Failure is only logged.
+The real App's request was truncated in our log, so `posPoints / gpsList / mileType / pathPoints / handleTime` are not sent.
+
 H5 / KEFU tasks keep the H5 upload: Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
 converted from the route's GCJ-02 to **WGS-84 (`gpsType=wgs84`, like the real App) with ≤3 m random drift**
 (`CaseFileService.toPhotoWgs84` + `util/CoordUtil`; the platform's `getAddressByLonLat` resolves wgs84 to the same address as the

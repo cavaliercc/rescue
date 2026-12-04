@@ -47,6 +47,25 @@ public class ExternalRescueApiService {
         }
     }
 
+    /**
+     * 技师 App 完工后整段上传定位轨迹 {@code POST oms/addRescueAppPosPoints}（真机 2612042700008 在点完成后、提交电子工单前调用）。
+     * 字段同平台 OMS 文档 AppPosPoints：caseId、taskId（救援任务号）、kilomiles、posPointsSignToArrive、posPointsArriveToFinish，
+     * 点为 {lat, lon, type, time, ang, speed}，与真机一样 type=unknow、ang/speed=-1。
+     */
+    public Map<String, Object> uploadAppTrack(String caseId, String taskId, double kilomiles,
+                                              java.util.List<Map<String, Object>> signToArrive,
+                                              java.util.List<Map<String, Object>> arriveToFinish, String esbToken) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("caseId", caseId);
+        body.put("taskId", taskId);
+        body.put("kilomiles", kilomiles);
+        body.put("posPointsSignToArrive", signToArrive);
+        body.put("posPointsArriveToFinish", arriveToFinish);
+        log.info("uploadAppTrack caseId={} taskId={} km={} 签收→到达 {} 点，到达→完成 {} 点",
+                caseId, taskId, kilomiles, signToArrive.size(), arriveToFinish.size());
+        return post("/api/oms/addRescueAppPosPoints", body, esbToken);
+    }
+
     public Map<String, Object> agentAssign(String caseId, Integer rescueOrgId, String esbToken) {
         Map<String, Object> body = new HashMap<>();
         body.put("caseId", caseId);

@@ -142,6 +142,8 @@ public class TaskService {
         /** 第 1 步照片（到达前）/ 第 4 步起的照片（完成前）是否已发起上传，避免每一拍重复传 */
         private volatile boolean arrivePhotosQueued;
         private volatile boolean finishPhotosQueued;
+        /** 点「到达」成功时已上报的点数：完工整段轨迹按它切成「签收→到达」「到达→完成」两段（只在内存，缺了按 25% 估） */
+        private volatile Integer arriveReportedCount;
         private volatile String photoMessage;
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
         private volatile String flowError;
@@ -751,6 +753,7 @@ public class TaskService {
                 : techStep(ctx, "jisArrive", () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisArrive", ctx, action)) {
             e.setArrived(true);
+            ctx.setArriveReportedCount(e.getCurrentPointIndex());
             updateTaskProgressInDb(ctx);
             startStepPhotos(ctx, 2, 2, "到场照片");
             fireReportIfDue(ctx, "arrived");
@@ -786,8 +789,75 @@ public class TaskService {
         if (tryWithRetry("jisComplete", ctx, action)) {
             e.setCompleted(true);
             updateTaskProgressInDb(ctx);
+            // 技师 App 点完成后会把整段定位轨迹一次性传上去。App 通道和客服代点（批量模拟里没 App 账号的技师，
+            // 逐点定位本来就按 App 接口报）都补传；H5 通道走技师 H5 页面，没有这一步
+            if (!isH5(e)) uploadAppTrack(ctx);
             fireReportIfDue(ctx, "completed");
         }
+    }
+
+    /** 完工整段轨迹：已上报的点按到达切两段，转 WGS-84、时间转北京时间，里程按轨迹累加；失败只记日志 */
+    private void uploadAppTrack(TaskContext ctx) {
+        RescueTask e = ctx.getEntity();
+        try {
+            int total = ctx.getPoints().size();
+            int arrive = ctx.getArriveReportedCount() != null ? ctx.getArriveReportedCount()
+                    : (int) Math.ceil(0.25 * total - 1e-9);
+            AppTrack t = buildAppTrack(ctx.getLogs(), arrive, java.time.ZoneId.systemDefault());
+            externalApi.uploadAppTrack(e.getCaseId(), e.getWorkId(), t.kilomiles(), t.signToArrive(), t.arriveToFinish(), e.getEsbToken());
+            log.info("[auto] 完工轨迹已上传 caseId={} {} km，签收→到达 {} 点，到达→完成 {} 点",
+                    e.getCaseId(), t.kilomiles(), t.signToArrive().size(), t.arriveToFinish().size());
+        } catch (RuntimeException ex) {
+            log.warn("[auto] 完工轨迹上传失败 caseId={}（不影响订单）: {}", e.getCaseId(), ex.getMessage());
+        }
+    }
+
+    record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}
+
+    /**
+     * 把上报记录转成 App 轨迹：seq ≤ arriveCount 归「签收→到达」，其余归「到达→完成」；同一 seq 只留最后一次（重启续跑会重报）。
+     * 记录里的坐标是高德 GCJ-02，转成 WGS-84（与真机一致）；时间是服务器本地时区（容器 UTC），转成北京时间。
+     */
+    static AppTrack buildAppTrack(List<ReportLog> logs, int arriveCount, java.time.ZoneId logZone) {
+        java.util.TreeMap<Integer, ReportLog> bySeq = new java.util.TreeMap<>();
+        if (logs != null) for (ReportLog l : logs) bySeq.put(l.getSeq(), l);
+        List<Map<String, Object>> a = new ArrayList<>(), b = new ArrayList<>();
+        double km = 0;
+        double[] prev = null;
+        for (ReportLog l : bySeq.values()) {
+            double[] w;
+            try {
+                w = com.rescue.util.CoordUtil.gcj02ToWgs84(Double.parseDouble(l.getLon()), Double.parseDouble(l.getLat()));
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (prev != null) km += haversineKm(prev, w);
+            prev = w;
+            String time = l.getTimestamp();
+            try {
+                time = LocalDateTime.parse(l.getTimestamp(), FMT).atZone(logZone)
+                        .withZoneSameInstant(com.rescue.util.PlatformTime.ZONE).toLocalDateTime().format(FMT);
+            } catch (RuntimeException ignored) {
+                // 解析不了就原样
+            }
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("lat", w[1]);
+            p.put("lon", w[0]);
+            p.put("type", "unknow");
+            p.put("time", time);
+            p.put("ang", -1.0);
+            p.put("speed", -1.0);
+            (l.getSeq() <= arriveCount ? a : b).add(p);
+        }
+        return new AppTrack(a, b, Math.round(km * 100) / 100.0);
+    }
+
+    private static double haversineKm(double[] p, double[] q) {
+        double r = 6371.0088;
+        double dLat = Math.toRadians(q[1] - p[1]), dLon = Math.toRadians(q[0] - p[0]);
+        double h = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(p[1])) * Math.cos(Math.toRadians(q[1])) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * r * Math.asin(Math.sqrt(h));
     }
 
     /** 当前采样点的 [lon, lat]（double）；没有点时回退 [0,0] */

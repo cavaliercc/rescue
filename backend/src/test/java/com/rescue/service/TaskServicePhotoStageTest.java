@@ -94,6 +94,82 @@ class TaskServicePhotoStageTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void afterCompletingTheWholeTrackIsUploadedLikeTheApp() {
+        start(null, true);
+        runAllTicks();
+
+        org.mockito.ArgumentCaptor<List<Map<String, Object>>> a = org.mockito.ArgumentCaptor.forClass(List.class);
+        org.mockito.ArgumentCaptor<List<Map<String, Object>>> b = org.mockito.ArgumentCaptor.forClass(List.class);
+        InOrder seq = inOrder(api);
+        seq.verify(api).technicianComplete(anyString(), any(), any());
+        seq.verify(api).uploadAppTrack(eq("2612042700010"), eq("W1"), anyDouble(), a.capture(), b.capture(), eq("tok"));
+        // 第 2 个点到达：签收→到达 2 点，到达→完成 6 点
+        assertEquals(2, a.getValue().size());
+        assertEquals(6, b.getValue().size());
+        assertEquals("unknow", a.getValue().get(0).get("type"));
+    }
+
+    @Test
+    void customerServiceWalkedOrdersInABatchAlsoUploadTheTrack() {
+        service.setKefu(mock(KefuIntervene.class));
+        TaskStartRequest req = new TaskStartRequest();
+        req.setCaseId("2612042700007");
+        req.setWorkId("W2");
+        req.setInterval(30);
+        req.setSpeed(60.0);
+        req.setJisId("555");
+        req.setJisName("张林林");
+        req.setChannel(TaskService.CHANNEL_KEFU);
+        req.setAutoTechnicianFlow(true);
+        req.setUploadPhotos(false);
+        List<TaskService.RoutePoint> pts = new ArrayList<>();
+        for (int i = 0; i < 4; i++) pts.add(new TaskService.RoutePoint("118.70" + i, "32.00"));
+        taskId = service.start(req, pts).getTaskId();
+
+        runAllTicks();
+
+        assertTrue(service.getStatus(taskId).isCompleted());
+        verify(api, times(4)).reportLocation(anyDouble(), anyDouble(), eq("2612042700007"), any());
+        // 没 App 账号：token 为空，接口层回退坐席 token
+        verify(api).uploadAppTrack(eq("2612042700007"), eq("W2"), anyDouble(), any(), any(), isNull());
+    }
+
+    @Test
+    void stoppingBeforeCompletionUploadsNoTrack() {
+        start("started", true);
+        runAllTicks();
+        verify(api, never()).uploadAppTrack(anyString(), anyString(), anyDouble(), any(), any(), any());
+    }
+
+    @Test
+    void trackPointsAreWgs84InBeijingTimeWithMileage() {
+        List<TaskService.ReportLog> logs = new ArrayList<>();
+        double[][] gcj = {{118.7761754, 31.9746704}, {118.7861754, 31.9746704}, {118.7961754, 31.9746704}};
+        for (int i = 0; i < gcj.length; i++) {
+            TaskService.ReportLog l = new TaskService.ReportLog();
+            l.setSeq(i + 1);
+            l.setLon(String.valueOf(gcj[i][0]));
+            l.setLat(String.valueOf(gcj[i][1]));
+            l.setTimestamp("2026-12-04 02:40:5" + i);
+            logs.add(l);
+        }
+        logs.add(logs.get(1)); // 续跑重报同一 seq，只算一次
+
+        TaskService.AppTrack t = TaskService.buildAppTrack(logs, 1, java.time.ZoneOffset.UTC);
+
+        assertEquals(1, t.signToArrive().size());
+        assertEquals(2, t.arriveToFinish().size());
+        Map<String, Object> first = t.signToArrive().get(0);
+        assertEquals("2026-12-04 10:40:50", first.get("time"));
+        double[] wgs = com.rescue.util.CoordUtil.gcj02ToWgs84(gcj[0][0], gcj[0][1]);
+        assertEquals(wgs[0], (double) first.get("lon"), 1e-9);
+        assertEquals(wgs[1], (double) first.get("lat"), 1e-9);
+        // 两段各约 0.01° 经度 ≈ 0.94 km
+        assertEquals(1.89, t.kilomiles(), 0.03);
+    }
+
+    @Test
     void eachStageUploadsOnlyOnce() {
         start(null, true);
         runAllTicks();
