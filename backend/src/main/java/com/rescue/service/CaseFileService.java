@@ -50,6 +50,10 @@ public class CaseFileService {
     @Value("${external.rescue.photo-dir:/app/photo}")
     private String photoDir;
 
+    /** App 上传的 fileInfo（机型），与技师 App 登录用的 clientName 一致 */
+    @Value("${external.rescue.app-login.client-name:HONOR(KOZ-AL00)}")
+    private String appClientName;
+
     /** 上传是慢操作（每张 sleep 3s），别占用上报任务的调度线程 */
     private final ExecutorService uploadExecutor = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "case-photo-upload");
@@ -168,15 +172,20 @@ public class CaseFileService {
      * getSampleImageAndCasePicture/{h5Id}（而非 App 的 getRescueSampleImage）。
      */
     public record StepUpload(String caseId, String workId, String token, String jisName,
-                             int minStep, int maxStep, String stageLabel, String h5Id) {
+                             int minStep, int maxStep, String stageLabel, String h5Id, String jisId) {
         /** App 通道（无 h5Id） */
         public StepUpload(String caseId, String workId, String token, String jisName,
                           int minStep, int maxStep, String stageLabel) {
-            this(caseId, workId, token, jisName, minStep, maxStep, stageLabel, null);
+            this(caseId, workId, token, jisName, minStep, maxStep, stageLabel, null, null);
         }
 
         boolean isH5() {
             return h5Id != null && !h5Id.isBlank();
+        }
+
+        /** 技师 App 通道：不是 H5、且带了技师 acctId（operId）——走 App 的 appUploadSingleImage */
+        boolean isApp() {
+            return !isH5() && jisId != null && !jisId.isBlank();
         }
     }
 
@@ -258,50 +267,160 @@ public class CaseFileService {
                 break;
             }
             PhotoSpot at = toPhotoWgs84(spot.get(), random);
-            try {
-                MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
-                body.add("imgFile", new FileSystemResource(photos[random.nextInt(photos.length)]));
-                body.add("openId", "H5");
-                body.add("caseId", req.caseId());
-                body.add("taskId", req.workId());
-                body.add("caseFromOrgId", caseFromOrgId);
-                body.add("lon", at.lon());
-                body.add("lat", at.lat());
-                body.add("addr", queryAddress(at, queryToken));
-                body.add("gpsType", GPS_TYPE);
-                body.add("fileType", String.valueOf(c.get("pictureType")));
-                body.add("fileTypeDesc", label);
-                body.add("jisName", req.jisName() == null ? "" : req.jisName());
-                body.add("jisPhone", "");
-                // 平台和水印按北京时间；容器是 UTC，直接 LocalDateTime.now() 会差 8 小时
-                body.add("fileTime", com.rescue.util.PlatformTime.now().format(FILE_TIME));
-                if (c.get("thirdImgType") != null) body.add("thirdImgType", String.valueOf(c.get("thirdImgType")));
-
-                HttpHeaders headers = new HttpHeaders();
-                headers.setContentType(MediaType.MULTIPART_FORM_DATA);
-                headers.set("esb-token", uploadToken);
-                // 平台按来源端校验，缺这个头直接回「Missing request header 'from-where'」；值照抄技师 H5
-                headers.set("from-where", "didisosJisH5");
-                ResponseEntity<Map> resp = restTemplate.exchange(
-                        baseUrl + "/api/oms/caseFile/uploadImageAndDrawWatermark",
-                        HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
-                Map<String, Object> rb = resp.getBody();
-                if (rb != null && isRetCodeSuccess(rb.get("retCode"))) {
-                    ok++;
-                    log.info("[photo] {} {}({}) 已上传 caseId={} @{},{}",
-                            req.stageLabel(), label, c.get("pictureType"), req.caseId(), at.lon(), at.lat());
-                } else {
-                    failed.add(label);
-                    log.warn("[photo] {}({}) 上传被拒 caseId={}: {}", label, c.get("pictureType"), req.caseId(), rb);
+            File img = photos[random.nextInt(photos.length)];
+            // 平台和水印按北京时间；容器是 UTC，直接 LocalDateTime.now() 会差 8 小时
+            String fileTime = com.rescue.util.PlatformTime.now().format(FILE_TIME);
+            String via = null;
+            if (req.isApp()) {
+                // 技师 App 通道：与真机一样走 appUploadSingleImage（平台标记为 App 拍照，而不是 didisosJisH5）
+                try {
+                    Map<String, Object> rb = uploadViaApp(req, c, caseFromOrgId, at, img, fileTime, uploadToken);
+                    if (rb != null && isRetCodeSuccess(rb.get("retCode"))) {
+                        via = "App";
+                        requestAiRecognition(req.caseId(), c, rb, uploadToken);
+                    } else {
+                        log.warn("[photo] {}({}) App 上传被拒，改走 H5 上传 caseId={}: {}", label, c.get("pictureType"), req.caseId(), rb);
+                    }
+                } catch (Exception e) {
+                    log.warn("[photo] {}({}) App 上传异常，改走 H5 上传 caseId={}: {}", label, c.get("pictureType"), req.caseId(), e.getMessage());
                 }
-            } catch (Exception e) {
+            }
+            if (via == null) {
+                try {
+                    Map<String, Object> rb = uploadViaH5(req, c, label, caseFromOrgId, at, img, fileTime, uploadToken, queryToken);
+                    if (rb != null && isRetCodeSuccess(rb.get("retCode"))) {
+                        via = "H5";
+                    } else {
+                        log.warn("[photo] {}({}) 上传被拒 caseId={}: {}", label, c.get("pictureType"), req.caseId(), rb);
+                    }
+                } catch (Exception e) {
+                    log.error("[photo] {}({}) 上传异常 caseId={}: {}", label, c.get("pictureType"), req.caseId(), e.getMessage());
+                }
+            }
+            if (via != null) {
+                ok++;
+                log.info("[photo] {} {}({}) 已上传({}) caseId={} @{},{}",
+                        req.stageLabel(), label, c.get("pictureType"), via, req.caseId(), at.lon(), at.lat());
+            } else {
                 failed.add(label);
-                log.error("[photo] {}({}) 上传异常 caseId={}: {}", label, c.get("pictureType"), req.caseId(), e.getMessage());
             }
         }
         String result = req.stageLabel() + " " + ok + "/" + todo.size() + " 张已传";
         return failed.isEmpty() ? result : result + "，失败：" + String.join("、", failed);
     }
+
+    /** 照片不需要 AI 识图的类型：确认书（真机 App 传完确认书不调识图） */
+    private static final int PIC_TYPE_CONFIRM = 3;
+
+    /**
+     * 技师 App 的单张上传 {@code POST oms/caseFile/appUploadSingleImage}（multipart），字段取自平台 OMS 接口文档，
+     * 与 2026-12-04 真机 iOS 日志（2612042700008）的 14 个参数逐一对上：imgFile、caseFromOrgId、caseId、taskId、
+     * fileLon、fileLat、gpsType、fileTime、fileInfo（机型）、fileType、operId（技师 acctId）、thirdImgType、
+     * fileFromClient（端）、aiCheckPoints。App 请求不带 from-where 头。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Map<String, Object> uploadViaApp(StepUpload req, Map<String, Object> c, String caseFromOrgId,
+                                             PhotoSpot at, File img, String fileTime, String token) {
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        body.add("imgFile", new FileSystemResource(img));
+        body.add("caseFromOrgId", caseFromOrgId);
+        body.add("caseId", req.caseId());
+        body.add("taskId", req.workId());
+        body.add("fileLon", at.lon());
+        body.add("fileLat", at.lat());
+        body.add("gpsType", GPS_TYPE);
+        body.add("fileTime", fileTime);
+        body.add("fileInfo", appClientName);
+        body.add("fileType", String.valueOf(c.get("pictureType")));
+        body.add("operId", req.jisId() == null ? "" : req.jisId());
+        if (c.get("thirdImgType") != null) body.add("thirdImgType", String.valueOf(c.get("thirdImgType")));
+        body.add("fileFromClient", APP_FILE_FROM_CLIENT);
+        body.add("aiCheckPoints", "");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        headers.set("esb-token", token);
+        ResponseEntity<Map> resp = restTemplate.exchange(baseUrl + "/api/oms/caseFile/appUploadSingleImage",
+                HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+        log.info("[photo] appUploadSingleImage {} 返回 {}", c.get("pictureType"), resp.getBody());
+        return resp.getBody();
+    }
+
+    /** 技师 H5 的上传（平台打水印）：H5 通道一直用它；App 通道上传失败时兜底 */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Map<String, Object> uploadViaH5(StepUpload req, Map<String, Object> c, String label, String caseFromOrgId,
+                                            PhotoSpot at, File img, String fileTime, String uploadToken, String queryToken) {
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        body.add("imgFile", new FileSystemResource(img));
+        body.add("openId", "H5");
+        body.add("caseId", req.caseId());
+        body.add("taskId", req.workId());
+        body.add("caseFromOrgId", caseFromOrgId);
+        body.add("lon", at.lon());
+        body.add("lat", at.lat());
+        body.add("addr", queryAddress(at, queryToken));
+        body.add("gpsType", GPS_TYPE);
+        body.add("fileType", String.valueOf(c.get("pictureType")));
+        body.add("fileTypeDesc", label);
+        body.add("jisName", req.jisName() == null ? "" : req.jisName());
+        body.add("jisPhone", "");
+        body.add("fileTime", fileTime);
+        if (c.get("thirdImgType") != null) body.add("thirdImgType", String.valueOf(c.get("thirdImgType")));
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+        headers.set("esb-token", uploadToken);
+        // 平台按来源端校验，缺这个头直接回「Missing request header 'from-where'」；值照抄技师 H5
+        headers.set("from-where", "didisosJisH5");
+        ResponseEntity<Map> resp = restTemplate.exchange(baseUrl + "/api/oms/caseFile/uploadImageAndDrawWatermark",
+                HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+        return resp.getBody();
+    }
+
+    /**
+     * 真机 App 每张照片传完都会立刻 {@code GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}}
+     * 触发 AI 识图（确认书除外）。fileId 从上传返回里找；找不到或识图失败只记日志，不影响上传结果。
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void requestAiRecognition(String caseId, Map<String, Object> c, Map<String, Object> uploadResp, String token) {
+        if (toInt(c.get("pictureType"), -1) == PIC_TYPE_CONFIRM) return;
+        String fileId = findFileId(uploadResp);
+        if (fileId == null) {
+            log.warn("[photo] 上传返回里没找到 fileId，跳过 AI 识图 caseId={} pictureType={}: {}", caseId, c.get("pictureType"), uploadResp);
+            return;
+        }
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.set("esb-token", token);
+            ResponseEntity<Map> resp = restTemplate.exchange(
+                    baseUrl + "/api/oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}",
+                    HttpMethod.GET, new HttpEntity<>(headers), Map.class, caseId, fileId);
+            log.info("[photo] AI 识图 caseId={} fileId={} 返回 {}", caseId, fileId, resp.getBody());
+        } catch (Exception e) {
+            log.warn("[photo] AI 识图失败 caseId={} fileId={}: {}", caseId, fileId, e.getMessage());
+        }
+    }
+
+    /** 上传返回里的 fileId：顶层 fileId / recordId，或 detail（对象里的 fileId，或直接是字符串） */
+    @SuppressWarnings("unchecked")
+    static String findFileId(Map<String, Object> resp) {
+        if (resp == null) return null;
+        for (String k : List.of("fileId", "recordId")) {
+            Object v = resp.get(k);
+            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v);
+        }
+        for (String k : List.of("detail", "data")) {
+            Object d = resp.get(k);
+            if (d instanceof Map<?, ?> m) {
+                String inner = findFileId((Map<String, Object>) m);
+                if (inner != null) return inner;
+            } else if (d != null && String.valueOf(d).matches("\\d{10,}")) {
+                return String.valueOf(d);
+            }
+        }
+        return null;
+    }
+
+    /** App 上传时报的端（平台列表里显示为「Android(即拍即传)」之类）；模拟技师用的是安卓 App 登录 */
+    private static final String APP_FILE_FROM_CLIENT = "Android";
 
     /** 照片坐标系：与技师 App 一致报手机 GPS 原始坐标（WGS-84） */
     private static final String GPS_TYPE = "wgs84";

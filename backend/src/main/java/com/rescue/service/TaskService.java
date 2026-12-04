@@ -918,13 +918,15 @@ public class TaskService {
 
     private void startStepPhotos(TaskContext ctx, int minStep, int maxStep, String label) {
         RescueTask entity = ctx.getEntity();
-        // App / H5 都走同一套分步上传（caseFile/uploadImageAndDrawWatermark + from-where didisosJisH5，
-        // 上传用坐席 token）；需要开了开关且拿到了救援任务号(workId)
+        // App 通道走技师 App 的 caseFile/appUploadSingleImage（失败兜底 H5），H5 通道走 uploadImageAndDrawWatermark
+        // + from-where didisosJisH5；需要开了开关且拿到了救援任务号(workId)
         if (!Boolean.TRUE.equals(entity.getUploadPhotos()) || entity.getWorkId() == null) return;
         ctx.setPhotoMessage(label + "准备上传");
         ctx.setPhotoJob(caseFileService.uploadStepPhotosAsync(
                 new CaseFileService.StepUpload(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken(),
-                        entity.getJisName(), minStep, maxStep, label, isH5(entity) ? entity.getH5Id() : null),
+                        entity.getJisName(), minStep, maxStep, label, isH5(entity) ? entity.getH5Id() : null,
+                        // 只有技师 App 通道带 operId 走 App 上传；客服代点（技师没 App 账号）仍按 H5 传
+                        isH5(entity) || isKefu(entity) ? null : entity.getJisId()),
                 () -> currentSpot(ctx),
                 ctx::setPhotoMessage));
     }

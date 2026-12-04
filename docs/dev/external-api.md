@@ -39,7 +39,13 @@ that (it used to upload step 1 right after jisSign at the origin, and steps ≥3
 `TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done**; `arrivePhotosQueued` /
 `finishPhotosQueued` (in memory) stop re-uploading on later ticks. `fileTime` uses `PlatformTime` (Beijing; the container is UTC).
 If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
-Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
+**Upload endpoint (since 2026-12-04)**: App-channel tasks (not H5 / not KEFU, `StepUpload.jisId` set) upload like the real App via
+`POST oms/caseFile/appUploadSingleImage` (multipart, **no `from-where` header**): `imgFile, caseFromOrgId, caseId, taskId, fileLon,
+fileLat, gpsType=wgs84, fileTime, fileInfo`(= app-login `client-name`)`, fileType, operId`(= technician acctId = jisId)`, thirdImgType,
+fileFromClient=Android, aiCheckPoints=""` — field names from the platform OMS swagger, matched 1:1 to a real iOS log (2612042700008,
+shown on the platform as `fileFromClient=iOS(即拍即传)`). Then, like the App, `GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}`
+(skipped for 确认书 `3`; fileId parsed from the upload response). If the App upload is rejected/throws it **falls back to the H5 upload** below.
+H5 / KEFU tasks keep the H5 upload: Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
 converted from the route's GCJ-02 to **WGS-84 (`gpsType=wgs84`, like the real App) with ≤3 m random drift**
 (`CaseFileService.toPhotoWgs84` + `util/CoordUtil`; the platform's `getAddressByLonLat` resolves wgs84 to the same address as the
 GCJ point, verified 2026-12-04), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
