@@ -139,6 +139,9 @@ public class TaskService {
         private ReportLog lastLog;
         /** 最近一次分步传照片的后台任务；没传完之前不触发下一个技师动作 */
         private volatile Future<?> photoJob;
+        /** 第 1 步照片（到达前）/ 第 4 步起的照片（完成前）是否已发起上传，避免每一拍重复传 */
+        private volatile boolean arrivePhotosQueued;
+        private volatile boolean finishPhotosQueued;
         private volatile String photoMessage;
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
         private volatile String flowError;
@@ -733,7 +736,6 @@ public class TaskService {
         if (tryWithRetry("jisSign", ctx, action)) {
             e.setSigned(true);
             updateTaskProgressInDb(ctx);
-            startStepPhotos(ctx, 1, 1, "签收照片");
             fireReportIfDue(ctx, "signed");
         }
     }
@@ -767,7 +769,7 @@ public class TaskService {
         if (tryWithRetry("jisStart", ctx, action)) {
             e.setStarted(true);
             updateTaskProgressInDb(ctx);
-            startStepPhotos(ctx, 3, Integer.MAX_VALUE, "施救照片");
+            startStepPhotos(ctx, 3, 3, "施救照片");
             fireReportIfDue(ctx, "started");
         }
     }
@@ -825,8 +827,10 @@ public class TaskService {
     private static final long END_WAIT_LIMIT_MS = 15 * 60 * 1000L;
 
     /**
-     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，
-     * 与技师 App 一致：到达后拍完第 2 步才能「开始」，开始后拍完第 3…N 步才能「救援完成」。
+     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，与技师 App（H5 app-signed.vue）一致：
+     * 拍完第 1 步（到达里程照 / 到达现场照…）才能「到达」，到达后拍完第 2 步才能「开始」，
+     * 开始后拍第 3 步（上板 / 施救），第 4 步起（目的地里程照 / 到达终点照 / 卸车 / 确认书…）拍完才能「救援完成」。
+     * 所以第 1 步在到达点（25%）传、传完再点到达；第 4 步起在路线终点传、传完再点完成——照片的位置和时间都对得上。
      */
     private void advanceTechnicianFlow(TaskContext ctx, double progress) {
         RescueTask entity = ctx.getEntity();
@@ -834,6 +838,11 @@ public class TaskService {
         if (!photosIdle(ctx)) return;
         int limit = stepIndex(entity.getStopAfter());
         if (limit >= 2 && progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
+            if (!ctx.isArrivePhotosQueued()) {
+                ctx.setArrivePhotosQueued(true);
+                startStepPhotos(ctx, 1, 1, "到达照片");
+                if (!photosIdle(ctx)) return;
+            }
             triggerArrive(ctx);
             if (!photosIdle(ctx)) return;
         }
@@ -842,6 +851,11 @@ public class TaskService {
             if (!photosIdle(ctx)) return;
         }
         if (limit >= 4 && progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
+            if (!ctx.isFinishPhotosQueued()) {
+                ctx.setFinishPhotosQueued(true);
+                startStepPhotos(ctx, 4, Integer.MAX_VALUE, "完工照片");
+                if (!photosIdle(ctx)) return;
+            }
             triggerComplete(ctx);
         }
     }

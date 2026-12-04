@@ -21,19 +21,28 @@ the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently tu
 `caseFromOrgId` **and `rescueCategory`** off `queryOrderByCaseId` (after dispatch that field already holds the
 project actually dispatched, see `realRescueCategory` above) and passes the category to `getRescueSampleImage`
 — measured on 2026-08-26: 拖车 `1` → 7 required (`2,202,4,101,108,102,3`), 换胎 `2` → 6 (`…,104,105,…`),
-搭电 `3` → 8 (`…,501,10301,10302,502,…`). `companyId=2200` and `rescueResult=36` are still fixed in the URL.
+搭电 `3` → 8 (`…,501,10301,10302,502,…`) — those are the **default** lists. Since 2026-12-04 `companyId` is the order's own
+org (`caseToOrgId` when order `rescueType=2`, else `caseFromOrgId`, same as platform v3 `fill-photo-modal`); orgs with their own
+config get it (1016 江苏人保 拖车 → 12 required: `131,13101,202,2,501,400,101,10100,132,108,102,3`), others fall back to the
+default list (what the old hard-coded `2200` returned). `rescueResult=36` stays fixed — measured to have no effect on the list.
 A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
 For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
 
 The manual `POST /api/external/caseFile/autoUpload` (单任务模拟's 自动上传照片 button) still uses the old `caseFile/uploadImage` all-at-once path.
 
 **救援中分步上传**（`uploadPhotos=true` + 自动技师流程，`CaseFileService.uploadStepPhotosAsync`）follows the technician App
-(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep` — step 2 = 到场照 (现场照/人车合影/行驶证), step 3…N =
-施救/完工照 (背车上下车/门头照/确认书, 搭电照…). jisSign → step 1, jisArrive → step 2, jisStart → steps ≥3, and
-`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done** (App: 拍完才能点开始/救援完成).
+(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep`, and the App gates each action on the previous step's
+required photos — step 1 before 到达, step 2 before 开始, steps 3…N before 救援完成. Since 2026-12-04 the simulation matches
+that (it used to upload step 1 right after jisSign at the origin, and steps ≥3 all at jisStart): at 25 % progress it uploads
+**step 1** (e.g. 1016 到达里程照/到达现场照) at that point, then jisArrive → **step 2** (现场/人车合影/车架号…) → at 50 % jisStart →
+**step 3** (上板/施救) → at the route end **steps ≥4** (目的地里程照/到达终点照/卸车/确认书) → jisComplete.
+`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done**; `arrivePhotosQueued` /
+`finishPhotosQueued` (in memory) stop re-uploading on later ticks. `fileTime` uses `PlatformTime` (Beijing; the container is UTC).
 If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
 Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
-(`gpsType=gcj02`), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
+converted from the route's GCJ-02 to **WGS-84 (`gpsType=wgs84`, like the real App) with ≤3 m random drift**
+(`CaseFileService.toPhotoWgs84` + `util/CoordUtil`; the platform's `getAddressByLonLat` resolves wgs84 to the same address as the
+GCJ point, verified 2026-12-04), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
 Progress is exposed as `photoMessage` in task status (in memory only). Verified 2026-10-29 on 2610292700008 (拖车, 3+4 photos,
 ended 36 已完成); uploading step-2 photos at 供应商已调度 did not change the case status. Note the test platform returns the
 image pixel-identical — no watermark is actually drawn, so `photo/` assets keep their original watermark.

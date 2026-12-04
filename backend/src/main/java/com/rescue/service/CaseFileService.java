@@ -96,7 +96,7 @@ public class CaseFileService {
         // 实际调度的项目，所以直接读订单当前的值，搭电/换胎的单就不会按拖车那套传
         CaseInfo caseInfo = queryCaseInfo(caseId, esbToken);
         log.info("[photo] caseId={} 救援项目={} 取必传照片配置", caseId, caseInfo.rescueCategory());
-        List<Map<String, Object>> imageConfigList = querySampleImageConfig(caseInfo.rescueCategory(), esbToken);
+        List<Map<String, Object>> imageConfigList = querySampleImageConfig(caseInfo, esbToken);
         if (imageConfigList.isEmpty()) {
             return "救援项目 " + caseInfo.rescueCategory() + " 没有配置必传照片，无需上传";
         }
@@ -223,7 +223,7 @@ public class CaseFileService {
             caseFromOrgId = org == null ? "" : String.valueOf(org);
         } else {
             CaseInfo caseInfo = queryCaseInfo(req.caseId(), queryToken);
-            config = querySampleImageConfig(caseInfo.rescueCategory(), queryToken);
+            config = querySampleImageConfig(caseInfo, queryToken);
             caseFromOrgId = caseInfo.caseFromOrgId();
         }
         List<Map<String, Object>> todo = new ArrayList<>();
@@ -257,7 +257,7 @@ public class CaseFileService {
                 Thread.currentThread().interrupt();
                 break;
             }
-            PhotoSpot at = spot.get();
+            PhotoSpot at = toPhotoWgs84(spot.get(), random);
             try {
                 MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
                 body.add("imgFile", new FileSystemResource(photos[random.nextInt(photos.length)]));
@@ -273,7 +273,8 @@ public class CaseFileService {
                 body.add("fileTypeDesc", label);
                 body.add("jisName", req.jisName() == null ? "" : req.jisName());
                 body.add("jisPhone", "");
-                body.add("fileTime", java.time.LocalDateTime.now().format(FILE_TIME));
+                // 平台和水印按北京时间；容器是 UTC，直接 LocalDateTime.now() 会差 8 小时
+                body.add("fileTime", com.rescue.util.PlatformTime.now().format(FILE_TIME));
                 if (c.get("thirdImgType") != null) body.add("thirdImgType", String.valueOf(c.get("thirdImgType")));
 
                 HttpHeaders headers = new HttpHeaders();
@@ -302,7 +303,27 @@ public class CaseFileService {
         return failed.isEmpty() ? result : result + "，失败：" + String.join("、", failed);
     }
 
-    private static final String GPS_TYPE = "gcj02";
+    /** 照片坐标系：与技师 App 一致报手机 GPS 原始坐标（WGS-84） */
+    private static final String GPS_TYPE = "wgs84";
+    /** 拍照点随机漂移上限（米）：真机原地连拍坐标也会差 1~3 米 */
+    private static final double PHOTO_JITTER_METERS = 3.0;
+    private static final double METERS_PER_DEG_LAT = 111_320.0;
+
+    /** 任务路线点是高德 GCJ-02，转成 WGS-84 并加一点漂移后作为拍照位置；坐标解析失败原样返回 */
+    static PhotoSpot toPhotoWgs84(PhotoSpot gcj, Random random) {
+        try {
+            double[] w = com.rescue.util.CoordUtil.gcj02ToWgs84(Double.parseDouble(gcj.lon()), Double.parseDouble(gcj.lat()));
+            double r = PHOTO_JITTER_METERS * Math.sqrt(random.nextDouble());
+            double theta = random.nextDouble() * 2 * Math.PI;
+            double lat = w[1] + r * Math.cos(theta) / METERS_PER_DEG_LAT;
+            double lon = w[0] + r * Math.sin(theta) / (METERS_PER_DEG_LAT * Math.cos(Math.toRadians(w[1])));
+            return new PhotoSpot(String.format("%.14f", lon), String.format("%.14f", lat));
+        } catch (RuntimeException e) {
+            log.warn("[photo] 坐标转换失败，按原值上传 {},{}: {}", gcj.lon(), gcj.lat(), e.getMessage());
+            return gcj;
+        }
+    }
+
     private static final java.time.format.DateTimeFormatter FILE_TIME =
             java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -449,8 +470,12 @@ public class CaseFileService {
         return o == null ? "" : String.valueOf(o);
     }
 
-    /** 上传照片要用到的订单信息：归属机构 + 当前（即调度后的）救援项目 */
-    private record CaseInfo(String caseFromOrgId, String rescueCategory) {}
+    /**
+     * 上传照片要用到的订单信息：归属机构 + 当前（即调度后的）救援项目 + 查必拍清单用的机构。
+     * sampleCompanyId 与平台 v3 订单详情「补传照片」(fill-photo-modal) 一致：订单 rescueType=2 用 caseToOrgId，
+     * 其余用客户 caseFromOrgId。之前写死 2200 只能拿到默认清单，像 1016 江苏人保拖车要 12 种、默认只有 8 种。
+     */
+    private record CaseInfo(String caseFromOrgId, String rescueCategory, String sampleCompanyId) {}
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private CaseInfo queryCaseInfo(String caseId, String token) {
@@ -467,10 +492,13 @@ public class CaseFileService {
                 if (detail != null) {
                     String orgId = String.valueOf(detail.get("caseFromOrgId"));
                     Object category = detail.get("rescueCategory");
+                    Object toOrgId = detail.get("caseToOrgId");
+                    String sampleCompanyId = "2".equals(String.valueOf(detail.get("rescueType"))) && toOrgId != null
+                            ? String.valueOf(toOrgId) : orgId;
                     if (!"null".equals(orgId)) {
                         return new CaseInfo(orgId, category == null
                                 ? FALLBACK_RESCUE_CATEGORY
-                                : String.valueOf(category));
+                                : String.valueOf(category), sampleCompanyId);
                     }
                 }
             }
@@ -481,9 +509,12 @@ public class CaseFileService {
     }
 
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> querySampleImageConfig(String rescueCategory, String token) {
+    private List<Map<String, Object>> querySampleImageConfig(CaseInfo caseInfo, String token) {
+        // rescueResult 实测不影响清单，沿用 36；没有专属配置的机构平台会回默认清单
         String url = baseUrl + "/api/oms/getRescueSampleImage"
-                + "?companyId=2200&rescueCategory=" + rescueCategory + "&rescueResult=36";
+                + "?companyId=" + caseInfo.sampleCompanyId()
+                + "&rescueCategory=" + caseInfo.rescueCategory() + "&rescueResult=36";
+        log.info("[photo] 必拍清单 companyId={} rescueCategory={}", caseInfo.sampleCompanyId(), caseInfo.rescueCategory());
         HttpHeaders headers = new HttpHeaders();
         headers.set("esb-token", token);
 
