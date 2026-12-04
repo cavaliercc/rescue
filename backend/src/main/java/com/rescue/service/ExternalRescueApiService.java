@@ -32,7 +32,8 @@ public class ExternalRescueApiService {
         point.put("lon", String.valueOf(lon));
         point.put("speed", "-1");
         point.put("ang", "-1");
-        point.put("time", java.time.LocalDateTime.now()
+        // 平台按北京时间存，容器跑在 UTC
+        point.put("time", com.rescue.util.PlatformTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
 
         Map<String, Object> body = new HashMap<>();
@@ -43,6 +44,32 @@ public class ExternalRescueApiService {
             return post("/api/rms/addRescueProcessAppPosPoints", body, esbToken);
         } catch (RuntimeException e) {
             log.warn("reportLocation failed caseId={} (ignored): {}", caseId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 技师 App 上报救援车辆当前位置 {@code POST rms/addRescueAppPosPoints}（swagger: addCaseAppVehCurPoint，
+     * body AppPosPoint {vehId, gpsContent: Point}）。平台按 vehId 记车辆位置，{@code oms/feign/queryRescueVehPosition/{vehId}}
+     * 查得到；只报 {@link #reportLocation} 的话车辆在平台上没有位置。坐标是手机 GPS 原始的 WGS-84。
+     * 失败只记日志，返回 null。
+     */
+    public Map<String, Object> reportVehPosition(String vehId, double wgsLon, double wgsLat, String esbToken) {
+        Map<String, Object> point = new java.util.LinkedHashMap<>();
+        point.put("lat", wgsLat);
+        point.put("lon", wgsLon);
+        point.put("type", "wgs84");
+        point.put("time", com.rescue.util.PlatformTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        point.put("ang", -1);
+        point.put("speed", -1);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("vehId", Integer.valueOf(vehId.trim()));
+        body.put("gpsContent", point);
+        try {
+            return post("/api/rms/addRescueAppPosPoints", body, esbToken);
+        } catch (RuntimeException e) {
+            log.warn("reportVehPosition failed vehId={} (ignored): {}", vehId, e.getMessage());
             return null;
         }
     }

@@ -659,6 +659,7 @@ public class TaskService {
                         entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat());
             } else {
                 Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
+                reportVehPosition(entity, lon, lat);
                 log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
                     entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
                 Object respCode = resp != null ? resp.get("code") : null;
@@ -810,6 +811,14 @@ public class TaskService {
         } catch (RuntimeException ex) {
             log.warn("[auto] 完工轨迹上传失败 caseId={}（不影响订单）: {}", e.getCaseId(), ex.getMessage());
         }
+    }
+
+    /** App 同时按 vehId 报车辆当前位置（不报的话平台查不到车在哪）；没 vehId 或不是数字就跳过 */
+    private void reportVehPosition(RescueTask entity, double gcjLon, double gcjLat) {
+        String vehId = entity.getVehId();
+        if (vehId == null || !vehId.trim().matches("\\d+")) return;
+        double[] w = com.rescue.util.CoordUtil.gcj02ToWgs84(gcjLon, gcjLat);
+        externalApi.reportVehPosition(vehId, w[0], w[1], entity.getEsbToken());
     }
 
     record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}

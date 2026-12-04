@@ -53,7 +53,12 @@ class TaskServicePhotoStageTest {
     }
 
     private void start(String stopAfter, boolean uploadPhotos) {
+        start(stopAfter, uploadPhotos, null);
+    }
+
+    private void start(String stopAfter, boolean uploadPhotos, String vehId) {
         TaskStartRequest req = new TaskStartRequest();
+        req.setVehId(vehId);
         req.setCaseId("2612042700010");
         req.setWorkId("W1");
         req.setInterval(30);
@@ -108,6 +113,29 @@ class TaskServicePhotoStageTest {
         assertEquals(2, a.getValue().size());
         assertEquals(6, b.getValue().size());
         assertEquals("unknow", a.getValue().get(0).get("type"));
+    }
+
+    @Test
+    void everyPointAlsoReportsTheVehiclePositionInWgs84() {
+        start(null, false, "879");
+        runAllTicks();
+
+        org.mockito.ArgumentCaptor<Double> lon = org.mockito.ArgumentCaptor.forClass(Double.class);
+        org.mockito.ArgumentCaptor<Double> lat = org.mockito.ArgumentCaptor.forClass(Double.class);
+        verify(api, times(8)).reportVehPosition(eq("879"), lon.capture(), lat.capture(), eq("tok"));
+        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), eq("2612042700010"), any());
+        // 路线是 GCJ-02，车辆位置按 App 传 WGS-84：南京一带差几百米
+        double[] gcj = com.rescue.util.CoordUtil.wgs84ToGcj02(lon.getAllValues().get(0), lat.getAllValues().get(0));
+        assertEquals(118.700, gcj[0], 1e-6);
+        assertEquals(32.00, gcj[1], 1e-6);
+        assertTrue(Math.abs(lon.getAllValues().get(0) - 118.700) > 0.003);
+    }
+
+    @Test
+    void noVehicleIdNoVehiclePosition() {
+        start(null, false);
+        runAllTicks();
+        verify(api, never()).reportVehPosition(any(), anyDouble(), anyDouble(), any());
     }
 
     @Test

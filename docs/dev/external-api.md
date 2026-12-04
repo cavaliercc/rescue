@@ -123,3 +123,7 @@ These are passed as custom headers and forwarded by the backend to the external 
 **GPS upload notes**:
 - First point uploads after first `intervalSeconds` delay (not immediately on task start)
 - `uploadAppCurPosition` succeeds without esb-token (`retCode=1`)
+
+### Vehicle current position (App / KEFU)
+
+Each tick, besides `POST rms/addRescueProcessAppPosPoints` (per-case `gpsList`, `time` in Beijing time), non-H5 tasks with a numeric `vehId` also post the technician App's vehicle current point `POST rms/addRescueAppPosPoints` (swagger `addCaseAppVehCurPoint`, body `AppPosPoint {vehId, gpsContent: {lat, lon, type:"wgs84", time, ang:-1, speed:-1}}`), coordinates converted GCJ-02 → WGS-84 (`ExternalRescueApiService.reportVehPosition`). Without it the platform has no position for the vehicle: `GET oms/feign/queryRescueVehPosition/{vehId}` returned 没有满足条件的数据 for 879/873 after full simulations (2026-12-04). Failures are only logged.

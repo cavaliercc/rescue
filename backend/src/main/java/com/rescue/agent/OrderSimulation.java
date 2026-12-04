@@ -540,11 +540,15 @@ public class OrderSimulation {
             // 4. workId：调度后平台才生成任务，稍等再取
             // 这次调度过就一定重新取：调度会生成新的救援任务，预检时看到的可能是旧的
             String workId = plan.needDispatch() ? "" : plan.workId();
+            Map<String, Object> rescueTask = null;
             for (int i = 0; workId.isBlank() && i < 3; i++) {
                 sleep(1500);
-                Map<String, Object> t = firstRescueTask(caseId);
-                if (t != null) workId = workIdOf(t);
+                rescueTask = firstRescueTask(caseId);
+                if (rescueTask != null) workId = workIdOf(rescueTask);
             }
+            // 平台实际调度的救援车（任务上的 dispatchVehId / dispatchVehNo）：按车报位置、任务列表显示车牌都用它
+            if (rescueTask == null && !workId.isBlank()) rescueTask = firstRescueTask(caseId);
+            String[] rescueVeh = dispatchedVehicle(rescueTask, plan.vehId());
             if (p.dispatchOnly()) {
                 done.add("按要求停在「已调度」，没有启动模拟" + (workId.isBlank() ? "" : "（救援任务号 " + workId + "）"));
                 return new Result(null, workId, tech.name(), 0, 0, 0, false, false, false, done);
@@ -566,8 +570,8 @@ public class OrderSimulation {
             req.setInterval(p.intervalSeconds());
             req.setJisId(tech.jisId());
             req.setJisName(tech.name());
-            req.setVehId(plan.vehId().isEmpty() ? null : plan.vehId());
-            req.setVehNo(str(plan.order().get("vehNo")));
+            req.setVehId(rescueVeh[0].isEmpty() ? null : rescueVeh[0]);
+            req.setVehNo(rescueVeh[1].isEmpty() ? null : rescueVeh[1]);
             req.setCompanyName(companyName.isEmpty() ? null : companyName);
             req.setCompanyId(intOrNull(plan.order().get("caseFromOrgId")));
             req.setEsbToken(tech.token());
@@ -626,6 +630,20 @@ public class OrderSimulation {
             return (Map<String, Object>) m;
         }
         return null;
+    }
+
+    /**
+     * 救援车 {vehId, vehNo}：优先用平台任务上实际调度的 dispatchVehId / dispatchVehNo，
+     * 没有（没取到任务、调度没带车）就退回计划里的 vehId、车牌留空——不再拿订单里客户车的车牌充数。
+     */
+    static String[] dispatchedVehicle(Map<String, Object> task, String plannedVehId) {
+        String id = task == null ? "" : Objects.toString(task.get("dispatchVehId"), "").trim();
+        String no = task == null ? "" : Objects.toString(task.get("dispatchVehNo"), "").trim();
+        if (id.isEmpty() || "0".equals(id)) {
+            id = plannedVehId == null ? "" : plannedVehId.trim();
+            no = "";
+        }
+        return new String[]{id, no};
     }
 
     /** 与前端 fetchWorkId 同一套字段兜底 */
