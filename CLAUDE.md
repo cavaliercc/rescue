@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~210; most cover com.rescue.agent and TaskService)
+mvn test                              # Run all tests (~240; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -39,7 +39,8 @@ The frontend has no test runner or linter configured; `npm run build` (vue-tsc) 
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`); login JWTs last `JWT_EXPIRATION_MS` (default 30 days — it was 24 h and the 自然语言控制 page kept bouncing people back to `/welcome` with a 401)
 - Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
-- Frontend reads `VITE_API_BASE_URL` from `frontend/.env` (defaults to `http://localhost:8080`)
+- Frontend reads `VITE_API_BASE_URL` from `frontend/.env`; it is left **empty** on purpose, so `/api` stays same-origin (nginx reverse proxy in Docker, Vite `server.proxy` → `localhost:8080` in dev). `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` (JS API) and `VITE_AMAP_SERVICE_KEY` (REST, a different key type) live there too
+- AI助手 needs `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` (plus `AGENT_*` defaults) — passed through `docker-compose.yml` from the repo-root `.env`
 - PostgreSQL database: `rescue` on port 5432
 
 ## Architecture
@@ -54,10 +55,13 @@ dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
 config/      → SecurityConfig, CorsConfig, MyBatisPlusConfig, RestTemplateConfig, TaskSchedulerConfig
 security/    → JwtUtil (JJWT, create/validate) + JwtAuthFilter (OncePerRequestFilter)
 util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password)
-controller/  → REST endpoints (see API Routes below)
+controller/  → REST endpoints (see API Routes below); ExternalCaller auto-fills the cached operator token for SOS proxies
+agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
+              one class per tool family (Order*/Batch*/Report*/Vehicle*), PendingActions (Proposal → confirm),
+              TechBusy (technician occupancy), JdbcActionLog (操作记录)
 ```
 
-**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. Note that `api/http.ts` does **not** attach the Bearer token by itself (the Auth Flow section below is aspirational); `api/agent.ts` adds it per request.
+**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. `api/http.ts` does **not** attach the Bearer token; `api/agent.ts` adds it per request.
 
 ### Frontend Layer Structure
 ```
@@ -66,6 +70,7 @@ src/stores/  → Pinia stores (auth.ts manages token + user state)
 src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welcome`; see Router note)
 src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
 src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
+              agent/AgentChatView.vue (/agent AI助手, 自然语言控制);
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
@@ -85,7 +90,7 @@ src/utils/   → amap.ts (AMap JS API loader, geocode/regeo/district/driving-rou
 **Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route — `LoginView.vue` still exists but is unrouted, so the axios 401 redirect to `/login` falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
-The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, unwraps `ApiResponse.data`, shows Element Plus error messages on failure, and redirects to `/login` on 401.
+`http.ts` has only a response interceptor: it rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`), adds no token, and does no 401 redirect.
 
 ### API Routes
 
@@ -156,10 +161,10 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow
-1. `POST /api/auth/login` → returns JWT token
-2. Token stored in `localStorage` and Pinia `authStore`
-3. All subsequent requests attach token via axios request interceptor
-4. 401 response → `authStore.logout()` + redirect to `/login`
+1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT
+2. Token stored in `localStorage.token` and the Pinia `authStore`; the router guard only checks that it exists
+3. Only `api/agent.ts` sends it (`Authorization: Bearer …`); every other API module calls open routes without it
+4. A 401 from `/api/agent/**` throws `AgentAuthError` → `AgentChatView` runs `auth.logout()` + `router.push('/welcome')`
 
 ## Skill & Workflow Reference
 
@@ -184,9 +189,3 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | 文档创建与编辑 | `lark-doc` |
 | 日历事件管理 | `lark-calendar` |
 | 其他飞书能力（审批、任务、表格等） | `lark-approval` / `lark-task` / `lark-sheets` |
-
-### 合规 & 安全
-| 场景 | 优先使用的 Skill |
-|------|----------------|
-| 医疗数据隐私（PHI/HIPAA） | `hipaa-compliance` |
-| DeFi / 链上金融安全 | `defi-amm-security` |
