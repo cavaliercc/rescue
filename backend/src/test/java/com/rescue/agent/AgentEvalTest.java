@@ -339,6 +339,7 @@ class AgentEvalTest {
         tools.setSettlement(mock(OrderSettlement.class));
         tools.setCostAdjust(mock(OrderCostAdjust.class));
         tools.setBatchCancel(mock(OrderBatchCancel.class));
+        tools.setH5(mock(OrderH5.class));
         return new AgentToolRegistry(tools.all(), new ObjectMapper());
     }
 

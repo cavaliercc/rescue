@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
 
 /**
  * 「给某单跑一遍模拟」的服务端编排，等价于多订单发起页的 {@code simulateRow}（单技师）：
@@ -105,9 +106,7 @@ public class OrderSimulation {
 
         /** 走到停止点大约占全程的比例（签收 0%，到达 25%，开始 50%，与 TaskService 的触发点一致） */
         double flowShare() {
-            String f = flowStop();
-            if (f == null || !autoTechnicianFlow) return 1.0;
-            return switch (f) { case "signed" -> 0.0; case "arrived" -> 0.25; default -> 0.5; };
+            return autoTechnicianFlow ? OrderSimulation.flowShare(flowStop()) : 1.0;
         }
 
         /** signed / arrived / started；其它（null、completed、dispatched）返回 null */
@@ -121,6 +120,17 @@ public class OrderSimulation {
     static final Map<String, String> STOP_LABEL = Map.of(
             "dispatched", "已调度（不启动模拟）", "signed", "技师已签收", "arrived", "技师已到达",
             "started", "开始救援", "completed", "救援完成");
+
+    /** 走到停止点（signed / arrived / started，null = 走完）大约占全程的比例 */
+    static double flowShare(String flowStop) {
+        if (flowStop == null) return 1.0;
+        return switch (flowStop) { case "signed" -> 0.0; case "arrived" -> 0.25; default -> 0.5; };
+    }
+
+    /** 走完 {@code share} 比例的上报点大约要几分钟（至少 1 个点） */
+    static int minutes(int points, double share, int intervalSeconds) {
+        return (int) Math.ceil(Math.max(1, Math.ceil(points * share)) * (double) intervalSeconds / 60);
+    }
 
     static String normalizeStop(String v) {
         if (v == null || v.isBlank()) return null;
@@ -157,13 +167,12 @@ public class OrderSimulation {
 
         /** 别家已签收 / 已调度：要先收回（回到未派单）再派 */
         public boolean retractFirst() {
-            return needAssign && statusOf(order) >= 20;
+            return OrderSimulation.retractFirst(order, needAssign);
         }
 
         /** 要改派时原来那家（名称 + 编号）；全新派单返回 null */
         public String reassignFrom() {
-            if (!needAssign || statusOf(order) < 10 || order.get("caseToOrgId") == null) return null;
-            return str(order.get("caseToOrgName")) + "（" + order.get("caseToOrgId") + "）";
+            return OrderSimulation.reassignFrom(order, needAssign);
         }
 
         /** 给用户确认用的一段话：这一步会动平台的哪些东西 */
@@ -171,13 +180,7 @@ public class OrderSimulation {
             List<String> lines = new ArrayList<>();
             lines.add("订单 " + params.caseId() + "（" + str(order.get("caseStatusName")) + "，"
                     + str(order.get("rescueCategoryName")) + "，" + str(order.get("vehNo")) + "）");
-            if (retractFirst()) {
-                lines.add("· 先收回：这单已被「" + reassignFrom() + "」" + str(order.get("caseStatusName"))
-                        + "，先把订单收回（对方的救援任务一起取消），再派单给救援机构 " + rescueOrgId);
-            } else if (needAssign) {
-                lines.add(reassignFrom() == null ? "· 派单给救援机构 " + rescueOrgId
-                        : "· 改派：从「" + reassignFrom() + "」改派给救援机构 " + rescueOrgId + "（平台自动派过去的，还没签收）");
-            }
+            if (needAssign) lines.add(assignNote(order, rescueOrgId));
             if (needDispatch) {
                 lines.add("· 调度技师 " + tech.name() + "（" + tech.jisId() + "），救援项目保持订单原项目「"
                         + str(order.get("rescueCategoryName")) + "」，车辆：" + vehNote);
@@ -196,8 +199,7 @@ public class OrderSimulation {
                 lines.add("· 路线：" + str(order.get("rescueAddress")) + " → " + route.destAddress()
                         + (route.random() ? "（随机终点，只用于 GPS 轨迹，不回传平台）" : ""));
                 int full = route.minutes(params.intervalSeconds());
-                int part = (int) Math.ceil(Math.max(1, Math.ceil(route.points().size() * params.flowShare()))
-                        * (double) params.intervalSeconds() / 60);
+                int part = minutes(route.points().size(), params.flowShare(), params.intervalSeconds());
                 lines.add("· 驾车 " + route.km() + " km，" + route.points().size() + " 个上报点，"
                         + (params.flowStop() == null ? "约 " + full + " 分钟跑完" : "约 " + part + " 分钟走到「" + STOP_LABEL.get(params.flowStop()) + "」"));
             } else {
@@ -253,46 +255,20 @@ public class OrderSimulation {
      */
     Plan check(Params p, boolean requireIdleTech) {
         String caseId = p.caseId();
-        if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
+        Startable s = startable(caseId);
         Tech wanted = p.tech() == null || p.tech().isBlank() ? null : resolve(p.tech());
-        if (!amap.configured()) throw new IllegalStateException("后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），规划不了路线");
-
-        Map<String, Object> order = unwrap(orders.queryOrder(caseId), "查订单");
-        if (order == null) throw new IllegalStateException("平台上查不到订单 " + caseId);
+        Map<String, Object> order = s.order();
         int status = statusOf(order);
-        // 自动技师流程从签收开始，>22（25 救援中 / 36 已完成 / 38 空驶 / 40 已取消 …）的单 jisSign 必然失败
-        if (status < 0 || status > 22) {
-            throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
-                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单"
-                    + (status == 36 || status == 38 || status == 40 ? ""
-                    : "；如果是本系统模拟停在中途的单，用续跑（resume_order）；想从头重来，先收回订单（retract_order）再模拟"));
-        }
-        AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
-        if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");
-        AmapService.Point destination = point(order.get("destLon"), order.get("destLat"));
-
-        List<String> busyCase = taskService.activeTaskIds(caseId, null);
-        if (!busyCase.isEmpty()) {
-            throw new IllegalStateException("订单 " + caseId + " 已有运行中的模拟任务 " + busyCase.get(0) + "，先停掉再跑");
-        }
 
         Map<String, Object> firstTask = firstRescueTask(caseId);
         String dispatchedJisId = firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisId"), "");
         String workId = firstTask == null ? "" : workIdOf(firstTask);
-        boolean needAssign = status < 10;
-        boolean needDispatch = status < 22;
         int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
         Integer toOrg = intOrNull(order.get("caseToOrgId"));
-        // 平台建单后常自动派给别家（2026-11-30 起新单约 50 秒后自动派到 1030 三盟）。还停在「已派单」(10) 就先改派给
-        // 本系统的救援机构（agentAssign 对 10 的单同样有效，2611302700017 实测）。别家已签收（20）/ 已调度（22）的 agentAssign 改不了，
-        // 先收回（rms/retractToAgent，订单回到 0、对方任务变 40，2611302700024 实测）再派
-        if (status == 10 && toOrg != null && toOrg != orgId) needAssign = true;
-        if ((status == 20 || status == 22) && toOrg != null && toOrg != orgId) {
-            if (closing == null) {
-                throw new IllegalStateException("订单 " + caseId + " 已被「" + str(order.get("caseToOrgName")) + "」（" + toOrg
-                        + "）签收，改派不了，本系统的技师（属于 " + orgId + "）也调度不了这单");
-            }
-            needAssign = true;
+        boolean needAssign = needAssign(order, orgId);
+        boolean needDispatch = status < 22;
+        if (retractFirst(order, needAssign)) {
+            requireRetract(caseId, order, orgId);
             needDispatch = true;
             firstTask = null; // 那是别家的任务 / 技师，和本系统无关
             dispatchedJisId = "";
@@ -336,7 +312,151 @@ public class OrderSimulation {
             }
         }
         return new Plan(p, order, workId, dispatchedJisId, tech, needAssign, orgId, needDispatch,
-                vehId, vehNote, origin, destination, destination == null ? "" : str(order.get("destAddress")), warnings, null);
+                vehId, vehNote, s.origin(), s.dest(), s.destAddress(), warnings, null);
+    }
+
+    // ── simulate_order 与 H5 模拟（OrderH5）共用 ────────────────
+
+    /** 能开始模拟的订单：状态 0~22、本系统没有运行中的任务、有救援坐标 */
+    record Startable(Map<String, Object> order, AmapService.Point origin, AmapService.Point dest, String destAddress) {
+    }
+
+    Startable startable(String caseId) {
+        if (caseId == null || !caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
+        if (!amap.configured()) throw new IllegalStateException("后端未配置高德 Web 服务 key（.env 的 AMAP_SERVICE_KEY），规划不了路线");
+        Map<String, Object> order = unwrap(orders.queryOrder(caseId), "查订单");
+        if (order == null) throw new IllegalStateException("平台上查不到订单 " + caseId);
+        int status = statusOf(order);
+        // 技师流程从签收开始，>22（25 救援中 / 36 已完成 / 38 空驶 / 40 已取消 …）的单 jisSign 必然失败
+        if (status < 0 || status > 22) {
+            throw new IllegalStateException("订单 " + caseId + " 当前是「" + str(order.get("caseStatusName"))
+                    + "」（" + status + "），已在技师流程中或已结束，只能模拟 未派单 / 已派单 / 供应商已签收 / 供应商已调度 的单"
+                    + (status == 36 || status == 38 || status == 40 ? ""
+                    : "；如果是本系统模拟停在中途的单，用续跑（resume_order）；想从头重来，先收回订单（retract_order）再模拟"));
+        }
+        AmapService.Point origin = point(order.get("rescueLon"), order.get("rescueLat"));
+        if (origin == null) throw new IllegalStateException("订单 " + caseId + " 没有救援坐标，规划不了路线");
+        List<String> busyCase = taskService.activeTaskIds(caseId, null);
+        if (!busyCase.isEmpty()) {
+            throw new IllegalStateException("订单 " + caseId + " 已有运行中的模拟任务 " + busyCase.get(0) + "，先停掉再跑");
+        }
+        AmapService.Point dest = point(order.get("destLon"), order.get("destLat"));
+        return new Startable(order, origin, dest, dest == null ? "" : str(order.get("destAddress")));
+    }
+
+    /**
+     * 要不要派 / 改派到 orgId。平台建单后常自动派给别家（2026-11-30 起新单约 50 秒后自动派到 1030 三盟）。还停在「已派单」(10)
+     * 就改派给本系统的救援机构（agentAssign 对 10 的单同样有效，2611302700017 实测）。别家已签收（20）/ 已调度（22）的
+     * agentAssign 改不了，先收回（rms/retractToAgent，订单回到 0、对方任务变 40，2611302700024 实测）再派，见 {@link #retractFirst}
+     */
+    static boolean needAssign(Map<String, Object> order, int orgId) {
+        int status = statusOf(order);
+        Integer toOrg = intOrNull(order.get("caseToOrgId"));
+        return status < 10 || ((status == 10 || status == 20 || status == 22) && toOrg != null && toOrg != orgId);
+    }
+
+    /** 别家已签收 / 已调度：要先收回（回到未派单）再派 */
+    static boolean retractFirst(Map<String, Object> order, boolean needAssign) {
+        return needAssign && statusOf(order) >= 20;
+    }
+
+    /** 要改派时原来那家（名称 + 编号）；全新派单返回 null */
+    static String reassignFrom(Map<String, Object> order, boolean needAssign) {
+        if (!needAssign || statusOf(order) < 10 || order.get("caseToOrgId") == null) return null;
+        return str(order.get("caseToOrgName")) + "（" + order.get("caseToOrgId") + "）";
+    }
+
+    /** 确认卡上「派单 / 改派 / 先收回」那一行（要派单时才调） */
+    static String assignNote(Map<String, Object> order, int orgId) {
+        String from = reassignFrom(order, true);
+        if (retractFirst(order, true)) {
+            return "· 先收回：这单已被「" + from + "」" + str(order.get("caseStatusName"))
+                    + "，先把订单收回（对方的救援任务一起取消），再派单给救援机构 " + orgId;
+        }
+        return from == null ? "· 派单给救援机构 " + orgId
+                : "· 改派：从「" + from + "」改派给救援机构 " + orgId + "（平台自动派过去的，还没签收）";
+    }
+
+    /** 要先收回的单，预检时确认收得回（单测里没设 OrderClosing 就拒） */
+    void requireRetract(String caseId, Map<String, Object> order, int orgId) {
+        if (closing == null) {
+            throw new IllegalStateException("订单 " + caseId + " 已被「" + str(order.get("caseToOrgName")) + "」（"
+                    + order.get("caseToOrgId") + "）签收，改派不了，本系统的技师（属于 " + orgId + "）也调度不了这单");
+        }
+    }
+
+    /** 按需 先收回 → 派单 / 改派到 orgId，做了什么写进 done */
+    void assign(String caseId, Map<String, Object> order, int orgId, String operatorToken, List<String> done) {
+        if (!needAssign(order, orgId)) return;
+        String from = reassignFrom(order, true);
+        boolean retract = retractFirst(order, true);
+        if (retract) {
+            requireRetract(caseId, order, orgId);
+            closing.retractForReassign(caseId, from);
+            done.add("已把订单从「" + from + "」收回");
+        }
+        rescueCases.agentAssign(caseId, orgId, operatorToken);
+        done.add(from == null || retract ? "已派单给救援机构 " + orgId : "已从「" + from + "」改派给救援机构 " + orgId);
+    }
+
+    /** 测试里调小 */
+    long taskWaitMs = 1500;
+
+    /** 派单 / 调度后平台才生成救援任务：稍等再取，最多 3 次；取不到返回 null */
+    Map<String, Object> awaitRescueTask(String caseId) {
+        for (int i = 0; i < 3; i++) {
+            sleep(taskWaitMs);
+            Map<String, Object> t = firstRescueTask(caseId);
+            if (t != null && !workIdOf(t).isBlank()) return t;
+        }
+        return null;
+    }
+
+    /** 启动请求里各通道都一样的字段 */
+    static TaskStartRequest baseRequest(String caseId, String workId, Map<String, Object> order, double speedKmh,
+                                        int intervalSeconds, boolean autoFlow, boolean photos, String flowStop) {
+        TaskStartRequest req = new TaskStartRequest();
+        req.setCaseId(caseId);
+        req.setWorkId(workId == null || workId.isBlank() ? null : workId);
+        req.setSpeed(speedKmh);
+        req.setInterval(intervalSeconds);
+        req.setCompanyId(intOrNull(order.get("caseFromOrgId")));
+        req.setAutoTechnicianFlow(autoFlow);
+        req.setUploadPhotos(photos);
+        req.setRescueType(intOrNull(order.get("rescueType")));
+        req.setRescueCategoryName(str(order.get("rescueCategoryName")));
+        req.setReportEnabled(false);
+        req.setStopAfter(autoFlow ? flowStop : null);
+        return req;
+    }
+
+    /**
+     * 启动 GPS 任务。自动技师流程的签收在启动时同步做：没签上（技师有别的执行中任务、H5 验证码错 …）后面全会失败，
+     * 就停掉任务，抛 {@code signFailed.apply(taskId, 原因)}。
+     */
+    String launch(TaskStartRequest req, List<AmapService.Point> points, BiFunction<String, String, String> signFailed) {
+        List<TaskService.RoutePoint> rp = new ArrayList<>();
+        for (AmapService.Point pt : points) rp.add(new TaskService.RoutePoint(pt.lon(), pt.lat()));
+        String taskId = taskService.start(req, rp).getTaskId();
+        if (Boolean.TRUE.equals(req.getAutoTechnicianFlow())) {
+            TaskService.TaskStatus st = taskService.getStatus(taskId);
+            if (st != null && !st.isSigned()) {
+                taskService.stop(taskId);
+                throw new IllegalStateException(signFailed.apply(taskId, st.getFlowError() == null ? "原因见任务日志" : st.getFlowError()));
+            }
+        }
+        return taskId;
+    }
+
+    /**
+     * 启动后的两句：已启动 … / 刚启动还在跑、约几分钟后跑完。明说「刚启动、还没跑完」：模型曾把「已启动模拟任务」
+     * 说成「已启动并跑完全程模拟」（2026-12-03 评测 5/10）
+     */
+    static void startedNotes(List<String> done, String what, String taskId, String destAddress, String flowStop, int minutes) {
+        String stop = flowStop == null ? null : "「" + STOP_LABEL.get(flowStop) + "」";
+        done.add("已启动" + what + " " + taskId + "（终点：" + destAddress + "）" + (stop == null ? "" : "，走到" + stop + "就结束"));
+        done.add("模拟刚启动，现在还在跑，约 " + Math.max(1, minutes) + " 分钟后" + (stop == null ? "跑完" : "走到" + stop)
+                + "（进度看进度卡或 task_status）");
     }
 
     /** 预检 + 路线预览（只读，会调高德）：给确认卡用 */
@@ -348,17 +468,21 @@ public class OrderSimulation {
     /** 定终点（没有就随机）→ 规划 → 重采样；里程远低于目标或点太少时给出提示 */
     RoutePreview previewRoute(Plan plan) {
         Params p = plan.params();
-        AmapService.Point dest = plan.destination();
-        String destAddress = plan.destinationAddress();
+        return previewRoute(plan.origin(), plan.destination(), plan.destinationAddress(), p.randomDestKm(), p.speedKmh(), p.intervalSeconds());
+    }
+
+    /** 同上，不依赖 Plan（H5 模拟 {@link OrderH5} 也用） */
+    RoutePreview previewRoute(AmapService.Point origin, AmapService.Point dest, String destAddress,
+                              double randomDestKm, double speedKmh, int intervalSeconds) {
         boolean random = dest == null;
-        double target = Math.max(0.5, p.randomDestKm());
+        double target = Math.max(0.5, randomDestKm);
         if (random) {
-            AmapService.Destination d = amap.pickDestination(plan.origin(), target);
+            AmapService.Destination d = amap.pickDestination(origin, target);
             dest = d.point();
             destAddress = d.address();
         }
-        AmapService.Route route = amap.planDriving(plan.origin(), dest);
-        List<AmapService.Point> points = AmapService.resample(route.points(), p.speedKmh() / 3.6 * p.intervalSeconds());
+        AmapService.Route route = amap.planDriving(origin, dest);
+        List<AmapService.Point> points = AmapService.resample(route.points(), speedKmh / 3.6 * intervalSeconds);
         if (points.size() < 2) throw new IllegalStateException("路线太短或步长太大，采样点不足：调低速度或上报间隔");
         double km = Math.round(route.distanceMeters() / 100.0) / 10.0;
         List<String> warnings = new ArrayList<>();
@@ -366,7 +490,7 @@ public class OrderSimulation {
             warnings.add("随机终点只找到 " + km + " km 的路线（目标 " + target + " km），救援点附近路网稀疏（景区 / 湖边 / 园区）");
         }
         if (points.size() < MIN_GOOD_POINTS) {
-            int minutes = (int) Math.ceil(points.size() * (double) p.intervalSeconds() / 60);
+            int minutes = (int) Math.ceil(points.size() * (double) intervalSeconds / 60);
             warnings.add("只有 " + points.size() + " 个上报点，签收→完成会在约 " + minutes
                     + " 分钟内走完；想更像真实救援可以调低速度或缩短上报间隔" + (random ? "、调大随机终点里程" : ""));
         }
@@ -516,15 +640,7 @@ public class OrderSimulation {
             String operatorToken = auth.getCachedToken();
 
             // 3. 派单 / 调度
-            if (plan.retractFirst()) {
-                closing.retractForReassign(caseId, plan.reassignFrom());
-                done.add("已把订单从「" + plan.reassignFrom() + "」收回");
-            }
-            if (plan.needAssign()) {
-                rescueCases.agentAssign(caseId, plan.rescueOrgId(), operatorToken);
-                done.add(plan.reassignFrom() == null || plan.retractFirst() ? "已派单给救援机构 " + plan.rescueOrgId()
-                        : "已从「" + plan.reassignFrom() + "」改派给救援机构 " + plan.rescueOrgId());
-            }
+            assign(caseId, plan.order(), plan.rescueOrgId(), operatorToken, done);
             if (plan.needDispatch()) {
                 DispatchTechnicianRequest d = new DispatchTechnicianRequest();
                 d.setRescueJsId(tech.jisId());
@@ -540,21 +656,14 @@ public class OrderSimulation {
             // 4. workId：调度后平台才生成任务，稍等再取
             // 这次调度过就一定重新取：调度会生成新的救援任务，预检时看到的可能是旧的
             String workId = plan.needDispatch() ? "" : plan.workId();
-            Map<String, Object> rescueTask = null;
-            for (int i = 0; workId.isBlank() && i < 3; i++) {
-                sleep(1500);
-                rescueTask = firstRescueTask(caseId);
-                if (rescueTask != null) workId = workIdOf(rescueTask);
-            }
+            Map<String, Object> rescueTask = workId.isBlank() ? awaitRescueTask(caseId) : firstRescueTask(caseId);
+            if (workId.isBlank() && rescueTask != null) workId = workIdOf(rescueTask);
             // 平台实际调度的救援车（任务上的 dispatchVehId / dispatchVehNo）：按车报位置、任务列表显示车牌都用它
-            if (rescueTask == null && !workId.isBlank()) rescueTask = firstRescueTask(caseId);
             String[] rescueVeh = dispatchedVehicle(rescueTask, plan.vehId());
             if (p.dispatchOnly()) {
                 done.add("按要求停在「已调度」，没有启动模拟" + (workId.isBlank() ? "" : "（救援任务号 " + workId + "）"));
                 return new Result(null, workId, tech.name(), 0, 0, 0, false, false, false, done);
             }
-            String destAddress = route.destAddress();
-            boolean randomDest = route.random();
             List<AmapService.Point> points = route.points();
             boolean autoFlow = p.autoTechnicianFlow() && !workId.isBlank();
             boolean photos = p.uploadPhotos() && autoFlow;
@@ -563,50 +672,22 @@ public class OrderSimulation {
             }
 
             // 5. 启动 GPS 任务
-            TaskStartRequest req = new TaskStartRequest();
-            req.setCaseId(caseId);
-            req.setWorkId(workId.isBlank() ? null : workId);
-            req.setSpeed(p.speedKmh());
-            req.setInterval(p.intervalSeconds());
+            TaskStartRequest req = baseRequest(caseId, workId, plan.order(), p.speedKmh(), p.intervalSeconds(), autoFlow, photos, p.flowStop());
             req.setJisId(tech.jisId());
             req.setJisName(tech.name());
             req.setVehId(rescueVeh[0].isEmpty() ? null : rescueVeh[0]);
             req.setVehNo(rescueVeh[1].isEmpty() ? null : rescueVeh[1]);
             req.setCompanyName(companyName.isEmpty() ? null : companyName);
-            req.setCompanyId(intOrNull(plan.order().get("caseFromOrgId")));
             req.setEsbToken(tech.token());
             req.setChannel(tech.app() ? "APP" : TaskService.CHANNEL_KEFU);
-            req.setAutoTechnicianFlow(autoFlow);
-            req.setUploadPhotos(photos);
-            req.setRescueType(intOrNull(plan.order().get("rescueType")));
-            req.setRescueCategoryName(str(plan.order().get("rescueCategoryName")));
-            req.setReportEnabled(false);
-            req.setStopAfter(autoFlow ? p.flowStop() : null);
-            List<TaskService.RoutePoint> rp = new ArrayList<>();
-            for (AmapService.Point pt : points) rp.add(new TaskService.RoutePoint(pt.lon(), pt.lat()));
-            TaskService.StartResult started = taskService.start(req, rp);
-            // 签收在启动时同步做：失败了（典型是「技师已经有执行中的任务」）后面的步骤全会失败，别空跑 GPS
-            if (autoFlow) {
-                TaskService.TaskStatus st = taskService.getStatus(started.getTaskId());
-                if (st != null && !st.isSigned()) {
-                    taskService.stop(started.getTaskId());
-                    String why = st.getFlowError() == null ? "原因见任务日志" : st.getFlowError();
-                    throw new IllegalStateException("技师签收失败，模拟任务 " + started.getTaskId() + " 已停下，订单停在「已调度」：" + why
-                            + (why.contains("执行中的任务") ? "（" + tech.name() + " 在平台上还挂着别的单，先把那单跑完、取消或空驶）" : ""));
-                }
-            }
-            done.add("已启动模拟任务 " + started.getTaskId() + "（终点：" + destAddress + "）"
-                    + (autoFlow && p.flowStop() != null ? "，走到「" + STOP_LABEL.get(p.flowStop()) + "」就结束" : ""));
-
+            String taskId = launch(req, points, (id, why) -> "技师签收失败，模拟任务 " + id + " 已停下，订单停在「已调度」：" + why
+                    + (why.contains("执行中的任务") ? "（" + tech.name() + " 在平台上还挂着别的单，先把那单跑完、取消或空驶）" : ""));
+            String flowStop = autoFlow ? p.flowStop() : null;
             // 停在中途时预计时长按那一步的进度算
-            double share = autoFlow ? p.flowShare() : 1.0;
-            int minutes = (int) Math.ceil(Math.max(1, Math.ceil(points.size() * share)) * (double) p.intervalSeconds() / 60);
-            // 明说「刚启动、还没跑完」：模型曾把「已启动模拟任务」说成「已启动并跑完全程模拟」（2026-12-03 评测 5/10）
-            done.add("模拟刚启动，现在还在跑，约 " + Math.max(1, minutes) + " 分钟后"
-                    + (autoFlow && p.flowStop() != null ? "走到「" + STOP_LABEL.get(p.flowStop()) + "」" : "跑完")
-                    + "（进度看进度卡或 task_status）");
-            return new Result(started.getTaskId(), workId, tech.name(), points.size(),
-                    route.km(), minutes, randomDest, autoFlow, photos, done);
+            int minutes = minutes(points.size(), autoFlow ? p.flowShare() : 1.0, p.intervalSeconds());
+            startedNotes(done, "模拟任务", taskId, route.destAddress(), flowStop, minutes);
+            return new Result(taskId, workId, tech.name(), points.size(),
+                    route.km(), minutes, route.random(), autoFlow, photos, done);
         } catch (RuntimeException e) {
             String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
             throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);
@@ -620,7 +701,7 @@ public class OrderSimulation {
      * 这单当前有效的救援任务。任务状态 40 / 44 是已取消 / 已结束——取消救援任务（cancel_task）后再派，列表里会同时有
      * 旧的已取消任务和新任务，拿旧的去签收平台回「[10002] 任务已取消，请刷新列表」（2026-11-30 实测）。
      */
-    private Map<String, Object> firstRescueTask(String caseId) {
+    Map<String, Object> firstRescueTask(String caseId) {
         ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
         if (resp.getCode() != 200) return null;
         for (Object row : RescueAgentTools.rowsOf(resp.getData())) {
