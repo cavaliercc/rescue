@@ -124,4 +124,20 @@ class OrderCheckTest {
         assertEquals("有问题", out.get("verdict"), "平台已完成就该传齐");
         assertTrue(String.valueOf(out.get("details")).contains("本系统没有这单的模拟记录"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void severalOrdersAreCheckedTogetherAndOneThatCannotBeQueriedDoesNotStopTheRest() {
+        platform(36, "已完成");
+        flow("completed", 4, null);
+        when(orders.queryOrder("2612060000002")).thenReturn(ApiResponse.fail("查询失败"));
+        Map<String, Object> out = check.checkMany(List.of(CASE, "2612060000002"));
+        assertEquals("共 2 单：正常 1 单，查询失败 1 单", out.get("summary"));
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) out.get("orders");
+        assertEquals("正常", rows.get(0).get("verdict"));
+        assertTrue(!rows.get(0).containsKey("details"), "批量不带明细");
+        assertEquals("查询失败", rows.get(1).get("verdict"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> check.checkMany(java.util.Collections.nCopies(11, CASE)));
+    }
 }

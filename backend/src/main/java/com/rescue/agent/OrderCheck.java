@@ -81,6 +81,36 @@ final class OrderCheck {
         return out;
     }
 
+    /** 一次最多核对几单 */
+    static final int MAX_BATCH = 10;
+
+    /** 多单一起核对：每单只留结论和问题（明细太长），查不了的单记「查询失败」不影响其它单 */
+    Map<String, Object> checkMany(List<String> caseIds) {
+        if (caseIds.size() > MAX_BATCH) throw new IllegalArgumentException("一次最多核对 " + MAX_BATCH + " 单，收到 " + caseIds.size() + " 单");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        Map<String, Integer> tally = new LinkedHashMap<>();
+        for (String id : caseIds) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("caseId", id);
+            try {
+                Map<String, Object> one = check(id);
+                row.put("verdict", one.get("verdict"));
+                row.put("problems", one.get("problems"));
+            } catch (RuntimeException e) {
+                row.put("verdict", "查询失败");
+                row.put("problems", List.of(String.valueOf(e.getMessage())));
+            }
+            tally.merge(String.valueOf(row.get("verdict")), 1, Integer::sum);
+            rows.add(row);
+        }
+        List<String> parts = new ArrayList<>();
+        tally.forEach((k, v) -> parts.add(k + " " + v + " 单"));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("summary", "共 " + rows.size() + " 单：" + String.join("，", parts));
+        out.put("orders", rows);
+        return out;
+    }
+
     private static int stepOf(String stopAfter) {
         return switch (stopAfter) {
             case "signed" -> 1;

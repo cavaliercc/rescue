@@ -25,6 +25,26 @@
   }
  },
  {
+  "id": "q-check-many",
+  "say": "2612032700036、2612032700037、2612032700038 都跑完了，核对一下",
+  "note": "多单核对一次调用 caseIds",
+  "expect": [
+   "check_order"
+  ],
+  "args": {
+   "check_order": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ]
+   }
+  },
+  "maxCalls": {
+   "check_order": 1
+  }
+ },
+ {
   "id": "q-external",
   "say": "HGDD2612010001 这单到哪了",
   "note": "外部单号直接传给目标工具，不用先 find_orders_by_key",

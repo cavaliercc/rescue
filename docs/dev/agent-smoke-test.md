@@ -43,6 +43,8 @@ docker compose up --build -d backend frontend   # 仓库根目录
 4. 「**核对一下 C**」
    - ✅ 结论「有问题」，列出「缺 N 种必拍照片：…」。
    - ⚠️ 对着平台 C 订单详情的「补传照片」核对缺的类型一致——验证 `getCasePictures/v2` 里「-缺照片」的语义（`OrderAudit.pictures`）。
+5. 「**B、C 一起核对一下**」
+   - ✅ 一次调用，汇总「共 2 单：正常 1 单，有问题 1 单」，C 的问题和上一步一致。
 
 ## 4. H5 模拟（D）
 
