@@ -56,6 +56,7 @@ public class RescueAgentTools {
     private final OrderDispatch dispatch;
     private final OrderOperations operations;
     private final OrderAudit audit;
+    private final OrderCheck check;
     private final OrderDuty duty;
     private final OrderRespond respond;
     private final ObjectMapper mapper;
@@ -97,6 +98,7 @@ public class RescueAgentTools {
         this.dispatch = dispatch;
         this.operations = operations;
         this.audit = audit;
+        this.check = new OrderCheck(orders, taskService, audit);
         this.duty = duty;
         this.respond = respond;
         this.mapper = mapper;
@@ -210,6 +212,13 @@ public class RescueAgentTools {
                     }
                     return out;
                 }));
+
+        list.add(new AgentTool("check_order",
+                "跑完自动核对（只读）：一次查完平台订单状态、本系统这单最近一次模拟（走到哪一步、GPS 点数和上报失败次数、技师流程报错）、"
+                        + "平台案件附件（有效照片张数、缺哪些必拍照片），给出 verdict（正常 / 有问题 / 还在跑）和 problems 清单。"
+                        + "按设定停在中途的不算问题。用户说「检查 / 核对一下这单」「跑得对不对」「照片传齐没」时用它，不要自己拼 query_order + task_status。",
+                schema(Map.of("caseId", str("订单号或外部单号")), "caseId"), false,
+                args -> check.check(requireCaseId(args, "caseId"))));
 
         list.add(new AgentTool("task_logs",
                 "查某个模拟任务的 GPS 位置上报历史（分页，最新在前）。",

@@ -20,7 +20,7 @@
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
+  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
   `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
@@ -145,6 +145,12 @@
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
   - 两者执行前重新预检（任务号变了就拒）、成功后停掉本系统这单还在跑的模拟任务并回查平台状态；平台拒绝就抛、不停本地任务。
+- **`check_order`**（`OrderCheck`，只读，2026-12-06 起）：跑完自动核对，一次查完 平台订单状态 + 本系统这单最近一次模拟
+  （`TaskService.latestFlow`：走到哪步、GPS 点数；`getStatus` 的 `flowError` / `photoMessage`；`getLogs` 数上报失败次数）+ 平台案件附件
+  （`OrderAudit.pictures` = `GET oms/getCasePictures/v2/{caseId}`，管理员令牌：有效照片张数 + `fileTypeDesc` 带「-缺照片」的必拍类型），
+  给出 `verdict`（正常 / 有问题 / 还在跑）+ `problems` + `details`。算问题的：本系统完成但平台不是 36、自动流程没走到设定停止点就停了、
+  流程报错、GPS 上报失败、平台已完成（或模拟走完且开了传照片）还缺必拍照片。按 `stopAfter` 停在中途的不算问题，缺的照片只记在 details。
+  本系统没模拟记录的单只核对平台。**「-缺照片」的语义只在 `OrderAudit` 里用过，还没对着真实平台核对过**，第一次实跑时确认。
 - **`tech_busy`**（`TechBusy` + `VehicleTasks`）：技师在平台上被哪几单占着。**先走快路**（2026-11-30 起，接口从 `ai-control/catalog`
   的 v3 接口清单里找到）：`GET oms/queryBindVehJis/{1057}`（车 ↔ 技师，缓存 10 分钟）→ `GET oms/monitorCenter/vehTaskList/{vehId}`
   （车上当前任务，4098 = 没有），坐席令牌，热的时候工具 1.3 s。快路查不到「调度时没带车」的单；技师没绑车 / 接口失败才退回下面的扫描，

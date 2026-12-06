@@ -320,7 +320,15 @@ public class OrderAudit {
     }
 
     int countValidPictures(String caseId) {
-        ApiResponse<Integer> res = caller.callAsAdmin("查询案件附件", token -> {
+        return pictures(caseId).valid();
+    }
+
+    /** 案件附件：有效照片张数 + 平台标了「-缺照片」的类型（必拍但还没传的） */
+    record Pictures(int valid, List<String> missing) {
+    }
+
+    Pictures pictures(String caseId) {
+        ApiResponse<Pictures> res = caller.callAsAdmin("查询案件附件", token -> {
             HttpHeaders headers = new HttpHeaders();
             headers.set("esb-token", token);
             ResponseEntity<Map> resp = http.exchange(baseUrl + "/api/oms/getCasePictures/v2/" + caseId,
@@ -328,29 +336,33 @@ public class OrderAudit {
             Map<?, ?> body = resp.getBody();
             if (body == null) return ApiResponse.fail("查询案件附件无响应");
             Object code = body.get("retCode");
-            if (String.valueOf(RET_EMPTY).equals(String.valueOf(code))) return ApiResponse.ok(0);
+            if (String.valueOf(RET_EMPTY).equals(String.valueOf(code))) return ApiResponse.ok(new Pictures(0, List.of()));
             if (!ExternalRetCode.isSuccess(code)) {
                 return ApiResponse.fail("查询案件附件失败：[" + code + "] " + body.get("retMsg"));
             }
             Object raw = body.get("list");
-            if (!(raw instanceof List<?> list)) return ApiResponse.ok(0);
+            if (!(raw instanceof List<?> list)) return ApiResponse.ok(new Pictures(0, List.of()));
             int count = 0;
+            List<String> missing = new ArrayList<>();
             for (Object item : list) {
                 if (!(item instanceof Map<?, ?> m)) continue;
                 String desc = OrderSimulation.str(m.get("fileTypeDesc"));
-                if (desc.contains("-缺照片")) continue;
+                if (desc.contains("-缺照片")) {
+                    missing.add(desc.replace("-缺照片", ""));
+                    continue;
+                }
                 Integer recStatus = OrderSimulation.intOrNull(m.get("recStatus"));
                 if (recStatus != null && recStatus == 0) continue;
                 String url = OrderSimulation.str(m.get("fileUrl"));
                 String fileId = OrderSimulation.str(m.get("fileId"));
                 if (!url.isBlank() || !fileId.isBlank()) count++;
             }
-            return ApiResponse.ok(count);
+            return ApiResponse.ok(new Pictures(count, missing));
         });
         if (res == null || res.getCode() != 200) {
             throw new IllegalStateException(res == null ? "查询案件附件无响应" : res.getMsg());
         }
-        return res.getData() == null ? 0 : res.getData();
+        return res.getData() == null ? new Pictures(0, List.of()) : res.getData();
     }
 
     private String findWorkId(String caseId) {

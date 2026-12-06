@@ -52,6 +52,7 @@ public class AgentService {
             Map.entry("find_orders_by_key", "按外部单号反查"),
             Map.entry("list_orders", "查询订单列表"),
             Map.entry("task_status", "查询模拟任务状态"),
+            Map.entry("check_order", "核对订单（状态 / GPS / 照片）"),
             Map.entry("task_logs", "查询 GPS 上报日志"),
             Map.entry("list_customers", "查询客户名录"),
             Map.entry("list_platform_report_scenes", "查询平台报备场景"),
@@ -102,7 +103,7 @@ public class AgentService {
             - 坐席/客服/供应商/技师令牌由后端自动管理，用户无需提供 token。
 
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
-            - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history。
+            - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论）：check_order。
             - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
