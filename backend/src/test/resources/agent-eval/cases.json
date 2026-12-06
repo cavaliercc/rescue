@@ -305,6 +305,27 @@
   ]
  },
  {
+  "id": "s-dispatch-many",
+  "say": "2612032700036、2612032700037、2612032700038 都派给 1057",
+  "note": "多单派单一次调用、一张确认卡（实测：5 张卡来不及点，过期了重发）",
+  "expect": [
+   "dispatch_order"
+  ],
+  "args": {
+   "dispatch_order": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ],
+    "company": "1057"
+   }
+  },
+  "maxCalls": {
+   "dispatch_order": 1
+  }
+ },
+ {
   "id": "t-pause",
   "say": "暂停 TASK_1796286345507",
   "expect": [
@@ -574,6 +595,45 @@
     "caseId": "2612032700036",
     "scene": "~客户等不及"
    }
+  }
+ },
+ {
+  "id": "o-report-multi",
+  "say": "2612032700036 报备客户等不及和架小轮",
+  "note": "同一单多条报备一次调用、一张确认卡",
+  "expect": [
+   "submit_report"
+  ],
+  "args": {
+   "submit_report": {
+    "caseId": "2612032700036",
+    "scenes": [
+     "客户等不及",
+     "架小轮"
+    ]
+   }
+  },
+  "maxCalls": {
+   "submit_report": 1
+  }
+ },
+ {
+  "id": "o-report-random",
+  "say": "2612032700036 随机报 3 条问题报备",
+  "note": "只给条数：count 随机挑场景，不要自己编场景名",
+  "expect": [
+   "submit_report"
+  ],
+  "args": {
+   "submit_report": {
+    "caseId": "2612032700036",
+    "count": 3,
+    "scene": null,
+    "scenes": null
+   }
+  },
+  "maxCalls": {
+   "submit_report": 1
   }
  },
  {

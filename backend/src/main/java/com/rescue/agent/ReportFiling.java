@@ -9,6 +9,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +22,17 @@ import java.util.Random;
  * {@link #plan} 只读：查单 → 订单必须已派给报备账号所属的救援公司（平台规则，否则回「订单已改派」）→
  * 在平台按「订单来源客户 + 服务类型」算好的场景树上找场景（精确名优先，其次唯一的包含匹配，多个就列候选让用户挑）→
  * 按该场景客户分支的录入类型把要提交的值定下来（没给就随机），全部写在确认卡上；{@link #run} 原样提交。
+ * <p>
+ * 一次报多条（{@link #planMany} / {@link #runMany}）：同一单列几个场景，或只给条数从适用场景里随机挑（与「新增报备」页一样，
+ * 场景不够时洗牌轮流重复），合成一张确认卡；确认后逐条提交，某条失败不影响后面的。
  */
 @Component
 public class ReportFiling {
 
     private static final DateTimeFormatter BOOK = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int MAX_LISTED = 15;
+    /** 一次最多报几条 */
+    static final int MAX_BATCH = 10;
 
     private final ExternalOrderController orders;
     private final ProblemReportRecordService reports;
@@ -74,7 +80,38 @@ public class ReportFiling {
             } else {
                 lines.add("· 这个场景无需录入内容");
             }
-            lines.add("· 用救援公司账号提交到平台，会生成真实的报备记录（平台不支持删除）；系统回复 / 报备客户 / 客服介入按平台规则走");
+            lines.add(FOOTER);
+            return String.join("\n", lines);
+        }
+
+        /** 多条报备确认卡上的一行：场景 + 要提交的值 */
+        String brief() {
+            String v = switch (Integer.signum(scene.problemType())) {
+                case 0 -> "预约时间 " + bookTime;
+                case 1 -> subTypeName + " " + fmt(amount) + " 元 / " + fmt(mile) + " km，描述：" + remark;
+                default -> scene.problemType() == -1 ? "内容：" + remark : "无需录入";
+            };
+            return scene.categoryName() + " / " + scene.sceneName() + "（" + scene.typeDesc() + "）：" + v;
+        }
+    }
+
+    private static final String FOOTER = "· 用救援公司账号提交到平台，会生成真实的报备记录（平台不支持删除）；系统回复 / 报备客户 / 客服介入按平台规则走";
+
+    /** 同一单一次报多条：确认卡逐条列出 */
+    public record Batch(List<Plan> plans) {
+        public String title() {
+            return "报备 " + plans.get(0).caseId() + "：" + plans.size() + " 条";
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("订单 " + plans.get(0).caseId() + "（" + plans.get(0).orderNote() + "）");
+            lines.add("· 共 " + plans.size() + " 条，按顺序逐条提交，某条失败不影响后面的：");
+            for (int i = 0; i < plans.size(); i++) lines.add("  " + (i + 1) + ". " + plans.get(i).brief());
+            if (plans.stream().map(pl -> pl.scene().sceneName()).distinct().count() < plans.size()) {
+                lines.add("· ⚠ 有场景重复：同一单上重复的场景平台可能不落库");
+            }
+            lines.add(FOOTER);
             return String.join("\n", lines);
         }
     }
@@ -92,8 +129,51 @@ public class ReportFiling {
      * @param assignTo 随模拟一起报备时，模拟会先把还没派出去的单派给这家救援机构；不为空就按它判断「订单是不是报备账号所属公司的」
      */
     public Plan plan(Params p, Integer assignTo) {
-        String caseId = p.caseId() == null ? "" : p.caseId().trim();
-        if (!caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + p.caseId());
+        Target t = target(p.caseId(), assignTo);
+        return planScene(t, pick(t.catalog().scenes(), p.scene(), p.category(), t.companyId(), t.type()), p);
+    }
+
+    /**
+     * 一次报多条。{@code scenes} 给了就每个至少报一次（{@code count} 比它多才轮流补）；没给就从这单适用的场景
+     * （可用 category 过滤）里随机挑 {@code count} 条。录入值（内容 / 预约时间 / 金额 …）每条共用，没给的每条各自随机。
+     */
+    public Batch planMany(Params p, List<String> scenes, int count) {
+        List<String> names = scenes == null ? List.of() : scenes.stream().filter(n -> n != null && !n.isBlank()).toList();
+        int n = Math.max(count, names.size());
+        if (n < 1) throw new IllegalArgumentException("要说报哪些场景，或者报几条（随机挑场景）");
+        if (n > MAX_BATCH) throw new IllegalArgumentException("一次最多报 " + MAX_BATCH + " 条，收到 " + n + " 条");
+        Target t = target(p.caseId(), null);
+        List<ProblemReportRecordService.SceneOption> picked = new ArrayList<>();
+        for (String name : names) picked.add(pick(t.catalog().scenes(), name, p.category(), t.companyId(), t.type()));
+        List<ProblemReportRecordService.SceneOption> pool = picked;
+        if (names.isEmpty()) {
+            String c = p.category() == null ? "" : p.category().trim();
+            pool = t.catalog().scenes().stream()
+                    .filter(s -> s.hasBranch() && (c.isEmpty() || s.categoryName().contains(c))).toList();
+            if (pool.isEmpty()) {
+                throw new IllegalStateException("客户 " + t.companyId() + "（" + typeName(t.type()) + "）没有"
+                        + (c.isEmpty() ? "" : "「" + c + "」分类下") + "可报的场景");
+            }
+        }
+        // 每轮洗一遍依次取，一轮用完再洗下一轮（同「新增报备」页的 fill）
+        List<ProblemReportRecordService.SceneOption> items = new ArrayList<>(picked);
+        while (items.size() < n) {
+            List<ProblemReportRecordService.SceneOption> round = new ArrayList<>(pool);
+            Collections.shuffle(round, random);
+            items.addAll(round.subList(0, Math.min(round.size(), n - items.size())));
+        }
+        List<Plan> plans = new ArrayList<>();
+        for (ProblemReportRecordService.SceneOption s : items) plans.add(planScene(t, s, p));
+        return new Batch(plans);
+    }
+
+    /** 订单检查通过后的上下文：报备要的订单信息 + 平台场景清单 */
+    private record Target(String caseId, int companyId, int type, String note, ProblemReportRecordService.Catalog catalog) {
+    }
+
+    private Target target(String rawCaseId, Integer assignTo) {
+        String caseId = rawCaseId == null ? "" : rawCaseId.trim();
+        if (!caseId.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + rawCaseId);
         Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(caseId), "查订单");
         if (order == null) throw new IllegalStateException("平台上查不到订单 " + caseId);
 
@@ -119,8 +199,13 @@ public class ReportFiling {
                     + "），报备账号属于 " + supplierOrgId + "，平台只认订单所属救援公司的账号，报不了");
         }
 
-        ProblemReportRecordService.Catalog catalog = reports.catalog(companyId, type);
-        ProblemReportRecordService.SceneOption scene = pick(catalog.scenes(), p.scene(), p.category(), companyId, type);
+        String note = status + "，" + OrderSimulation.str(order.get("rescueCategoryName")) + "，来源 "
+                + OrderSimulation.str(order.get("caseFromOrgName")) + "（" + companyId + "），救援公司 " + toOrg;
+        return new Target(caseId, companyId, type, note, reports.catalog(companyId, type));
+    }
+
+    /** 按场景的录入类型定要提交的值（没给就随机） */
+    private Plan planScene(Target t, ProblemReportRecordService.SceneOption scene, Params p) {
         if (!scene.hasBranch()) {
             throw new IllegalStateException("平台场景「" + scene.sceneName() + "」下没有客户分支，规则不生效，报不了");
         }
@@ -136,13 +221,11 @@ public class ReportFiling {
         } else if (scene.problemType() > 0) {
             amount = p.amount() != null && p.amount() > 0 ? p.amount() : 50.0 + 50 * random.nextInt(6);
             mile = p.mile() != null && p.mile() > 0 ? p.mile() : 5.0 + random.nextInt(46);
-            Map<Integer, String> subs = catalog.subTypes();
+            Map<Integer, String> subs = t.catalog().subTypes();
             subType = subTypeOf(p.subType(), subs);
             subTypeName = subs.getOrDefault(subType, String.valueOf(subType));
         }
-        String note = status + "，" + OrderSimulation.str(order.get("rescueCategoryName")) + "，来源 "
-                + OrderSimulation.str(order.get("caseFromOrgName")) + "（" + companyId + "），救援公司 " + toOrg;
-        return new Plan(caseId, companyId, type, scene, remark, bookTime, amount, mile, subType, subTypeName, note);
+        return new Plan(t.caseId(), t.companyId(), t.type(), scene, remark, bookTime, amount, mile, subType, subTypeName, t.note());
     }
 
     /** 精确名（可带分类）→ 唯一包含匹配；多个 / 没有就列候选，交给模型去问用户 */
@@ -242,6 +325,11 @@ public class ReportFiling {
         } catch (RuntimeException e) {
             return "报备失败：" + e.getMessage();
         }
+    }
+
+    /** 逐条提交，单条失败记下原因接着报；全失败才抛（页面显示「执行失败」） */
+    public Map<String, Object> runMany(Batch batch) {
+        return EachRun.run(batch.plans(), "条", pl -> pl.scene().sceneName(), this::run);
     }
 
     /** 原样提交确认卡上的值；平台拒了就抛，页面显示「执行失败」 */
