@@ -453,12 +453,16 @@ public class RescueAgentTools {
             xuProps.put("workId", str("小鹏工单号，或组里任一 13 位订单号"));
             xuProps.put("mainCategory", str("可选：变更后的报案项目（编号或名称）；不填沿用原来的"));
             xuProps.put("appendCategories", Map.of("type", "array", "items", Map.of("type", "string"),
-                    "description", "变更后的附加项目（编号或名称），如 [\"搭电\",\"地库\"]；这是变更后的完整附加项目，不是只写新增的；去掉全部附加项目传 []"));
+                    "description", "变更后的附加项目（编号或名称），如 [\"搭电\",\"地库\"]；这是变更后的完整附加项目，不是只写新增的；去掉全部附加项目传 []；"
+                            + "只改地址、项目不动时不要传"));
+            xuProps.put("address", str("可选：新的救援地址（中文，越详细越好，如「广州市天河区天河路385号」），用户要改救援地址时填；"
+                    + "会用高德转成经纬度，项目不传就保持原样"));
             list.add(new AgentTool("xpeng_update",
-                    "用小鹏的变更接口（updateRescue）改一张小鹏工单的项目（写操作，需用户确认）：测「变更项目后新项目生成新订单、"
-                            + "去掉的项目不自动取消」。车辆 / 车主 / 地址照这组原单；提交后回查新增了哪几张单、原单有没有被动。"
-                            + "用户说「小鹏变更项目 / 小鹏加项目 / 小鹏改项目」时用它；平台侧改单个订单的服务项目才用 update_rescue_category。",
-                    schema(xuProps, "workId", "appendCategories"), true,
+                    "用小鹏的变更接口（updateRescue）改一张小鹏工单的项目和 / 或救援地址（写操作，需用户确认）：测「变更项目后新项目生成新订单、"
+                            + "去掉的项目不自动取消」，或「改救援地址后这组订单的地址是否一起变」。车辆 / 车主照这组原单；"
+                            + "提交后回查新增了哪几张单、原单有没有被动，改了地址的逐单回查地址。"
+                            + "用户说「小鹏变更项目 / 小鹏加项目 / 小鹏改项目 / 小鹏改救援地址」时用它；平台侧改单个订单的服务项目才用 update_rescue_category。",
+                    schema(xuProps, "workId"), true,
                     args -> {
                         Integer main = null;
                         String rawMain = strArg(args, "mainCategory", null);
@@ -466,13 +470,17 @@ public class RescueAgentTools {
                             main = OrderMock.categoryOf(rawMain);
                             if (main == null) throw new IllegalArgumentException("不认识的救援项目「" + rawMain + "」");
                         }
-                        List<Integer> append = new ArrayList<>();
-                        for (String raw : stringList(args.get("appendCategories"))) {
-                            Integer c = OrderMock.categoryOf(raw);
-                            if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
-                            append.add(c);
+                        List<Integer> append = null; // 没传 = 附加项目不变（只改地址）
+                        if (args.containsKey("appendCategories") && args.get("appendCategories") != null) {
+                            append = new ArrayList<>();
+                            for (String raw : stringList(args.get("appendCategories"))) {
+                                Integer c = OrderMock.categoryOf(raw);
+                                if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
+                                append.add(c);
+                            }
                         }
-                        XpengOrders.UpdatePlan plan = xpeng.planUpdate(requireStr(args, "workId"), main, append);
+                        XpengOrders.UpdatePlan plan = xpeng.planUpdate(requireStr(args, "workId"), main, append,
+                                strArg(args, "address", null));
                         return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.runUpdate(plan));
                     }));
             list.add(new AgentTool("xpeng_cancel",

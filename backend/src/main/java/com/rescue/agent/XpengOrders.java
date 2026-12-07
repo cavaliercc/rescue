@@ -358,7 +358,7 @@ public class XpengOrders {
 
     /**
      * 变更项目（{@code updateRescue}）：{@code rescueType} 报案项目 + {@code appendRescueType} 附加项目 + {@code rescueTypeList}
-     * 全部项目（报案项目在前，必填），车辆 / 车主 / 地址照这组原单。
+     * 全部项目（报案项目在前，必填），车辆 / 车主照这组原单；地址照原单，或换成 {@code newAddress}（改救援地址，项目可以不动）。
      * 不带 caseId（小鹏说可以去掉）。
      *
      * @param before      变更前这组的订单
@@ -367,18 +367,34 @@ public class XpengOrders {
      */
     public record UpdatePlan(String workId, Map<String, Object> body, List<Map<String, Object>> before,
                              List<Integer> projects, List<Integer> added, List<Integer> removed, boolean guangzhou,
-                             List<String> warnings) {
+                             List<String> warnings, String oldAddress, String newAddress, boolean projectsChanged) {
+
+        /** 兼容老调用：不改地址 */
+        public UpdatePlan(String workId, Map<String, Object> body, List<Map<String, Object>> before, List<Integer> projects,
+                          List<Integer> added, List<Integer> removed, boolean guangzhou, List<String> warnings) {
+            this(workId, body, before, projects, added, removed, guangzhou, warnings, null, null, true);
+        }
+
+        public boolean addressChanged() {
+            return newAddress != null;
+        }
 
         public String title() {
-            return "小鹏变更项目 " + workId;
+            if (addressChanged() && !projectsChanged) return "小鹏变更救援地址 " + workId;
+            return addressChanged() ? "小鹏变更项目和救援地址 " + workId : "小鹏变更项目 " + workId;
         }
 
         public String summary() {
-            StringBuilder sb = new StringBuilder("用小鹏变更项目接口下发：\n· workId：").append(workId)
+            StringBuilder sb = new StringBuilder("用小鹏变更接口（updateRescue）下发：\n· workId：").append(workId)
                     .append("\n· 报案项目：").append(names(List.of((Integer) body.get("rescueType"))))
                     .append("；附加项目：").append(((List<?>) body.get("appendRescueType")).isEmpty() ? "无"
                             : names((List<Integer>) body.get("appendRescueType")))
-                    .append("\n· 这组现有 ").append(before.size()).append(" 张单：");
+                    .append(projectsChanged ? "" : "（项目不变）");
+            if (addressChanged()) {
+                sb.append("\n· 救援地址：").append(oldAddress.isBlank() ? "（原单没有）" : oldAddress).append("\n    → ").append(newAddress)
+                        .append("（").append(body.get("rescueAddrLon")).append(", ").append(body.get("rescueAddrLat")).append("）");
+            }
+            sb.append("\n· 这组现有 ").append(before.size()).append(" 张单：");
             for (Map<String, Object> o : before) sb.append("\n    ").append(line(o));
             if (guangzhou) {
                 sb.append("\n· 预期：").append(added.isEmpty() ? "不新增订单" : "新增 " + added.size() + " 张（" + names(added) + "）")
@@ -392,13 +408,24 @@ public class XpengOrders {
         }
     }
 
-    @SuppressWarnings("unchecked")
     public UpdatePlan planUpdate(String workIdOrCaseId, Integer mainProject, List<Integer> appendProjects) {
+        return planUpdate(workIdOrCaseId, mainProject, appendProjects == null ? List.of() : appendProjects, null);
+    }
+
+    /**
+     * @param appendProjects null = 附加项目不变（这组在途单里报案项目以外的项目）；[] = 去掉全部附加项目
+     * @param newAddress     新的救援地址（高德地理编码成经纬度，优先在原单所在城市里找）；null = 地址不变
+     */
+    @SuppressWarnings("unchecked")
+    public UpdatePlan planUpdate(String workIdOrCaseId, Integer mainProject, List<Integer> appendProjects, String newAddress) {
         requireHead();
         String workId = resolveWorkId(workIdOrCaseId);
         List<Map<String, Object>> before = requireGroup(workId);
-        List<Integer> append = appendProjects == null ? List.of() : appendProjects;
-        for (Integer c : append) {
+        boolean keepProjects = mainProject == null && appendProjects == null;
+        boolean changeAddress = newAddress != null && !newAddress.isBlank();
+        if (keepProjects && !changeAddress) throw new IllegalArgumentException("要改什么？给出变更后的项目，或者新的救援地址");
+        List<Integer> append = appendProjects;
+        for (Integer c : append == null ? List.<Integer>of() : append) {
             if (c == null || !OrderMock.CATEGORIES.containsKey(c)) throw new IllegalArgumentException("不认识的救援项目编号 " + c);
         }
         if (mainProject != null && !OrderMock.CATEGORIES.containsKey(mainProject)) {
@@ -407,6 +434,15 @@ public class XpengOrders {
         // 没说报案项目就沿用最早那张单的项目（拆单时报案项目先生成）
         Integer main = mainProject != null ? mainProject : XpengLink.intOrNull(before.get(0).get("rescueCategory"));
         if (main == null) throw new IllegalStateException("取不到原来的报案项目，请说明报案项目");
+        if (append == null) {
+            // 附加项目不变：这组还在途的单里，报案项目以外的项目
+            Set<Integer> keep = new LinkedHashSet<>();
+            for (Map<String, Object> o : before) {
+                Integer c = XpengLink.intOrNull(o.get("rescueCategory"));
+                if (c != null && !"40".equals(String.valueOf(o.get("caseStatus"))) && !c.equals(main)) keep.add(c);
+            }
+            append = List.copyOf(keep);
+        }
 
         String firstCase = Objects.toString(before.get(0).get("caseId"), "");
         Map<String, Object> d = OrderSimulation.unwrap(orders.queryOrder(firstCase), "查订单");
@@ -423,9 +459,29 @@ public class XpengOrders {
         body.put("appendRescueType", List.copyOf(append));
         // 2026-12-07 实测：不带 rescueTypeList 小鹏回「[99] rescueTypeList 不能为空」——和下单一样要全部项目（报案项目在前）
         body.put("rescueTypeList", concat(main, append));
-        body.put("rescueAddrLon", OrderSimulation.str(d.get("rescueLon")));
-        body.put("rescueAddrLat", OrderSimulation.str(d.get("rescueLat")));
-        body.put("rescueAddress", OrderSimulation.str(d.get("rescueAddress")));
+        String oldAddress = OrderSimulation.str(d.get("rescueAddress"));
+        List<String> warnings = new ArrayList<>();
+        String finalAddress = null;
+        if (changeAddress) {
+            String cityHint = OrderSimulation.str(d.get("rescueCityName"));
+            AmapService.Located at = amap.geocode(newAddress.trim(), cityHint);
+            if (at == null || at.point() == null) throw new IllegalArgumentException("高德找不到地址「" + newAddress.trim() + "」，写详细一点（带区 / 路 / 门牌）");
+            // 用户写的地址通常比高德的格式化地址更像真实报案，经纬度用高德的
+            finalAddress = newAddress.trim();
+            body.put("rescueAddrLon", at.point().lon());
+            body.put("rescueAddrLat", at.point().lat());
+            body.put("rescueAddress", finalAddress);
+            String newCity = at.city() == null || at.city().isBlank() ? at.province() : at.city();
+            if (!cityHint.isBlank() && newCity != null && !newCity.isBlank()
+                    && !newCity.replaceAll("市$", "").equals(cityHint.replaceAll("市$", ""))) {
+                warnings.add("新地址在" + newCity + "，原单在" + cityHint + "：跨城市改地址，平台可能按新城市重新派单或拒绝");
+            }
+            if (finalAddress.equals(oldAddress)) warnings.add("新地址和原单一样");
+        } else {
+            body.put("rescueAddrLon", OrderSimulation.str(d.get("rescueLon")));
+            body.put("rescueAddrLat", OrderSimulation.str(d.get("rescueLat")));
+            body.put("rescueAddress", oldAddress);
+        }
 
         List<Integer> projects = new ArrayList<>(new LinkedHashSet<>(concat(main, append)));
         Set<Integer> live = new LinkedHashSet<>();
@@ -438,12 +494,22 @@ public class XpengOrders {
         List<Integer> added = projects.stream().filter(c -> !live.contains(c)).toList();
         List<Integer> removed = live.stream().filter(c -> !projects.contains(c)).toList();
         boolean guangzhou = OrderSimulation.str(d.get("rescueCityName")).contains("广州");
-        List<String> warnings = new ArrayList<>();
+        if (changeAddress) {
+            Set<String> addrs = new LinkedHashSet<>();
+            for (Map<String, Object> o : before) {
+                if (ended(o)) continue;
+                Map<String, Object> od = OrderSimulation.unwrap(orders.queryOrder(Objects.toString(o.get("caseId"), "")), "查订单");
+                if (od != null) addrs.add(OrderSimulation.str(od.get("rescueAddress")));
+            }
+            if (addrs.size() > 1) warnings.add("这组在途单现在的救援地址不一致（" + String.join(" / ", addrs) + "），确认卡上的原地址取最早那张");
+        }
         for (Integer c : added) {
             if (cancelled.contains(c)) warnings.add(names(List.of(c)) + "在这组里有过已取消的单，是否再新建还没定（评审意见 Q5），按新建算");
         }
         if (before.stream().allMatch(XpengOrders::ended)) warnings.add("这组订单都已结束（完成 / 空驶 / 取消），平台可能不受理变更");
-        return new UpdatePlan(workId, body, List.copyOf(before), projects, added, removed, guangzhou, warnings);
+        boolean projectsChanged = !keepProjects && !(added.isEmpty() && removed.isEmpty());
+        return new UpdatePlan(workId, body, List.copyOf(before), projects, added, removed, guangzhou, warnings,
+                changeAddress ? oldAddress : null, finalAddress, projectsChanged);
     }
 
     private static List<Integer> concat(Integer main, List<Integer> append) {
@@ -454,13 +520,14 @@ public class XpengOrders {
     }
 
     public Result runUpdate(UpdatePlan plan) {
-        Reply r = send(CMD_UPDATE, plan.body(), "变更项目");
-        if (r.failed()) throw new IllegalStateException("小鹏变更项目被拒：" + r.text());
+        String what = plan.addressChanged() && !plan.projectsChanged() ? "变更救援地址" : "变更项目";
+        Reply r = send(CMD_UPDATE, plan.body(), what);
+        if (r.failed()) throw new IllegalStateException("小鹏" + what + "被拒：" + r.text());
         requested.put(plan.workId(), plan.projects());
         int expected = plan.before().size() + (plan.guangzhou() ? plan.added().size() : 0);
         List<Map<String, Object>> after = awaitOrders(plan.workId(), expected);
         List<String> done = new ArrayList<>();
-        done.add("小鹏变更项目已提交（workId " + plan.workId() + "），接口回 " + r.text());
+        done.add("小鹏" + what + "已提交（workId " + plan.workId() + "），接口回 " + r.text());
 
         Map<String, Map<String, Object>> was = new LinkedHashMap<>();
         for (Map<String, Object> o : plan.before()) was.put(Objects.toString(o.get("caseId"), ""), o);
@@ -498,7 +565,32 @@ public class XpengOrders {
         if (!plan.removed().isEmpty()) {
             done.add("这次没再报的 " + names(plan.removed()) + " 按需求要客服人工取消（可用 cancel_order 取消那张单）");
         }
+        if (plan.addressChanged()) done.addAll(checkAddress(after, plan.newAddress()));
         return new Result(plan.workId(), caseIds, done);
+    }
+
+    /** 改地址后逐单回查救援地址（平台可能异步同步，最多等 waitMs）；已结束的单不比 */
+    List<String> checkAddress(List<Map<String, Object>> group, String want) {
+        long deadline = System.currentTimeMillis() + waitMs;
+        Map<String, String> now = new LinkedHashMap<>();
+        while (true) {
+            now.clear();
+            for (Map<String, Object> o : group) {
+                if (ended(o)) continue;
+                String id = Objects.toString(o.get("caseId"), "");
+                Map<String, Object> d = OrderSimulation.unwrap(orders.queryOrder(id), "查订单");
+                now.put(id + " " + Objects.toString(o.get("rescueCategoryName"), ""), d == null ? "（查不到）" : OrderSimulation.str(d.get("rescueAddress")));
+            }
+            if (now.values().stream().allMatch(want::equals) || System.currentTimeMillis() >= deadline) break;
+            sleep(pollMs);
+        }
+        List<String> out = new ArrayList<>();
+        List<String> stale = new ArrayList<>();
+        for (Map.Entry<String, String> e : now.entrySet()) if (!want.equals(e.getValue())) stale.add(e.getKey() + "：" + e.getValue());
+        if (now.isEmpty()) out.add("地址核对：这组没有在途单，不核对");
+        else if (stale.isEmpty()) out.add("地址核对：✓ " + now.size() + " 张在途单的救援地址都改成了「" + want + "」");
+        else out.add("地址核对：✗ " + (waitMs / 1000) + " 秒后还有 " + stale.size() + " 张没改：" + String.join("；", stale));
+        return out;
     }
 
     /** 整单取消（{@code cancelRescue}） */

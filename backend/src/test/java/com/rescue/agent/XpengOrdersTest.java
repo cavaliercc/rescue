@@ -294,6 +294,60 @@ class XpengOrdersTest {
         assertTrue(r.done().stream().anyMatch(l -> l.contains("变更核对：✓")), r.done().toString());
     }
 
+    private void addressOf(String caseId, String address) {
+        Map<String, Object> d = new HashMap<>(Map.of("caseId", caseId, "rescueAddress", address, "rescueCityName", "广州市"));
+        when(orders.queryOrder(caseId)).thenReturn(ApiResponse.ok(d));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void onlyTheAddressChangesWhenNoProjectsAreGiven() {
+        when(link.groupOrders("WA")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 0, "未派单"),
+                order("2612070000002", 3, "搭电", 0, "未派单")));
+        groupDetail("2612070000001", "广州市");
+        addressOf("2612070000002", "广东省广州市白云区景泰街道蓝天花园");
+        when(amap.geocode("广州市天河区天河路385号", "广州市")).thenReturn(new AmapService.Located(
+                new AmapService.Point("113.330000", "23.130000"), "广东省广州市天河区天河路385号", "440106", "广东省", "广州市"));
+
+        XpengOrders.UpdatePlan plan = xp.planUpdate("WA", null, null, "广州市天河区天河路385号");
+
+        assertEquals(1, plan.body().get("rescueType"));
+        assertEquals(List.of(3), plan.body().get("appendRescueType"), "项目没说就照这组现有的报");
+        assertEquals(List.of(1, 3), plan.body().get("rescueTypeList"));
+        assertEquals("广州市天河区天河路385号", plan.body().get("rescueAddress"));
+        assertEquals("113.330000", plan.body().get("rescueAddrLon"));
+        assertTrue(plan.added().isEmpty() && plan.removed().isEmpty());
+        assertEquals("小鹏变更救援地址 WA", plan.title());
+        assertTrue(plan.summary().contains("（项目不变）"), plan.summary());
+        assertTrue(plan.summary().contains("广东省广州市天河区岑村\n    → 广州市天河区天河路385号"), plan.summary());
+        assertTrue(plan.warnings().stream().anyMatch(w -> w.contains("地址不一致")), plan.warnings().toString());
+
+        reply("0", "成功");
+        addressOf("2612070000001", "广州市天河区天河路385号");
+        XpengOrders.Result r = xp.runUpdate(plan);
+
+        assertTrue(r.done().get(0).startsWith("小鹏变更救援地址已提交"), r.done().toString());
+        assertTrue(r.done().stream().anyMatch(l -> l.startsWith("地址核对：✗") && l.contains("2612070000002 搭电：广东省广州市白云区景泰街道蓝天花园")),
+                r.done().toString());
+    }
+
+    @Test
+    void anAddressAmapCannotFindIsRefused() {
+        when(link.groupOrders("WB")).thenReturn(List.of(order("2612070000001", 1, "拖车", 0, "未派单")));
+        groupDetail("2612070000001", "广州市");
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> xp.planUpdate("WB", null, null, "不存在的地方"));
+        assertTrue(e.getMessage().contains("高德找不到"), e.getMessage());
+    }
+
+    @Test
+    void nothingToChangeIsRefused() {
+        when(link.groupOrders("WN")).thenReturn(List.of(order("2612070000001", 1, "拖车", 0, "未派单")));
+        groupDetail("2612070000001", "广州市");
+        assertThrows(IllegalArgumentException.class, () -> xp.planUpdate("WN", null, null, null));
+    }
+
     @Test
     void anUpdateThatAutoCancelsARemovedProjectIsFlagged() {
         when(link.groupOrders("WV")).thenReturn(List.of(

@@ -1304,5 +1304,23 @@
     "stopAfter": "arrived"
    }
   }
+ },
+ {
+  "id": "xp-address",
+  "say": "小鹏工单 test_20261207_163115 的救援地址改成广州市天河区天河路385号",
+  "expect": [
+   "xpeng_update"
+  ],
+  "forbid": [
+   "update_rescue_category",
+   "xpeng_create"
+  ],
+  "args": {
+   "xpeng_update": {
+    "workId": "test_20261207_163115",
+    "address": "~天河路385号"
+   }
+  },
+  "note": "改救援地址走小鹏变更接口，填 address、不传项目"
  }
 ]
