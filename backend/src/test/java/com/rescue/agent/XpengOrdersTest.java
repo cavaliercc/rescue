@@ -333,6 +333,24 @@ class XpengOrdersTest {
     }
 
     @Test
+    void anAddressOnlyChangeOnACancelledGroupKeepsEveryProjectAndExpectsNoNewOrders() {
+        when(link.groupOrders("WK")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 40, "已取消"),
+                order("2612070000002", 3, "搭电", 40, "已取消")));
+        groupDetail("2612070000001", "广州市");
+        when(amap.geocode(anyString(), anyString())).thenReturn(new AmapService.Located(
+                new AmapService.Point("113.33", "23.13"), "广东省广州市天河区天河路385号", "440106", "广东省", "广州市"));
+
+        XpengOrders.UpdatePlan plan = xp.planUpdate("WK", null, null, "广州市天河区天河路385号");
+
+        assertEquals(List.of(1, 3), plan.body().get("rescueTypeList"), "整组都取消了也照原项目报");
+        assertTrue(plan.added().isEmpty(), "只改地址不算新项目");
+        assertTrue(plan.summary().contains("不新增订单") && plan.summary().contains("（项目不变）"), plan.summary());
+        assertTrue(plan.warnings().stream().anyMatch(w -> w.contains("都已结束")), plan.warnings().toString());
+        assertFalse(plan.warnings().stream().anyMatch(w -> w.contains("Q5")), plan.warnings().toString());
+    }
+
+    @Test
     void anAddressAmapCannotFindIsRefused() {
         when(link.groupOrders("WB")).thenReturn(List.of(order("2612070000001", 1, "拖车", 0, "未派单")));
         groupDetail("2612070000001", "广州市");

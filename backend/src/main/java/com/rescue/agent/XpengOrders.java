@@ -435,11 +435,13 @@ public class XpengOrders {
         Integer main = mainProject != null ? mainProject : XpengLink.intOrNull(before.get(0).get("rescueCategory"));
         if (main == null) throw new IllegalStateException("取不到原来的报案项目，请说明报案项目");
         if (append == null) {
-            // 附加项目不变：这组还在途的单里，报案项目以外的项目
+            // 附加项目不变：这组还在途的单里报案项目以外的项目；整组都已取消时按全部单算（照原样报，只改地址）
+            boolean anyLive = before.stream().anyMatch(o -> !"40".equals(String.valueOf(o.get("caseStatus"))));
             Set<Integer> keep = new LinkedHashSet<>();
             for (Map<String, Object> o : before) {
                 Integer c = XpengLink.intOrNull(o.get("rescueCategory"));
-                if (c != null && !"40".equals(String.valueOf(o.get("caseStatus"))) && !c.equals(main)) keep.add(c);
+                if (anyLive && "40".equals(String.valueOf(o.get("caseStatus")))) continue;
+                if (c != null && !c.equals(main)) keep.add(c);
             }
             append = List.copyOf(keep);
         }
@@ -491,8 +493,9 @@ public class XpengOrders {
             if ("40".equals(String.valueOf(o.get("caseStatus")))) cancelled.add(c);
             else live.add(c);
         }
-        List<Integer> added = projects.stream().filter(c -> !live.contains(c)).toList();
-        List<Integer> removed = live.stream().filter(c -> !projects.contains(c)).toList();
+        // 只改地址（项目照原样报）：不按「新项目」算预期
+        List<Integer> added = keepProjects ? List.of() : projects.stream().filter(c -> !live.contains(c)).toList();
+        List<Integer> removed = keepProjects ? List.of() : live.stream().filter(c -> !projects.contains(c)).toList();
         boolean guangzhou = OrderSimulation.str(d.get("rescueCityName")).contains("广州");
         if (changeAddress) {
             Set<String> addrs = new LinkedHashSet<>();
@@ -504,7 +507,7 @@ public class XpengOrders {
             if (addrs.size() > 1) warnings.add("这组在途单现在的救援地址不一致（" + String.join(" / ", addrs) + "），确认卡上的原地址取最早那张");
         }
         for (Integer c : added) {
-            if (cancelled.contains(c)) warnings.add(names(List.of(c)) + "在这组里有过已取消的单，是否再新建还没定（评审意见 Q5），按新建算");
+            if (cancelled.contains(c) && !live.contains(c)) warnings.add(names(List.of(c)) + "在这组里有过已取消的单，是否再新建还没定（评审意见 Q5），按新建算");
         }
         if (before.stream().allMatch(XpengOrders::ended)) warnings.add("这组订单都已结束（完成 / 空驶 / 取消），平台可能不受理变更");
         boolean projectsChanged = !keepProjects && !(added.isEmpty() && removed.isEmpty());
