@@ -284,7 +284,8 @@ public class RescueAgentTools {
         simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
         simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
-        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
+        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
+        simProps.put("maxRouteKm", number("只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"));
         simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
         simProps.put("reportScene", str("跑的过程中自动报备：平台报备场景名或关键词（如「客户等不及」），不报就别传"));
         simProps.put("reportAt", enumOf("走到哪一步时报备，默认 arrived 到达", "signed", "arrived", "started", "completed"));
@@ -310,7 +311,8 @@ public class RescueAgentTools {
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
                             20,
-                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)),
+                            maxRouteKm(args));
                     // 技师占用要扫订单，和路线规划同时跑
                     java.util.concurrent.CompletableFuture<Void> scan = first.autoTechnicianFlow() && !first.dispatchOnly()
                             ? techBusy.prefetch(14) : java.util.concurrent.CompletableFuture.completedFuture(null);
@@ -412,7 +414,8 @@ public class RescueAgentTools {
                             "verifyCode", str("用户收到的短信验证码（4~8 位数字）"),
                             "speedKmh", integer("车速 km/h，默认 60（10~120）"),
                             "intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"),
-                            "randomDestKm", number("订单没有目的地时随机终点的驾车里程 km，默认 5"),
+                            "randomDestKm", number("订单没有目的地时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"),
+                            "maxRouteKm", number("只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"),
                             "uploadPhotos", bool("是否按 H5 清单分步传照片，默认 true"),
                             "stopAfter", enumOf("走到哪一步就停，默认 completed 走完", "signed", "arrived", "started", "completed")),
                             "caseId", "verifyCode"), true,
@@ -421,6 +424,7 @@ public class RescueAgentTools {
                                 (int) clamp(intArg(args, "speedKmh", 60), 10, 120),
                                 (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
                                 clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                                maxRouteKm(args),
                                 boolArg(args, "uploadPhotos", true),
                                 OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
                         return new PendingActions.Proposal(plan.title(), plan.summary(), () -> h5.runStart(plan));
@@ -590,7 +594,8 @@ public class RescueAgentTools {
         batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
-        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5"));
+        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
+        batchProps.put("maxRouteKm", number("每单" + "只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"));
         batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
         batchProps.put("stopAfter", enumOf("每单走到哪一步就停，取值同 simulate_order；停在中途时每位技师只能分到一单",
                 "dispatched", "signed", "arrived", "started", "completed"));
@@ -615,7 +620,8 @@ public class RescueAgentTools {
                             boolArg(args, "uploadPhotos", true),
                             OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)),
                             boolArg(args, "settle", false) || args.get("settleStopAt") != null
-                                    ? OrderSettlement.normalizeStop(strArg(args, "settleStopAt", null)) : null);
+                                    ? OrderSettlement.normalizeStop(strArg(args, "settleStopAt", null)) : null,
+                            maxRouteKm(args));
                     BatchSimulation.Plan plan = batches.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(),
                             () -> batches.start(plan, AgentController.currentUser()));
@@ -718,7 +724,7 @@ public class RescueAgentTools {
         createProps.put("rescueType", integer("0 事故，1 故障，默认 1"));
         createProps.put("caseFromOrgId", integer("订单来源机构（客户）编号，不说就用默认来源"));
         createProps.put("withDestination", bool("是否带目的地；不传按项目决定（拖车/吊车/牵引类带，搭电/换胎等不带）"));
-        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 15"));
+        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 5（模拟时就跑这一段）"));
         createProps.put("spreadKm", number("救援地址在地市中心多少 km 内随机，默认 10"));
         createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
         createProps.put("bookRescueTime", str("可选：预约救援时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss（必须晚于当前时间，下单时携带）"));
@@ -738,7 +744,7 @@ public class RescueAgentTools {
                             category,
                             args.get("caseFromOrgId") == null ? null : intArg(args, "caseFromOrgId", 0),
                             args.get("withDestination") == null ? null : boolArg(args, "withDestination", true),
-                            clamp(numArg(args, "mileageKm", 15), 1, 100),
+                            clamp(numArg(args, "mileageKm", 5), 1, 100),
                             clamp(numArg(args, "spreadKm", 10), 1, 30),
                             strArg(args, "malfunctionDesc", null),
                             strArg(args, "bookRescueTime", null),
@@ -1170,6 +1176,12 @@ public class RescueAgentTools {
 
     static double clamp(double v, double min, double max) {
         return Math.max(min, Math.min(max, v));
+    }
+
+    /** 模拟只跑前 N km：不填 / ≤ 0 = 全程（0），否则夹在 0.5~100 */
+    static double maxRouteKm(Map<String, Object> args) {
+        double v = numArg(args, "maxRouteKm", 0);
+        return v <= 0 ? 0 : clamp(v, 0.5, 100);
     }
 
     /** controller 的 ApiResponse 拆壳：非 200 抛异常，消息就是平台/后端给的中文原因 */

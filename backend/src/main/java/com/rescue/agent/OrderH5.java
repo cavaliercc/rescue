@@ -189,7 +189,7 @@ public class OrderH5 {
             lines.add("订单 " + session.caseId() + "（" + str(order.get("caseStatusName")) + "，" + str(order.get("rescueCategoryName")) + "）");
             lines.add("· 通道：技师 H5（线下技师「" + session.jisName() + "」" + mask(session.phone()) + "，验证码 " + verifyCode + "）");
             lines.add("· 路线：" + str(order.get("rescueAddress")) + " → " + route.destAddress() + (route.random() ? "（随机终点）" : "")
-                    + "，" + route.km() + " km，" + route.points().size() + " 个上报点，约 " + minutes() + " 分钟");
+                    + "，" + route.kmNote() + "，" + route.points().size() + " 个上报点，约 " + minutes() + " 分钟");
             for (String w : route.warnings()) lines.add("· ⚠ " + w);
             lines.add("· 车速 " + speedKmh + " km/h，上报间隔 " + intervalSeconds + " 秒");
             lines.add("· 自动走 签收 → 到达 → 开始 → 完成" + (stopAfter == null ? "" : "，走到「" + OrderSimulation.STOP_LABEL.get(stopAfter) + "」就停")
@@ -209,6 +209,12 @@ public class OrderH5 {
      */
     public StartPlan planStart(String caseId, String verifyCode, int speedKmh, int intervalSeconds, double randomDestKm,
                                boolean uploadPhotos, String stopAfter) {
+        return planStart(caseId, verifyCode, speedKmh, intervalSeconds, randomDestKm, 0, uploadPhotos, stopAfter);
+    }
+
+    /** @param maxRouteKm 只跑前 N km（同 {@link OrderSimulation.Params#maxRouteKm}），0 = 全程 */
+    public StartPlan planStart(String caseId, String verifyCode, int speedKmh, int intervalSeconds, double randomDestKm,
+                               double maxRouteKm, boolean uploadPhotos, String stopAfter) {
         Session s = session(caseId);
         if (s == null) {
             throw new IllegalStateException("订单 " + caseId + " 还没做 H5 准备（或已超过 30 分钟）：先 h5_prepare 发验证码");
@@ -218,7 +224,7 @@ public class OrderH5 {
         if ("dispatched".equals(stopAfter)) throw new IllegalArgumentException("H5 模拟不能停在「已调度」：h5_prepare 已经派好了");
         OrderSimulation.Startable st = simulation.startable(caseId);
         OrderSimulation.RoutePreview route = simulation.previewRoute(st.origin(), st.dest(), st.destAddress(),
-                randomDestKm, speedKmh, intervalSeconds);
+                randomDestKm, maxRouteKm, speedKmh, intervalSeconds);
         return new StartPlan(s, st.order(), code, speedKmh, intervalSeconds, uploadPhotos, stopAfter, route);
     }
 
@@ -227,7 +233,7 @@ public class OrderH5 {
         Map<String, Object> order = plan.order();
         List<String> done = new ArrayList<>();
         if (plan.route().random()) done.add("随机终点：" + plan.route().destAddress());
-        done.add("路线规划：" + plan.route().km() + " km，" + plan.route().points().size() + " 个上报点");
+        done.add("路线规划：" + plan.route().kmNote() + "，" + plan.route().points().size() + " 个上报点");
 
         TaskStartRequest req = OrderSimulation.baseRequest(s.caseId(), s.workId(), order, plan.speedKmh(), plan.intervalSeconds(),
                 true, plan.uploadPhotos() && !s.workId().isBlank(), plan.stopAfter());

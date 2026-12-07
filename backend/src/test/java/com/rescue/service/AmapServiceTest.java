@@ -50,6 +50,23 @@ class AmapServiceTest {
     }
 
     @Test
+    void truncateKeepsOnlyTheFirstMetersOfTheRoute() {
+        List<AmapService.Point> raw = List.of(
+                new AmapService.Point("118.700000", "32.000000"),
+                new AmapService.Point("118.750000", "32.000000"),
+                new AmapService.Point("118.800000", "32.000000"));
+        double total = AmapService.haversine(raw.get(0), raw.get(1)) + AmapService.haversine(raw.get(1), raw.get(2));
+
+        List<AmapService.Point> cut = AmapService.truncate(raw, 6000);
+
+        assertEquals(3, cut.size(), "第一段整段留下，第二段中间插一个截断点");
+        double walked = AmapService.haversine(cut.get(0), cut.get(1)) + AmapService.haversine(cut.get(1), cut.get(2));
+        assertEquals(6000, walked, 1);
+        assertEquals(raw, AmapService.truncate(raw, total + 100), "比全程长就原样返回");
+        assertEquals(raw, AmapService.truncate(raw, 0), "0 = 不截");
+    }
+
+    @Test
     void districtRefusesAProvinceButAcceptsAMunicipality() {
         RestTemplate http = mock(RestTemplate.class);
         when(http.getForObject(any(URI.class), eq(Map.class))).thenAnswer(inv -> {

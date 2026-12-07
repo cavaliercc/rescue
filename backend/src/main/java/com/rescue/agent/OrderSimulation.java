@@ -86,13 +86,22 @@ public class OrderSimulation {
     /**
      * @param stopAfter 走到哪一步就停：dispatched 只派单调度不启动模拟；signed / arrived / started 自动技师流程走到这一步收尾；
      *                  null / completed 走完全程
+     * @param maxRouteKm 只跑前 N km（&gt; 0 时）：轨迹在 N km 处截断，技师流程压在这段里走完，平台上的目的地不动；
+     *                   没目的地的单直接按 N km 找随机终点。0 = 跑全程
      */
     public record Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
                          double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur,
-                         String stopAfter) {
+                         String stopAfter, double maxRouteKm) {
         public Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
                       double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur) {
             this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, estArrDur, null);
+        }
+
+        public Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
+                      double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur,
+                      String stopAfter) {
+            this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos,
+                    estArrDur, stopAfter, 0);
         }
 
         public boolean dispatchOnly() {
@@ -101,7 +110,7 @@ public class OrderSimulation {
 
         Params withTech(String t) {
             return new Params(caseId, t, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow,
-                    uploadPhotos, estArrDur, stopAfter);
+                    uploadPhotos, estArrDur, stopAfter, maxRouteKm);
         }
 
         /** 走到停止点大约占全程的比例（签收 0%，到达 25%，开始 50%，与 TaskService 的触发点一致） */
@@ -200,11 +209,13 @@ public class OrderSimulation {
                         + (route.random() ? "（随机终点，只用于 GPS 轨迹，不回传平台）" : ""));
                 int full = route.minutes(params.intervalSeconds());
                 int part = minutes(route.points().size(), params.flowShare(), params.intervalSeconds());
-                lines.add("· 驾车 " + route.km() + " km，" + route.points().size() + " 个上报点，"
+                lines.add("· 驾车 " + route.kmNote() + "，" + route.points().size() + " 个上报点，"
                         + (params.flowStop() == null ? "约 " + full + " 分钟跑完" : "约 " + part + " 分钟走到「" + STOP_LABEL.get(params.flowStop()) + "」"));
             } else {
                 lines.add("· 路线：" + str(order.get("rescueAddress")) + " → "
-                        + (destination == null ? "随机终点（约 " + params.randomDestKm() + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress));
+                        + (destination == null ? "随机终点（约 " + (params.maxRouteKm() > 0 ? params.maxRouteKm() : params.randomDestKm())
+                        + " km，只用于 GPS 轨迹，不回传平台）" : destinationAddress
+                        + (params.maxRouteKm() > 0 ? "，只跑前 " + params.maxRouteKm() + " km" : "")));
             }
             String flow = params.flowStop() == null ? "签收→到达→开始→完成"
                     : switch (params.flowStop()) {
@@ -229,9 +240,24 @@ public class OrderSimulation {
      * 预检时就定下的终点 + 路线 + 上报点：确认卡上显示真实里程 / 点数，执行时原样使用（随机终点不重抽，所见即所得）。
      */
     public record RoutePreview(AmapService.Point dest, String destAddress, boolean random, double km,
-                               List<AmapService.Point> points, List<String> warnings) {
+                               List<AmapService.Point> points, List<String> warnings, double fullKm) {
+        public RoutePreview(AmapService.Point dest, String destAddress, boolean random, double km,
+                            List<AmapService.Point> points, List<String> warnings) {
+            this(dest, destAddress, random, km, points, warnings, 0);
+        }
+
         int minutes(int intervalSeconds) {
             return (int) Math.ceil(points.size() * (double) intervalSeconds / 60);
+        }
+
+        /** 只跑了全程的一段（maxRouteKm 截断）：轨迹停在半路，没到 destAddress */
+        public boolean truncated() {
+            return fullKm > km;
+        }
+
+        /** 「3.0 km」或「3.0 km（全程 16.0 km，只跑前 3.0 km，轨迹停在半路）」 */
+        public String kmNote() {
+            return km + " km" + (truncated() ? "（全程 " + fullKm + " km，只跑前 " + km + " km，轨迹停在半路，平台上的目的地不变）" : "");
         }
     }
 
@@ -468,23 +494,30 @@ public class OrderSimulation {
     /** 定终点（没有就随机）→ 规划 → 重采样；里程远低于目标或点太少时给出提示 */
     RoutePreview previewRoute(Plan plan) {
         Params p = plan.params();
-        return previewRoute(plan.origin(), plan.destination(), plan.destinationAddress(), p.randomDestKm(), p.speedKmh(), p.intervalSeconds());
+        return previewRoute(plan.origin(), plan.destination(), plan.destinationAddress(), p.randomDestKm(), p.maxRouteKm(),
+                p.speedKmh(), p.intervalSeconds());
     }
 
-    /** 同上，不依赖 Plan（H5 模拟 {@link OrderH5} 也用） */
+    /**
+     * 同上，不依赖 Plan（H5 模拟 {@link OrderH5} 也用）。
+     * maxRouteKm &gt; 0：没目的地的单按它找随机终点；规划出的路线比它长就截到前 maxRouteKm km 再采样。
+     */
     RoutePreview previewRoute(AmapService.Point origin, AmapService.Point dest, String destAddress,
-                              double randomDestKm, double speedKmh, int intervalSeconds) {
+                              double randomDestKm, double maxRouteKm, double speedKmh, int intervalSeconds) {
         boolean random = dest == null;
-        double target = Math.max(0.5, randomDestKm);
+        double target = Math.max(0.5, maxRouteKm > 0 ? maxRouteKm : randomDestKm);
         if (random) {
             AmapService.Destination d = amap.pickDestination(origin, target);
             dest = d.point();
             destAddress = d.address();
         }
         AmapService.Route route = amap.planDriving(origin, dest);
-        List<AmapService.Point> points = AmapService.resample(route.points(), speedKmh / 3.6 * intervalSeconds);
+        double fullKm = Math.round(route.distanceMeters() / 100.0) / 10.0;
+        boolean cut = maxRouteKm > 0 && route.distanceMeters() > maxRouteKm * 1000;
+        List<AmapService.Point> raw = cut ? AmapService.truncate(route.points(), maxRouteKm * 1000) : route.points();
+        List<AmapService.Point> points = AmapService.resample(raw, speedKmh / 3.6 * intervalSeconds);
         if (points.size() < 2) throw new IllegalStateException("路线太短或步长太大，采样点不足：调低速度或上报间隔");
-        double km = Math.round(route.distanceMeters() / 100.0) / 10.0;
+        double km = cut ? Math.round(maxRouteKm * 10) / 10.0 : fullKm;
         List<String> warnings = new ArrayList<>();
         if (random && km < target * 0.5) {
             warnings.add("随机终点只找到 " + km + " km 的路线（目标 " + target + " km），救援点附近路网稀疏（景区 / 湖边 / 园区）");
@@ -494,7 +527,7 @@ public class OrderSimulation {
             warnings.add("只有 " + points.size() + " 个上报点，签收→完成会在约 " + minutes
                     + " 分钟内走完；想更像真实救援可以调低速度或缩短上报间隔" + (random ? "、调大随机终点里程" : ""));
         }
-        return new RoutePreview(dest, destAddress, random, km, points, warnings);
+        return new RoutePreview(dest, destAddress, random, km, points, warnings, cut ? fullKm : 0);
     }
 
     /**
@@ -630,7 +663,7 @@ public class OrderSimulation {
             RoutePreview route = p.dispatchOnly() ? null : preview != null ? preview : previewRoute(plan);
             if (route != null) {
                 if (route.random()) done.add("随机终点：" + route.destAddress());
-                done.add("路线规划：" + route.km() + " km，" + route.points().size() + " 个上报点");
+                done.add("路线规划：" + route.kmNote() + "，" + route.points().size() + " 个上报点");
                 for (String w : route.warnings()) done.add("⚠ " + w);
             }
 

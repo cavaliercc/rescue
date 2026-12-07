@@ -279,6 +279,29 @@ public class AmapService {
                 geo == null ? "随机终点" : geo[0], geo == null ? "" : geo[1]);
     }
 
+    /** 沿折线只留前 {@code meters} 米（最后一段按比例插值出截断点）；不够长或 meters ≤ 0 原样返回 */
+    public static List<Point> truncate(List<Point> raw, double meters) {
+        if (raw.size() < 2 || meters <= 0) return raw;
+        List<Point> out = new ArrayList<>();
+        out.add(raw.get(0));
+        double walked = 0;
+        for (int i = 1; i < raw.size(); i++) {
+            Point prev = raw.get(i - 1);
+            Point curr = raw.get(i);
+            double seg = haversine(prev, curr);
+            if (walked + seg >= meters) {
+                double t = seg <= 0 ? 0 : (meters - walked) / seg;
+                out.add(new Point(
+                        String.format(Locale.ROOT, "%.7f", prev.lonD() + t * (curr.lonD() - prev.lonD())),
+                        String.format(Locale.ROOT, "%.7f", prev.latD() + t * (curr.latD() - prev.latD()))));
+                return out;
+            }
+            walked += seg;
+            out.add(curr);
+        }
+        return raw;
+    }
+
     /** 按固定步长（米）沿折线等距重采样，与前端 resampleRoute 一致：首点保留，不补终点 */
     public static List<Point> resample(List<Point> raw, double stepMeters) {
         if (raw.size() < 2 || stepMeters <= 0) return raw;

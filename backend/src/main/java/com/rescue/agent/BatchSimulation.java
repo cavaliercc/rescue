@@ -99,7 +99,7 @@ public class BatchSimulation {
     /** 每单共用的模拟参数（技师由批量分配，不在这里） */
     public record Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
                          int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos,
-                         String stopAfter, String settleStopAt) {
+                         String stopAfter, String settleStopAt, double maxRouteKm) {
         public Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
                       int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos) {
             this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, null);
@@ -110,6 +110,13 @@ public class BatchSimulation {
                       String stopAfter) {
             this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos,
                     stopAfter, null);
+        }
+
+        public Params(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh,
+                      int intervalSeconds, double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos,
+                      String stopAfter, String settleStopAt) {
+            this(caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos,
+                    stopAfter, settleStopAt, 0);
         }
     }
 
@@ -140,7 +147,9 @@ public class BatchSimulation {
                 lines.add("· " + String.join("、", kefu) + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点，GPS 和照片照常");
             }
             lines.add("· 每单：未派单先派单，未调度先调度（救援项目保持原项目），没有目的地随机约 "
-                    + params.randomDestKm() + " km 的终点；GPS " + (int) params.speedKmh() + " km/h、每 "
+                    + (params.maxRouteKm() > 0 ? params.maxRouteKm() : params.randomDestKm()) + " km 的终点"
+                    + (params.maxRouteKm() > 0 ? "，有目的地的只跑前 " + params.maxRouteKm() + " km（轨迹停在半路，平台目的地不变）" : "")
+                    + "；GPS " + (int) params.speedKmh() + " km/h、每 "
                     + params.intervalSeconds() + " 秒一次"
                     + (params.autoTechnicianFlow() ? "，自动 签收→到达→开始→完成" : "，不自动走技师流程")
                     + (params.autoTechnicianFlow() && params.uploadPhotos() ? "，过程中传照片" : ""));
@@ -324,7 +333,7 @@ public class BatchSimulation {
             }
         }
         return new Plan(new Params(ids, techs, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(), p.randomDestKm(),
-                p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter(), p.settleStopAt()), List.copyOf(items), warnings);
+                p.autoTechnicianFlow(), p.uploadPhotos(), p.stopAfter(), p.settleStopAt(), p.maxRouteKm()), List.copyOf(items), warnings);
     }
 
     /**
@@ -351,7 +360,7 @@ public class BatchSimulation {
 
     private static OrderSimulation.Params singleParams(Params p, String caseId, String tech) {
         return new OrderSimulation.Params(caseId, tech, p.rescueOrgId(), p.speedKmh(), p.intervalSeconds(),
-                p.randomDestKm(), p.autoTechnicianFlow(), p.uploadPhotos(), 20, p.stopAfter());
+                p.randomDestKm(), p.autoTechnicianFlow(), p.uploadPhotos(), 20, p.stopAfter(), p.maxRouteKm());
     }
 
     // ── 执行 ────────────────────────────────────────────────────
@@ -651,6 +660,7 @@ public class BatchSimulation {
         pm.put("uploadPhotos", p.uploadPhotos());
         pm.put("stopAfter", p.stopAfter());
         pm.put("settleStopAt", p.settleStopAt());
+        pm.put("maxRouteKm", p.maxRouteKm());
         m.put("params", pm);
         List<Map<String, Object>> items = new ArrayList<>();
         for (Item it : b.items) {
@@ -675,7 +685,8 @@ public class BatchSimulation {
                 pm.get("rescueOrgId") == null ? null : ((Number) pm.get("rescueOrgId")).intValue(),
                 ((Number) pm.get("speedKmh")).doubleValue(), ((Number) pm.get("intervalSeconds")).intValue(),
                 ((Number) pm.get("randomDestKm")).doubleValue(), Boolean.TRUE.equals(pm.get("autoTechnicianFlow")),
-                Boolean.TRUE.equals(pm.get("uploadPhotos")), (String) pm.get("stopAfter"), (String) pm.get("settleStopAt"));
+                Boolean.TRUE.equals(pm.get("uploadPhotos")), (String) pm.get("stopAfter"), (String) pm.get("settleStopAt"),
+                pm.get("maxRouteKm") == null ? 0 : ((Number) pm.get("maxRouteKm")).doubleValue());
         List<Item> items = new ArrayList<>();
         for (Map<String, Object> im : (List<Map<String, Object>>) m.get("items")) {
             Item it = new Item((String) im.get("caseId"), (String) im.get("techKey"), (String) im.get("techName"),

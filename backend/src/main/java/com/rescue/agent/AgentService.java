@@ -111,6 +111,7 @@ public class AgentService {
             - 调度端/客服提前到达：arrive_order（人保系订单会自动先传一张现场照再到达，确认卡上会写）。
             - 转预约/改预约时间（故障单且渠道支持）：update_book_time；不支持时提示下单携带或 submit_report 报备转预约。
             - 只派单/改派/调度不跑模拟：dispatch_order（多单派给同一家一次调用：caseIds，一张确认卡）；跑一单完整模拟：simulate_order（可带 stopAfter 停止点、reportScene 过程中报备）；两单及以上批量：simulate_orders；停在中途续跑：resume_order。
+            - 模拟时说「跑 N 公里 / 只跑 N 公里 / 路线短点」：simulate_order / simulate_orders / h5_start 传 maxRouteKm=N（有无目的地都管用，不改平台目的地），不要改用 randomDestKm 或 update_address；建单时说的「里程 N 公里」是 create_orders 的 mileageKm。
             - 走技师 H5（线下技师，用户说「H5 / 线下技师」）：两步——h5_prepare 派线下 + 生成链接 + 发短信验证码，等用户回验证码后 h5_start 启动。
               验证码只能用户给，绝不自己编；没给就提醒用户把收到的码发过来。
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。

@@ -1117,5 +1117,41 @@
   "forbid": [
    "h5_start"
   ]
+ },
+ {
+  "id": "sim-max-km",
+  "say": "2612072700001 用陈跑一下，只跑 3 公里",
+  "note": "已有目的地的单跑短一点：maxRouteKm，不去改目的地",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612072700001",
+    "maxRouteKm": 3
+   }
+  },
+  "forbid": [
+   "update_address"
+  ]
+ },
+ {
+  "id": "sim-batch-max-km",
+  "say": "2612072700001 和 2612072700002 一起跑，每单跑 2 公里就行",
+  "expect": [
+   "simulate_orders"
+  ],
+  "args": {
+   "simulate_orders": {
+    "caseIds": [
+     "2612072700001",
+     "2612072700002"
+    ],
+    "maxRouteKm": 2
+   }
+  },
+  "forbid": [
+   "update_address"
+  ]
  }
 ]

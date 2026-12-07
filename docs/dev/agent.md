@@ -74,6 +74,11 @@
   不传 / `completed` 走完全程。存在 `rescue_task.stop_after`（`TaskService.init` 启动时 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`，
   老库不用手工迁移；`/api/task/start` 也收 `stopAfter`），重启恢复照样生效。⚠️ 停在中途后**技师在平台上一直挂着这单**
   （一人同时只能一个执行中任务），所以批量带中途停止点时每位技师只能分一单；之后用 `resume_order` 续跑。
+- **只跑前 N 公里 `maxRouteKm`**（`simulate_order` / `simulate_orders` / `h5_start` 参数，0.5~100，不传 = 全程）：
+  有目的地的单在 `previewRoute` 里先 `AmapService.truncate` 把高德路线截到前 N km 再重采样，技师流程（签收 0% / 到达 25% / 开始 50% / 完成走完）
+  按点数比例压在这段里走完，完工轨迹里程按实际上报点算；**平台上的目的地不改**，确认卡写「驾车 3.0 km（全程 16.0 km，只跑前 3.0 km，轨迹停在半路…）」。
+  没目的地的单直接拿 N 当随机终点里程（覆盖 `randomDestKm`），路线比 N 长也照样截。批量存进 `agent_batch` 快照，老快照没有这个键按 0。
+  系统提示词要求「跑 N 公里」一律用它，不要改用 `randomDestKm` / `update_address`。建单时的「里程 N 公里」是 `create_orders.mileageKm`（默认 5）。
 - **`resume_order`**（`OrderResume` + `TaskService.latestFlow` / `continueFlow`）：停在中途（停止点或某个 jis* 失败）的单接着走。
   **不新建任务**，而是让这单最近一次的模拟任务原地复活：同一个 taskId、日志接着记、`stop_after` 换成新的（默认走到完成）、
   状态改回 running 后走 `restoreTask` 重新调度——剩下的点照常上报，步骤照常按 25/50/100% 和照片闸门触发；
@@ -90,7 +95,7 @@
     `offlineDispatch` 首调 / 改调成线下技师（`executeFlag=3`，已调度的单带原 `taskId` 改调）→ `genH5Link` 拿 h5Id →
     取救援任务号（传照片用，取不到就不传照片）→ `sendVerifyCode` 拿 sno。h5Id / workId / sno 存在**内存**会话里（按 caseId，30 分钟，
     重启即丢）；30 分钟内同一手机号再调只重发验证码。
-  - `h5_start`（caseId + `verifyCode` 4~8 位数字，可选 `speedKmh` / `intervalSeconds` / `randomDestKm` / `uploadPhotos` / `stopAfter`，
+  - `h5_start`（caseId + `verifyCode` 4~8 位数字，可选 `speedKmh` / `intervalSeconds` / `randomDestKm` / `maxRouteKm` / `uploadPhotos` / `stopAfter`，
     默认值与上下限同 `simulate_order`）：规划路线 → `TaskService` 走 `CHANNEL_H5` 启动（启动时 校验验证码 → 绑设备号 → jisSign），
     之后到达 / 开始 / 完成按 25/50/100% 自动走，照片按 H5 清单分步传。签收没成（验证码错 / 过期）就停掉任务报平台原因，**会话保留**，
     `h5_prepare` 重发后再试；成功后会话清掉。`stopAfter` 不能是 `dispatched`。
