@@ -228,6 +228,9 @@ public class AgentService {
         List<Step> steps = new ArrayList<>();
         List<Action> actions = new ArrayList<>();
         int autoRun = 0;
+        // 这一轮已经发起过的写操作（工具 + 参数）：模型偶尔在一次回复里把同一个写工具调两遍（2026-12-07「新建一单」
+        // 连调两次 xpeng_create，免确认下两次都执行、多下了 2 张单），重复的那次不自动执行
+        java.util.Set<String> seenWrites = new java.util.HashSet<>();
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
             progress.onStage(round == 0 ? "thinking" : "summarizing", round + 1,
@@ -245,7 +248,22 @@ public class AgentService {
             for (CallOutcome o : outcomes) {
                 AgentToolRegistry.Result r = o.result();
                 Object payload = r.payload();
-                if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
+                boolean duplicate = r.ok() && r.data() instanceof PendingActions.Proposal
+                        && !seenWrites.add(o.name() + " " + canonicalArgs(o.args()));
+                if (duplicate) {
+                    allPendingProposals = false;
+                    PendingActions.Proposal first = (PendingActions.Proposal) r.data();
+                    PendingActions.Proposal flagged = new PendingActions.Proposal("【重复】" + first.title(),
+                            "⚠ 这一轮里已经有一个一模一样的操作，这个多半是重复的，没有自动执行；确实要再来一次才点确认，否则点取消\n"
+                                    + first.summary(), first.executor());
+                    PendingActions.Pending p = pendingActions.register(owner, o.name(), flagged, o.args());
+                    actions.add(new Action(p.id(), o.name(), flagged.title(), flagged.summary(), "pending", null, null));
+                    Map<String, Object> dup = new LinkedHashMap<>();
+                    dup.put("status", "duplicate_not_executed");
+                    dup.put("note", "这一轮已经发起过一模一样的 " + o.name() + "（参数相同），这次没有执行，只留了一张标「重复」的待确认卡。"
+                            + "不要再重复调用；回复里按第一次的结果说，不要说成做了两次");
+                    payload = dup;
+                } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
                     allPendingProposals = false;
                     autoRun++;
                     PendingActions.Pending p = pendingActions.register(owner, o.name(), proposal, o.args());
@@ -298,6 +316,18 @@ public class AgentService {
     }
 
     private record CallOutcome(String callId, String name, String args, AgentToolRegistry.Result result, long tookMs) {
+    }
+
+    /** 参数 JSON 归一化（键排序、去空白），判断两次调用是不是同一个操作；解析不了就用原文 */
+    String canonicalArgs(String args) {
+        if (args == null || args.isBlank()) return "{}";
+        try {
+            Object tree = mapper.readValue(args, Object.class);
+            return mapper.copy().configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+                    .writeValueAsString(tree);
+        } catch (Exception e) {
+            return args.trim();
+        }
     }
 
     private List<CallOutcome> executeCalls(List<Map<String, Object>> calls, boolean autoConfirm, ProgressListener progress) {
