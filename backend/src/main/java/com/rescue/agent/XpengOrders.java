@@ -218,19 +218,67 @@ public class XpengOrders {
         return new String[]{Objects.toString(h.get("retCode"), ""), Objects.toString(h.get("retMsg"), "")};
     }
 
-    public Result run(Plan plan) {
-        List<String> done = new ArrayList<>();
+    /**
+     * 小鹏接口明确的失败码（2026-12-06 / 12-07 实测）：1 无效的key、3 订单不存在、99 参数校验（「[workId] 不能为空！」）。
+     * 成功码还没见过，所以除这几个外都按「已提交」处理，结果另靠回查平台订单确认。
+     */
+    static final java.util.Set<String> FAIL_CODES = java.util.Set.of("1", "3", "99");
+
+    /** 接口返回：retCode / retMsg + 一句「[码] 原话」 */
+    record Reply(String code, String msg, String text) {
+        boolean failed() {
+            return code == null || FAIL_CODES.contains(code);
+        }
+    }
+
+    /** 发一个 cmd；网络错 / 返回解析不了都抛 */
+    Reply send(String cmd, Map<String, Object> body, String what) {
         Object resp;
         try {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
-            resp = rest.postForObject(url, new HttpEntity<>(request(CMD_ADD, plan.body()), headers), Object.class);
+            resp = rest.postForObject(url, new HttpEntity<>(request(cmd, body), headers), Object.class);
         } catch (RuntimeException e) {
-            throw new IllegalStateException("调小鹏报案接口失败：" + e.getMessage(), e);
+            throw new IllegalStateException("调小鹏" + what + "接口失败：" + e.getMessage(), e);
         }
         String[] ret = retOf(resp);
-        String retText = ret == null ? "返回解析不了：" + resp : "[" + ret[0] + "] " + ret[1];
-        log.info("[xpeng] addRescue workId={} → {}", plan.workId(), retText);
+        Reply r = ret == null ? new Reply(null, null, "返回解析不了：" + resp)
+                : new Reply(ret[0], ret[1], "[" + ret[0] + "] " + ret[1]);
+        log.info("[xpeng] {} workId={} → {}", cmd, body.get("workId"), r.text());
+        return r;
+    }
+
+    /** 小鹏 workId；给的是 13 位订单号就查它所属的小鹏工单 */
+    String resolveWorkId(String workIdOrCaseId) {
+        String key = workIdOrCaseId == null ? "" : workIdOrCaseId.trim();
+        if (key.isEmpty()) throw new IllegalArgumentException("要给小鹏 workId 或组里任一订单号");
+        if (!key.matches("\\d{13}")) return key;
+        Map<String, Object> o = OrderSimulation.unwrap(orders.queryOrder(key), "查订单");
+        String workId = link.groupOf(o);
+        if (workId.isEmpty()) throw new IllegalArgumentException("订单 " + key + " 不是小鹏的单或没有小鹏 workId");
+        return workId;
+    }
+
+    /** 这一组现有的订单（按订单号排序）；查不到抛 */
+    List<Map<String, Object>> requireGroup(String workId) {
+        List<Map<String, Object>> group = new ArrayList<>(link.groupOrders(workId));
+        if (group.isEmpty()) throw new IllegalStateException("按小鹏 workId " + workId + " 查不到订单");
+        group.sort(java.util.Comparator.comparing(o -> Objects.toString(o.get("caseId"), "")));
+        return group;
+    }
+
+    static String line(Map<String, Object> o) {
+        return o.get("caseId") + " " + o.get("rescueCategoryName") + "（" + o.get("caseStatusName") + "）";
+    }
+
+    static boolean ended(Map<String, Object> o) {
+        Integer st = XpengLink.intOrNull(o.get("caseStatus"));
+        return st != null && (st == 36 || st == 38 || st == 40);
+    }
+
+    public Result run(Plan plan) {
+        List<String> done = new ArrayList<>();
+        String retText = send(CMD_ADD, plan.body(), "报案").text();
         requested.put(plan.workId(), plan.categories());
 
         List<Map<String, Object>> found = awaitOrders(plan.workId(), plan.expectedOrders());
@@ -283,6 +331,263 @@ public class XpengOrders {
         return m;
     }
 
+    // ── 变更项目 / 取消 / 催单 ──────────────────────────────────
+
+    static final String CMD_UPDATE = "updateRescue";
+    static final String CMD_CANCEL = "cancelRescue";
+    static final String CMD_URGE = "insurerUrge";
+
+    /**
+     * 变更项目（{@code updateRescue}）：{@code rescueType} 报案项目 + {@code appendRescueType} 附加项目，车辆 / 车主 / 地址照这组原单。
+     * 不带 caseId（小鹏说可以去掉）。
+     *
+     * @param before      变更前这组的订单
+     * @param added       按需求应新生成订单的项目（广州：新项目里这组还没有的，已取消的单不算有）
+     * @param removed     这次没再报、但这组还有在途订单的项目：按需求不会自动取消，要客服人工取消
+     */
+    public record UpdatePlan(String workId, Map<String, Object> body, List<Map<String, Object>> before,
+                             List<Integer> projects, List<Integer> added, List<Integer> removed, boolean guangzhou,
+                             List<String> warnings) {
+
+        public String title() {
+            return "小鹏变更项目 " + workId;
+        }
+
+        public String summary() {
+            StringBuilder sb = new StringBuilder("用小鹏变更项目接口下发：\n· workId：").append(workId)
+                    .append("\n· 报案项目：").append(names(List.of((Integer) body.get("rescueType"))))
+                    .append("；附加项目：").append(((List<?>) body.get("appendRescueType")).isEmpty() ? "无"
+                            : names((List<Integer>) body.get("appendRescueType")))
+                    .append("\n· 这组现有 ").append(before.size()).append(" 张单：");
+            for (Map<String, Object> o : before) sb.append("\n    ").append(line(o));
+            if (guangzhou) {
+                sb.append("\n· 预期：").append(added.isEmpty() ? "不新增订单" : "新增 " + added.size() + " 张（" + names(added) + "）")
+                        .append("，原有订单不变");
+                if (!removed.isEmpty()) sb.append("\n· 这次没再报 ").append(names(removed)).append("：按需求不会自动取消，要客服人工取消");
+            } else {
+                sb.append("\n· 不是广州：按需求不按项目新建订单，看平台按原逻辑怎么处理");
+            }
+            for (String w : warnings) sb.append("\n⚠ ").append(w);
+            return sb.toString();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public UpdatePlan planUpdate(String workIdOrCaseId, Integer mainProject, List<Integer> appendProjects) {
+        requireHead();
+        String workId = resolveWorkId(workIdOrCaseId);
+        List<Map<String, Object>> before = requireGroup(workId);
+        List<Integer> append = appendProjects == null ? List.of() : appendProjects;
+        for (Integer c : append) {
+            if (c == null || !OrderMock.CATEGORIES.containsKey(c)) throw new IllegalArgumentException("不认识的救援项目编号 " + c);
+        }
+        if (mainProject != null && !OrderMock.CATEGORIES.containsKey(mainProject)) {
+            throw new IllegalArgumentException("不认识的救援项目编号 " + mainProject);
+        }
+        // 没说报案项目就沿用最早那张单的项目（拆单时报案项目先生成）
+        Integer main = mainProject != null ? mainProject : XpengLink.intOrNull(before.get(0).get("rescueCategory"));
+        if (main == null) throw new IllegalStateException("取不到原来的报案项目，请说明报案项目");
+
+        String firstCase = Objects.toString(before.get(0).get("caseId"), "");
+        Map<String, Object> d = OrderSimulation.unwrap(orders.queryOrder(firstCase), "查订单");
+        if (d == null) throw new IllegalStateException("平台上查不到订单 " + firstCase);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("workId", workId);
+        body.put("vehNo", OrderSimulation.str(d.get("vehNo")));
+        body.put("vehIdentiNum", OrderSimulation.str(d.get("vehIdentiNo")));
+        body.put("vehBrand", OrderSimulation.str(d.get("vehBrand")).isBlank() ? "小鹏" : OrderSimulation.str(d.get("vehBrand")));
+        body.put("carKindCode", "A"); // 小鹏的车型码；平台详情里的 carKindCode 是平台自己的编码（客车 = 1），不能回填
+        body.put("userName", OrderSimulation.str(d.get("userName")));
+        body.put("userPhone", OrderSimulation.str(d.get("userPhone")));
+        body.put("rescueType", main);
+        body.put("appendRescueType", List.copyOf(append));
+        body.put("rescueAddrLon", OrderSimulation.str(d.get("rescueLon")));
+        body.put("rescueAddrLat", OrderSimulation.str(d.get("rescueLat")));
+        body.put("rescueAddress", OrderSimulation.str(d.get("rescueAddress")));
+
+        List<Integer> projects = new ArrayList<>(new LinkedHashSet<>(concat(main, append)));
+        Set<Integer> live = new LinkedHashSet<>();
+        Set<Integer> cancelled = new LinkedHashSet<>();
+        for (Map<String, Object> o : before) {
+            Integer c = XpengLink.intOrNull(o.get("rescueCategory"));
+            if ("40".equals(String.valueOf(o.get("caseStatus")))) cancelled.add(c);
+            else live.add(c);
+        }
+        List<Integer> added = projects.stream().filter(c -> !live.contains(c)).toList();
+        List<Integer> removed = live.stream().filter(c -> !projects.contains(c)).toList();
+        boolean guangzhou = OrderSimulation.str(d.get("rescueCityName")).contains("广州");
+        List<String> warnings = new ArrayList<>();
+        for (Integer c : added) {
+            if (cancelled.contains(c)) warnings.add(names(List.of(c)) + "在这组里有过已取消的单，是否再新建还没定（评审意见 Q5），按新建算");
+        }
+        if (before.stream().allMatch(XpengOrders::ended)) warnings.add("这组订单都已结束（完成 / 空驶 / 取消），平台可能不受理变更");
+        return new UpdatePlan(workId, body, List.copyOf(before), projects, added, removed, guangzhou, warnings);
+    }
+
+    private static List<Integer> concat(Integer main, List<Integer> append) {
+        List<Integer> all = new ArrayList<>();
+        all.add(main);
+        all.addAll(append);
+        return all;
+    }
+
+    public Result runUpdate(UpdatePlan plan) {
+        Reply r = send(CMD_UPDATE, plan.body(), "变更项目");
+        if (r.failed()) throw new IllegalStateException("小鹏变更项目被拒：" + r.text());
+        requested.put(plan.workId(), plan.projects());
+        int expected = plan.before().size() + (plan.guangzhou() ? plan.added().size() : 0);
+        List<Map<String, Object>> after = awaitOrders(plan.workId(), expected);
+        List<String> done = new ArrayList<>();
+        done.add("小鹏变更项目已提交（workId " + plan.workId() + "），接口回 " + r.text());
+
+        Map<String, Map<String, Object>> was = new LinkedHashMap<>();
+        for (Map<String, Object> o : plan.before()) was.put(Objects.toString(o.get("caseId"), ""), o);
+        List<Map<String, Object>> fresh = new ArrayList<>();
+        List<String> caseIds = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        for (Map<String, Object> o : after) {
+            String id = Objects.toString(o.get("caseId"), "");
+            caseIds.add(id);
+            Map<String, Object> old = was.get(id);
+            if (old == null) {
+                fresh.add(o);
+                done.add("新订单 " + line(o));
+            } else if (!Objects.equals(String.valueOf(old.get("caseStatus")), String.valueOf(o.get("caseStatus")))) {
+                done.add("原订单 " + id + " " + o.get("rescueCategoryName") + "：" + old.get("caseStatusName") + " → " + o.get("caseStatusName"));
+                if ("40".equals(String.valueOf(o.get("caseStatus")))) {
+                    problems.add("原订单 " + id + " 被自动取消了（需求：取消的项目只能客服人工取消）");
+                }
+            }
+        }
+        if (plan.guangzhou()) {
+            List<Integer> got = new ArrayList<>();
+            for (Map<String, Object> o : fresh) got.add(XpengLink.intOrNull(o.get("rescueCategory")));
+            boolean ok = new TreeMap<>(count(got)).equals(new TreeMap<>(count(plan.added())));
+            if (!ok) {
+                problems.add("预期新增 " + (plan.added().isEmpty() ? "0 张" : plan.added().size() + " 张（" + names(plan.added()) + "）")
+                        + "，实际新增 " + (fresh.isEmpty() ? "0 张" : fresh.size() + " 张（" + names(got) + "）"));
+            }
+        }
+        if (problems.isEmpty()) {
+            done.add("变更核对：✓ " + (fresh.isEmpty() ? "没有新增订单" : "新增 " + fresh.size() + " 张") + "，原有订单没被自动取消");
+        } else {
+            for (String p : problems) done.add("变更核对：✗ " + p);
+        }
+        if (!plan.removed().isEmpty()) {
+            done.add("这次没再报的 " + names(plan.removed()) + " 按需求要客服人工取消（可用 cancel_order 取消那张单）");
+        }
+        return new Result(plan.workId(), caseIds, done);
+    }
+
+    /** 整单取消（{@code cancelRescue}） */
+    public record CancelPlan(String workId, String reason, List<Map<String, Object>> before) {
+        public String title() {
+            return "小鹏取消 " + workId;
+        }
+
+        public String summary() {
+            StringBuilder sb = new StringBuilder("用小鹏取消接口取消整张工单：\n· workId：").append(workId)
+                    .append("\n· 取消原因：").append(reason)
+                    .append("\n· 这组 ").append(before.size()).append(" 张单：");
+            for (Map<String, Object> o : before) sb.append("\n    ").append(line(o));
+            long open = before.stream().filter(o -> !ended(o)).count();
+            sb.append("\n· 预期：").append(open).append(" 张未结束的单都变成已取消");
+            return sb.toString();
+        }
+    }
+
+    public CancelPlan planCancel(String workIdOrCaseId, String reason) {
+        requireHead();
+        String workId = resolveWorkId(workIdOrCaseId);
+        List<Map<String, Object>> before = requireGroup(workId);
+        if (before.stream().allMatch(XpengOrders::ended)) {
+            throw new IllegalStateException("小鹏工单 " + workId + " 的 " + before.size() + " 张单都已结束（完成 / 空驶 / 取消），不用再取消");
+        }
+        String r = reason == null || reason.isBlank() ? "1" : reason.trim();
+        return new CancelPlan(workId, r, List.copyOf(before));
+    }
+
+    public Result runCancel(CancelPlan plan) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("workId", plan.workId());
+        body.put("cancelReason", plan.reason());
+        Reply r = send(CMD_CANCEL, body, "取消");
+        if (r.failed()) throw new IllegalStateException("小鹏取消被拒：" + r.text());
+        List<String> done = new ArrayList<>();
+        done.add("小鹏取消已提交（workId " + plan.workId() + "），接口回 " + r.text());
+        List<Map<String, Object>> after = awaitAll(plan.workId(), o -> ended(o));
+        List<String> caseIds = new ArrayList<>();
+        List<String> open = new ArrayList<>();
+        for (Map<String, Object> o : after) {
+            caseIds.add(Objects.toString(o.get("caseId"), ""));
+            done.add(line(o));
+            if (!ended(o)) open.add(Objects.toString(o.get("caseId"), ""));
+        }
+        done.add(open.isEmpty() ? "取消核对：✓ 这组订单都已结束"
+                : "取消核对：✗ " + (waitMs / 1000) + " 秒后还有 " + open.size() + " 张没取消：" + String.join("、", open));
+        return new Result(plan.workId(), caseIds, done);
+    }
+
+    /** 回查直到每张单都满足条件或超时 */
+    List<Map<String, Object>> awaitAll(String workId, java.util.function.Predicate<Map<String, Object>> ok) {
+        long deadline = System.currentTimeMillis() + waitMs;
+        List<Map<String, Object>> found = List.of();
+        while (true) {
+            try {
+                found = link.groupOrders(workId);
+            } catch (RuntimeException e) {
+                log.info("[xpeng] 回查 {} 失败，稍后再试: {}", workId, e.getMessage());
+            }
+            if ((!found.isEmpty() && found.stream().allMatch(ok)) || System.currentTimeMillis() >= deadline) return found;
+            sleep(pollMs);
+        }
+    }
+
+    /** 催单（{@code insurerUrge}），不带 caseId */
+    public record UrgePlan(String workId, String content, List<Map<String, Object>> group) {
+        public String title() {
+            return "小鹏催单 " + workId;
+        }
+
+        public String summary() {
+            StringBuilder sb = new StringBuilder("用小鹏催单接口催单：\n· workId：").append(workId)
+                    .append("\n· 催单内容：").append(content)
+                    .append("\n· 这组 ").append(group.size()).append(" 张单：");
+            for (Map<String, Object> o : group) sb.append("\n    ").append(line(o));
+            return sb.toString();
+        }
+    }
+
+    public UrgePlan planUrge(String workIdOrCaseId, String content) {
+        requireHead();
+        String workId = resolveWorkId(workIdOrCaseId);
+        List<Map<String, Object>> group = requireGroup(workId);
+        if (group.stream().allMatch(XpengOrders::ended)) {
+            throw new IllegalStateException("小鹏工单 " + workId + " 的单都已结束，不用催");
+        }
+        String c = content == null || content.isBlank() ? "请尽快安排救援" : content.trim();
+        if (c.length() > 200) throw new IllegalArgumentException("催单内容最长 200 字");
+        return new UrgePlan(workId, c, List.copyOf(group));
+    }
+
+    public Result runUrge(UrgePlan plan) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("workId", plan.workId());
+        body.put("liaisonContent", plan.content());
+        Reply r = send(CMD_URGE, body, "催单");
+        if (r.failed()) throw new IllegalStateException("小鹏催单被拒：" + r.text());
+        List<String> caseIds = plan.group().stream().map(o -> Objects.toString(o.get("caseId"), "")).toList();
+        return new Result(plan.workId(), caseIds, List.of(
+                "小鹏催单已提交（workId " + plan.workId() + "，内容「" + plan.content() + "」），接口回 " + r.text(),
+                "催单在平台上落到哪张单、怎么展示还没核对过，去订单详情看一下"));
+    }
+
+    private void requireHead() {
+        if (!head.configured()) {
+            throw new IllegalStateException("没配小鹏接口的报文头（.env 的 XPENG_USERID / XPENG_SEQNO / XPENG_FLOWINTIME / XPENG_TOKEN）");
+        }
+    }
+
     // ── 核对一组 ────────────────────────────────────────────────
 
     /**
@@ -293,16 +598,8 @@ public class XpengOrders {
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> check(String workIdOrCaseId, List<Integer> expectCategories) {
-        String key = workIdOrCaseId == null ? "" : workIdOrCaseId.trim();
-        if (key.isEmpty()) throw new IllegalArgumentException("要给小鹏 workId 或组里任一订单号");
-        String workId = key;
-        if (key.matches("\\d{13}")) {
-            Map<String, Object> o = OrderSimulation.unwrap(orders.queryOrder(key), "查订单");
-            workId = link.groupOf(o);
-            if (workId.isEmpty()) throw new IllegalArgumentException("订单 " + key + " 不是小鹏的单或没有小鹏 workId");
-        }
-        List<Map<String, Object>> group = link.groupOrders(workId);
-        if (group.isEmpty()) throw new IllegalStateException("按小鹏 workId " + workId + " 查不到订单");
+        String workId = resolveWorkId(workIdOrCaseId);
+        List<Map<String, Object>> group = requireGroup(workId);
 
         List<Map<String, Object>> rows = new ArrayList<>();
         Map<String, List<Map<String, Object>>> byTech = new LinkedHashMap<>();

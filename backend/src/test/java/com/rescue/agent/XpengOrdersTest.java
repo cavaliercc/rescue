@@ -207,4 +207,143 @@ class XpengOrdersTest {
         assertEquals("W5", out.get("workId"));
         assertFalse(((List<String>) out.get("checks")).isEmpty());
     }
+
+    // ── 变更项目 / 取消 / 催单 ──
+
+    private static Map<String, Object> order(String caseId, int cat, String catName, int status, String statusName) {
+        return Map.of("caseId", caseId, "rescueCategory", cat, "rescueCategoryName", catName,
+                "caseStatus", status, "caseStatusName", statusName);
+    }
+
+    private void groupDetail(String caseId, String city) {
+        Map<String, Object> d = new HashMap<>();
+        d.put("caseId", caseId);
+        d.put("vehNo", "粤AD25204");
+        d.put("vehIdentiNo", "L1NSPGHB2LA005204");
+        d.put("vehBrand", "小鹏");
+        d.put("carKindCode", "1");
+        d.put("userName", "郑小帅");
+        d.put("userPhone", "13913024341");
+        d.put("rescueLon", "113.381647");
+        d.put("rescueLat", "23.163689");
+        d.put("rescueAddress", "广东省广州市天河区岑村");
+        d.put("rescueCityName", city);
+        when(orders.queryOrder(caseId)).thenReturn(ApiResponse.ok(d));
+    }
+
+    private void reply(String code, String msg) {
+        when(rest.postForObject(anyString(), any(), eq(Object.class)))
+                .thenReturn(Map.of("head", Map.of("retCode", code, "retMsg", msg)));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> sent() {
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> c = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(rest).postForObject(anyString(), c.capture(), eq(Object.class));
+        return c.getValue().getBody();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anUpdateReusesTheGroupsCarAndExpectsOnlyTheNewProjectsAsNewOrders() {
+        when(link.groupOrders("WU")).thenReturn(List.of(
+                order("2612070000002", 3, "搭电", 0, "未派单"),
+                order("2612070000001", 1, "拖车", 10, "已派单")));
+        groupDetail("2612070000001", "广州市");
+
+        XpengOrders.UpdatePlan plan = xp.planUpdate("WU", null, List.of(6));
+
+        assertEquals(1, plan.body().get("rescueType"), "没说报案项目就沿用最早那张单（拖车）");
+        assertEquals(List.of(6), plan.body().get("appendRescueType"));
+        assertEquals("L1NSPGHB2LA005204", plan.body().get("vehIdentiNum"));
+        assertEquals("A", plan.body().get("carKindCode"), "小鹏车型码，不回填平台的 1");
+        assertFalse(plan.body().containsKey("caseId"));
+        assertEquals(List.of(6), plan.added());
+        assertEquals(List.of(3), plan.removed(), "搭电没再报：按需求不自动取消");
+        assertTrue(plan.summary().contains("新增 1 张（车库牵引）"), plan.summary());
+        assertTrue(plan.summary().contains("客服人工取消"), plan.summary());
+
+        reply("0", "成功");
+        when(link.groupOrders("WU")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 10, "已派单"),
+                order("2612070000002", 3, "搭电", 0, "未派单"),
+                order("2612070000003", 6, "地库", 0, "未派单")));
+        XpengOrders.Result r = xp.runUpdate(plan);
+
+        assertEquals("updateRescue", ((Map<String, Object>) sent().get("head")).get("cmd"));
+        assertTrue(r.done().stream().anyMatch(l -> l.contains("新订单 2612070000003")), r.done().toString());
+        assertTrue(r.done().stream().anyMatch(l -> l.contains("变更核对：✓")), r.done().toString());
+    }
+
+    @Test
+    void anUpdateThatAutoCancelsARemovedProjectIsFlagged() {
+        when(link.groupOrders("WV")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 10, "已派单"),
+                order("2612070000002", 3, "搭电", 10, "已派单")));
+        groupDetail("2612070000001", "广州市");
+        XpengOrders.UpdatePlan plan = xp.planUpdate("WV", 1, List.of());
+
+        reply("0", "成功");
+        when(link.groupOrders("WV")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 10, "已派单"),
+                order("2612070000002", 3, "搭电", 40, "已取消")));
+        XpengOrders.Result r = xp.runUpdate(plan);
+
+        assertTrue(r.done().stream().anyMatch(l -> l.contains("✗") && l.contains("被自动取消")), r.done().toString());
+    }
+
+    @Test
+    void aRejectedUpdateFailsWithThePlatformsWords() {
+        when(link.groupOrders("WX")).thenReturn(List.of(order("2612070000001", 1, "拖车", 10, "已派单")));
+        groupDetail("2612070000001", "广州市");
+        XpengOrders.UpdatePlan plan = xp.planUpdate("WX", null, List.of(3));
+        reply("3", "WX, 订单不存在！");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> xp.runUpdate(plan));
+        assertTrue(e.getMessage().contains("[3] WX, 订单不存在！"), e.getMessage());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancelSendsTheReasonAndChecksEveryOrderEnded() {
+        when(link.groupOrders("WC")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 10, "已派单"),
+                order("2612070000002", 3, "搭电", 0, "未派单")));
+        XpengOrders.CancelPlan plan = xp.planCancel("WC", null);
+        assertEquals("1", plan.reason());
+        assertTrue(plan.summary().contains("2 张未结束的单"), plan.summary());
+
+        reply("0", "成功");
+        when(link.groupOrders("WC")).thenReturn(List.of(
+                order("2612070000001", 1, "拖车", 40, "已取消"),
+                order("2612070000002", 3, "搭电", 0, "未派单")));
+        XpengOrders.Result r = xp.runCancel(plan);
+
+        Map<String, Object> req = sent();
+        assertEquals("cancelRescue", ((Map<String, Object>) req.get("head")).get("cmd"));
+        assertEquals(Map.of("workId", "WC", "cancelReason", "1"), req.get("body"));
+        assertTrue(r.done().get(r.done().size() - 1).contains("✗") && r.done().get(r.done().size() - 1).contains("2612070000002"),
+                r.done().toString());
+    }
+
+    @Test
+    void cancellingAFinishedGroupIsRefusedUpFront() {
+        when(link.groupOrders("WD")).thenReturn(List.of(order("2612070000001", 1, "拖车", 40, "已取消")));
+        assertThrows(IllegalStateException.class, () -> xp.planCancel("WD", null));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void urgeSendsTheContentWithoutACaseId() {
+        when(link.groupOrders("WG")).thenReturn(List.of(order("2612070000001", 1, "拖车", 10, "已派单")));
+        XpengOrders.UrgePlan plan = xp.planUrge("WG", null);
+        assertEquals("请尽快安排救援", plan.content());
+        reply("0", "成功");
+
+        xp.runUrge(plan);
+
+        Map<String, Object> req = sent();
+        assertEquals("insurerUrge", ((Map<String, Object>) req.get("head")).get("cmd"));
+        assertEquals(Map.of("workId", "WG", "liaisonContent", "请尽快安排救援"), req.get("body"));
+    }
 }

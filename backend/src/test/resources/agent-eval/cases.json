@@ -1198,5 +1198,46 @@
   "forbid": [
    "simulate_orders"
   ]
+ },
+ {
+  "id": "xp-update",
+  "say": "小鹏 test_20261207_0001 变更项目，附加项目改成搭电和车库牵引",
+  "note": "小鹏侧变更走 xpeng_update，不是平台侧 update_rescue_category（2026-12-07 新增）",
+  "expect": [
+   "xpeng_update"
+  ],
+  "allowExtra": true,
+  "forbid": [
+   "update_rescue_category"
+  ]
+ },
+ {
+  "id": "xp-cancel",
+  "say": "用小鹏接口把 test_20261207_0001 这张工单撤掉",
+  "expect": [
+   "xpeng_cancel"
+  ],
+  "forbid": [
+   "cancel_order",
+   "cancel_orders"
+  ]
+ },
+ {
+  "id": "xp-cancel-one",
+  "say": "小鹏那组里 2612070000002 搭电那张，客服手工取消掉",
+  "note": "只取消组里一张（被去掉的项目）是客服人工取消，用 cancel_order，不能整单 xpeng_cancel",
+  "expect": [
+   "cancel_order"
+  ],
+  "forbid": [
+   "xpeng_cancel"
+  ]
+ },
+ {
+  "id": "xp-urge",
+  "say": "小鹏 test_20261207_0001 催一下单，内容写车主很着急",
+  "expect": [
+   "xpeng_urge"
+  ]
  }
 ]

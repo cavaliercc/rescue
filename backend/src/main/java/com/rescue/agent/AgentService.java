@@ -63,6 +63,9 @@ public class AgentService {
             Map.entry("create_orders", "生成建单预览"),
             Map.entry("xpeng_create", "生成小鹏报案预览"),
             Map.entry("xpeng_check", "核对小鹏拆单组"),
+            Map.entry("xpeng_update", "生成小鹏变更项目预览"),
+            Map.entry("xpeng_cancel", "生成小鹏取消预览"),
+            Map.entry("xpeng_urge", "生成小鹏催单预览"),
             Map.entry("reorder_case", "复制原单重下预览"),
             Map.entry("update_rescue_category", "预检修改服务项目"),
             Map.entry("update_address", "解析新地址并预检"),
@@ -111,6 +114,8 @@ public class AgentService {
               核对一组（拆单 / 派单 / 同技师签收到达联动）→ xpeng_check（小鹏 workId 或组里任一订单号）。
               同组的单派给同一技师测联动：逐单 dispatch_order / simulate_order，不要用 simulate_orders（批量会让同一技师排队，不会并行）；
               同一技师可以并行跑同组的单，预检不会因「技师正在跑同组另一张」拒绝；平台已联动的签收 / 到达模拟时自动跳过，跑完用 xpeng_check 看结论。
+              小鹏侧的变更 / 取消 / 催单走小鹏接口：变更项目 → xpeng_update（appendCategories 是变更后完整的附加项目，用户说「加一个搭电」要把原有附加项目也带上，先 xpeng_check 看原来有哪些）；
+              整张工单撤单 → xpeng_cancel；催单 → xpeng_urge。只取消组里某一张（客服人工取消被去掉的项目）用 cancel_order；平台侧改单张订单项目用 update_rescue_category。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。

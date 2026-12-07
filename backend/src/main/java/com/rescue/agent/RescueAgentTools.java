@@ -439,6 +439,51 @@ public class RescueAgentTools {
                         }
                         return xpeng.check(requireStr(args, "workId"), expect.isEmpty() ? null : expect);
                     }));
+            Map<String, Object> xuProps = new LinkedHashMap<>();
+            xuProps.put("workId", str("小鹏工单号，或组里任一 13 位订单号"));
+            xuProps.put("mainCategory", str("可选：变更后的报案项目（编号或名称）；不填沿用原来的"));
+            xuProps.put("appendCategories", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "变更后的附加项目（编号或名称），如 [\"搭电\",\"地库\"]；这是变更后的完整附加项目，不是只写新增的；去掉全部附加项目传 []"));
+            list.add(new AgentTool("xpeng_update",
+                    "用小鹏的变更接口（updateRescue）改一张小鹏工单的项目（写操作，需用户确认）：测「变更项目后新项目生成新订单、"
+                            + "去掉的项目不自动取消」。车辆 / 车主 / 地址照这组原单；提交后回查新增了哪几张单、原单有没有被动。"
+                            + "用户说「小鹏变更项目 / 小鹏加项目 / 小鹏改项目」时用它；平台侧改单个订单的服务项目才用 update_rescue_category。",
+                    schema(xuProps, "workId", "appendCategories"), true,
+                    args -> {
+                        Integer main = null;
+                        String rawMain = strArg(args, "mainCategory", null);
+                        if (rawMain != null && !rawMain.isBlank()) {
+                            main = OrderMock.categoryOf(rawMain);
+                            if (main == null) throw new IllegalArgumentException("不认识的救援项目「" + rawMain + "」");
+                        }
+                        List<Integer> append = new ArrayList<>();
+                        for (String raw : stringList(args.get("appendCategories"))) {
+                            Integer c = OrderMock.categoryOf(raw);
+                            if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
+                            append.add(c);
+                        }
+                        XpengOrders.UpdatePlan plan = xpeng.planUpdate(requireStr(args, "workId"), main, append);
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.runUpdate(plan));
+                    }));
+            list.add(new AgentTool("xpeng_cancel",
+                    "用小鹏的取消接口（cancelRescue）取消整张小鹏工单（写操作，需用户确认）：模拟小鹏侧撤单，提交后回查这组订单是否都变成已取消。"
+                            + "用户说「小鹏取消 / 小鹏撤单 / 把这组小鹏单取消」时用它；只取消组里某一张单（客服人工取消）用 cancel_order。",
+                    schema(Map.of(
+                            "workId", str("小鹏工单号，或组里任一 13 位订单号"),
+                            "reason", str("取消原因代码，默认 \"1\"（其他取值还没拿到）")), "workId"), true,
+                    args -> {
+                        XpengOrders.CancelPlan plan = xpeng.planCancel(requireStr(args, "workId"), strArg(args, "reason", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.runCancel(plan));
+                    }));
+            list.add(new AgentTool("xpeng_urge",
+                    "用小鹏的催单接口（insurerUrge）催一张小鹏工单（写操作，需用户确认）。用户说「小鹏催单 / 小鹏催一下」时用它。",
+                    schema(Map.of(
+                            "workId", str("小鹏工单号，或组里任一 13 位订单号"),
+                            "content", str("催单内容，默认「请尽快安排救援」")), "workId"), true,
+                    args -> {
+                        XpengOrders.UrgePlan plan = xpeng.planUrge(requireStr(args, "workId"), strArg(args, "content", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.runUrge(plan));
+                    }));
         }
 
         if (h5 != null) {
