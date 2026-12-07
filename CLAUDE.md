@@ -41,13 +41,15 @@ The frontend has no test runner or linter configured; `npm run build` (vue-tsc) 
 - Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
 - Frontend reads `VITE_API_BASE_URL` from `frontend/.env`; it is left **empty** on purpose, so `/api` stays same-origin (nginx reverse proxy in Docker, Vite `server.proxy` → `localhost:8080` in dev). `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` (JS API) and `VITE_AMAP_SERVICE_KEY` (REST, a different key type) live there too
 - AI助手 needs `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` (plus `AGENT_*` defaults) — passed through `docker-compose.yml` from the repo-root `.env`
-- PostgreSQL database: `rescue` on port 5432
+- Platform accounts (`EXTERNAL_RESCUE_LOGIN_NAME` / `_PASSWORD` for the operator, plus `_SUPPLIER_*`, `_CS_*` 客服, `_ADMIN_*`, `_COST_ACCOUNTS`), `CLAIM_BASE_URL` (intranet claim API) and `AMAP_SERVICE_KEY` (backend route planning, same key as `VITE_AMAP_SERVICE_KEY`) are also env-driven — the full list is the `backend.environment` block of `docker-compose.yml` / `application.yml`
+- Uploaded / auto-generated photos live in `./photo` (mounted to `/app/photo` in Docker)
+- PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin` (README's `admin123` / table DDL are from the original template and are otherwise out of date)
 
 ## Architecture
 
 ### Backend Layer Structure
 ```
-entity/      → MyBatis-Plus entities (RescueCase, RescueTask, User) with @TableName/@TableId (Lombok @Data)
+entity/      → MyBatis-Plus entities (RescueCase, RescueTask, User, Report{Category,Scene,Record}) with @TableName/@TableId (Lombok @Data)
 mapper/      → BaseMapper extensions; no XML needed for basic CRUD
 service/     → Business logic; TaskService runs many concurrent tasks, persisted to the rescue_task table
 dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
@@ -74,7 +76,7 @@ src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated r
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue;
+              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue (/supplier-account);
               vehicle/SupplierVehicleView.vue (/vehicle-supplier), vehicle/PlatformVehicleView.vue (/vehicle-platform);
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
               report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
@@ -131,6 +133,13 @@ The same file reloads the page when a lazy route chunk fails to load (`router.on
 | POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 | GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
+| GET / POST | `/api/agent/actions` `/actions/{id}/confirm` `/actions/{id}/cancel` | **JWT** | 待确认操作（`Proposal`）列表、确认执行、取消 |
+| GET / POST | `/api/agent/batches/{id}` `/batches/{id}/stop` | **JWT** | 批量模拟进度、中止 |
+
+### Repo root clutter
+- `fix_*.js` / `patch_*.js` at the root are old one-off string-replace patch scripts (some hard-code `/root/.openclaw/workspace-coding/...`); they are already applied — never run them.
+- `design-system/rescue-console/MASTER.md` holds the UI design tokens / rules for the console pages.
+- Most other root files (xlsx, png, `h5/`, `ai-control/`, `Downloads/`) are the user's untracked material — leave them alone and `git add` by path only.
 
 ### 详细文档（`docs/dev/`）
 
