@@ -61,6 +61,8 @@ public class AgentService {
             Map.entry("tech_busy", "检查技师占用"),
             Map.entry("batch_status", "查询批量模拟进度"),
             Map.entry("create_orders", "生成建单预览"),
+            Map.entry("xpeng_create", "生成小鹏报案预览"),
+            Map.entry("xpeng_check", "核对小鹏拆单组"),
             Map.entry("reorder_case", "复制原单重下预览"),
             Map.entry("update_rescue_category", "预检修改服务项目"),
             Map.entry("update_address", "解析新地址并预检"),
@@ -97,7 +99,7 @@ public class AgentService {
             当前时间：%s。一律用简体中文回答，先给结论，言简意赅。
 
             核心常识：
-            - caseId 是 13 位订单号；workId 是救援任务号；TASK_xxx 是本系统模拟任务号。
+            - caseId 是 13 位订单号；workId 是救援任务号；TASK_xxx 是本系统模拟任务号。小鹏订单另有「小鹏 workId」（小鹏工单号，如 test_20261206_101500），一张小鹏工单可能拆成几张订单。
             - caseStatus（展示以 caseStatusName 为准）：0 未派单，10 已派单，20 供应商已签收，22 供应商已调度，25 救援中，36 已完成，38 空驶，40 已取消。
             - rescueType：0 事故，1 故障。常用 rescueCategory：1 拖车，2 换胎，3 搭电，4 困境救援，8 送油，10 加小轮。
             - 坐席/客服/供应商/技师令牌由后端自动管理，用户无需提供 token。
@@ -105,6 +107,10 @@ public class AgentService {
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
             - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论，多单用 caseIds 一次查）：check_order。
             - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
+            - 小鹏多项目拆单测试（广州）：用小鹏报案接口下单 → xpeng_create（categories 列报案项目，如 拖车 + 搭电；默认广州），不要用 create_orders（滴滴渠道不会拆单）；
+              核对一组（拆单 / 派单 / 同技师签收到达联动）→ xpeng_check（小鹏 workId 或组里任一订单号）。
+              同组的单派给同一技师测联动：逐单 dispatch_order / simulate_order，不要用 simulate_orders（批量会让同一技师排队，不会并行）；
+              同一技师可以并行跑同组的单，预检不会因「技师正在跑同组另一张」拒绝；平台已联动的签收 / 到达模拟时自动跳过，跑完用 xpeng_check 看结论。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。

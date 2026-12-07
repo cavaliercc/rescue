@@ -31,6 +31,10 @@ public class RescueTask {
     private Boolean completed;
     /** 自动技师流程走到哪一步就收尾：signed / arrived / started；空 = 走到完成（rescue_task.stop_after，启动时自动加列） */
     private String stopAfter;
+    /** 小鹏多项目拆单：所属小鹏工单号（订单详情的 workId），空 = 不是这类单；签收 / 到达前查平台联动（rescue_task.link_group，启动时自动加列） */
+    private String linkGroup;
+    /** 联动探测记录，一步一行（rescue_task.link_note） */
+    private String linkNote;
     
     private String jisId;
     private String jisName;

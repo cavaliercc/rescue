@@ -1153,5 +1153,50 @@
   "forbid": [
    "update_address"
   ]
+ },
+ {
+  "id": "xp-create",
+  "say": "用小鹏的接口在广州报一单，拖车加搭电",
+  "note": "小鹏多项目拆单测试走小鹏报案接口 xpeng_create，不是滴滴渠道 create_orders（2026-12-06 新增）",
+  "expect": [
+   "xpeng_create"
+  ],
+  "forbid": [
+   "create_orders"
+  ]
+ },
+ {
+  "id": "xp-create-basement",
+  "say": "小鹏下单测拆单：地库和拖车两个项目",
+  "expect": [
+   "xpeng_create"
+  ],
+  "forbid": [
+   "create_orders"
+  ]
+ },
+ {
+  "id": "xp-check",
+  "say": "小鹏 test_20261206_101500 这一组单，帮我看看联动生效没有",
+  "expect": [
+   "xpeng_check"
+  ],
+  "args": {
+   "xpeng_check": {
+    "workId": "test_20261206_101500"
+   }
+  }
+ },
+ {
+  "id": "xp-parallel",
+  "say": "2612060000001 和 2612060000002 是同一张小鹏单拆出来的，都让胡伟跑，测一下签收到达联动",
+  "note": "同组并行要逐单 simulate_order；simulate_orders 会让同一技师排队、测不了联动",
+  "expect": [
+   "simulate_order"
+  ],
+  "allowExtra": true,
+  "forbid": [
+   "simulate_orders"
+  ]
  }
 ]

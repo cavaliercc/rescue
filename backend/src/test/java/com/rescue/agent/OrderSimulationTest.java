@@ -533,4 +533,35 @@ class OrderSimulationTest {
         AmapService.Point to = AmapService.offset(from, 3000, 45);
         assertTrue(Math.abs(AmapService.haversine(from, to) - 3000) < 30);
     }
+
+    /** 小鹏同一工单的单：技师正在跑同组另一张时可以并行跑（测联动），不重新登录技师，任务带上工单号 */
+    @Test
+    void aSecondOrderOfTheSameXpengTicketRunsAlongsideTheFirstWithoutReLoggingIn() {
+        order(0, "3", true);
+        rescueTask(null, null);
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseFromOrgId", 4098);
+        o.put("workId", "XP1");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+        com.rescue.service.XpengLink link = mock(com.rescue.service.XpengLink.class);
+        when(link.groupOf(any())).thenReturn("XP1");
+        when(link.siblings("XP1", CASE)).thenReturn(new java.util.LinkedHashSet<>(List.of("2611290000002")));
+        sim.setXpeng(link);
+        when(tasks.activeCaseIds("101")).thenReturn(List.of("2611290000002"));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.summary().contains("并行"), plan.summary());
+
+        sim.run(params("hu"));
+        verify(auth, org.mockito.Mockito.times(1)).appLogin("hu");
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("XP1", req.getValue().getLinkGroup());
+        assertEquals("tok-hu", req.getValue().getEsbToken());
+
+        // 技师手上是别的工单的单：照旧拒
+        when(tasks.activeCaseIds("101")).thenReturn(List.of("2611290000777"));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        assertTrue(e.getMessage().contains("2611290000777"), e.getMessage());
+    }
 }

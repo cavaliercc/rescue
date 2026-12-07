@@ -124,6 +124,14 @@ public class RescueAgentTools {
         this.batchCancel = batchCancel;
     }
 
+    /** 小鹏多项目拆单测试；单测里可以不设（不设就不注册 xpeng_create / xpeng_check） */
+    private XpengOrders xpeng;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setXpeng(XpengOrders xpeng) {
+        this.xpeng = xpeng;
+    }
+
     /** H5 通道模拟；单测里可以不设（不设就不注册 h5_prepare / h5_start） */
     private OrderH5 h5;
 
@@ -322,8 +330,10 @@ public class RescueAgentTools {
                     OrderSimulation.Params params = plan.params();
                     // 技师在平台上被别的单占着（本系统可能查不到）：签收必然失败，派单前就拦下
                     if (params.autoTechnicianFlow() && !params.dispatchOnly()) {
+                        // 同一小鹏工单的单不算占用：需求要求同一技师同时做几个项目
+                        java.util.Set<String> group = simulation.sameGroup(plan.order(), params.caseId());
                         List<TechBusy.Holding> held = techBusy.blockingFor(plan.tech().jisId(), 14).stream()
-                                .filter(h -> !h.caseId().equals(params.caseId())).toList();
+                                .filter(h -> !h.caseId().equals(params.caseId()) && !group.contains(h.caseId())).toList();
                         if (!held.isEmpty()) {
                             TechBusy.Holding h = held.get(0);
                             throw new IllegalStateException(plan.tech().name() + " 在平台上被 " + h.caseId() + "（" + h.caseStatusName()
@@ -387,6 +397,49 @@ public class RescueAgentTools {
                     OrderResume.Plan plan = resume.plan(requireCaseId(args, "caseId"), strArg(args, "stopAfter", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
                 }));
+
+        if (xpeng != null) {
+            Map<String, Object> xpProps = new LinkedHashMap<>();
+            xpProps.put("categories", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "报案项目（编号或名称），如 [\"拖车\",\"搭电\"]、[1,3]；一单最多 5 个"));
+            xpProps.put("city", str("救援地址所在地市，默认广州（需求只对广州拆单；别的城市用来测「不拆」）"));
+            xpProps.put("workId", str("小鹏工单号，默认自动生成 test_日期_时间；测重复推送时填同一个"));
+            xpProps.put("carCover", bool("是否需要车衣，默认 false"));
+            list.add(new AgentTool("xpeng_create",
+                    "用小鹏的报案接口下单（写操作，需用户确认）：测「小鹏广州多项目按项目拆单」。随机广州地址、车牌、车架号、车主，"
+                            + "rescueTypeList 带多个项目；提交后按 workId 回查平台生成了几张单并核对是否按项目拆开。"
+                            + "用户说「小鹏下单 / 小鹏报案 / 拆单测试」时用它，不要用 create_orders（那是滴滴渠道，不会拆单）。",
+                    schema(xpProps, "categories"), true,
+                    args -> {
+                        List<Integer> cats = new ArrayList<>();
+                        for (String raw : stringList(args.get("categories"))) {
+                            Integer c = OrderMock.categoryOf(raw);
+                            if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
+                            cats.add(c);
+                        }
+                        XpengOrders.Plan plan = xpeng.plan(new XpengOrders.Params(strArg(args, "city", null), cats,
+                                strArg(args, "workId", null), boolArg(args, "carCover", false), 10));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.run(plan));
+                    }));
+            Map<String, Object> xcProps = new LinkedHashMap<>();
+            xcProps.put("workId", str("小鹏工单号（如 test_20261206_101500），或组里任一 13 位订单号"));
+            xcProps.put("expectCategories", Map.of("type", "array", "items", Map.of("type", "string"),
+                    "description", "可选：报了哪些项目（编号或名称），用来核对拆单；本系统刚下的单不用填"));
+            list.add(new AgentTool("xpeng_check",
+                    "核对一张小鹏工单拆出的一组订单（只读）：是否按项目拆开、各项目派给了哪家救援公司 / 哪位技师、"
+                            + "同一技师名下几张单的签收 / 到达是否一致（联动有没有生效），以及本系统模拟时记下的联动探测结果。"
+                            + "用户说「核对这组小鹏单 / 看看联动生效没 / 拆单对不对」时用它。",
+                    schema(xcProps, "workId"), false,
+                    args -> {
+                        List<Integer> expect = new ArrayList<>();
+                        for (String raw : stringList(args.get("expectCategories"))) {
+                            Integer c = OrderMock.categoryOf(raw);
+                            if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
+                            expect.add(c);
+                        }
+                        return xpeng.check(requireStr(args, "workId"), expect.isEmpty() ? null : expect);
+                    }));
+        }
 
         if (h5 != null) {
             list.add(new AgentTool("h5_prepare",
@@ -1058,7 +1111,8 @@ public class RescueAgentTools {
     OrderSimulation.Plan swapBusyTech(OrderSimulation.Plan plan) {
         OrderSimulation.Params p = plan.params();
         if (p.tech() != null || !plan.needDispatch() || !p.autoTechnicianFlow() || p.dispatchOnly()) return plan;
-        if (blockers(plan.tech().jisId(), p.caseId()).isEmpty()) return plan;
+        java.util.Set<String> group = simulation.sameGroup(plan.order(), p.caseId());
+        if (blockers(plan.tech().jisId(), p.caseId()).stream().allMatch(h -> group.contains(h.caseId()))) return plan;
         for (OrderSimulation.Tech t : simulation.candidates()) {
             if (t.jisId().equals(plan.tech().jisId())) continue;
             if (!taskService.activeTaskIds(null, t.jisId()).isEmpty() || !blockers(t.jisId(), p.caseId()).isEmpty()) continue;

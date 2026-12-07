@@ -58,6 +58,31 @@ public class OrderSimulation {
         this.closing = closing;
     }
 
+    /** 小鹏多项目拆单：同一小鹏工单的几张单允许同一技师并行跑（测联动）；单测里可以不设 */
+    private com.rescue.service.XpengLink xpeng;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setXpeng(com.rescue.service.XpengLink xpeng) {
+        this.xpeng = xpeng;
+    }
+
+    /** 这单所属的小鹏工单号（订单详情的 workId，只认小鹏来源）；不是这类单回空串 */
+    String xpengGroup(Map<String, Object> order) {
+        return xpeng == null ? "" : xpeng.groupOf(order);
+    }
+
+    /** 同一小鹏工单下别的订单号（不含自己）；不是这类单回空 */
+    java.util.Set<String> sameGroup(Map<String, Object> order, String caseId) {
+        String group = xpengGroup(order);
+        return group.isEmpty() ? java.util.Set.of() : xpeng.siblings(group, caseId);
+    }
+
+    /** 技师手上本系统在跑的单里，属于同一小鹏工单的那几张 */
+    List<String> siblingsRunning(String jisId, java.util.Set<String> group) {
+        if (group.isEmpty()) return List.of();
+        return taskService.activeCaseIds(jisId).stream().filter(group::contains).toList();
+    }
+
     /** 1057 的车 ↔ 技师（没有 App 账号的技师从这里认）；单测里可以不设 */
     private VehicleTasks vehicleTasks;
 
@@ -303,7 +328,12 @@ public class OrderSimulation {
 
         Tech tech = chooseTech(wanted, needDispatch ? "" : dispatchedJisId,
                 firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
-        List<String> busyTech = requireIdleTech ? taskService.activeTaskIds(null, tech.jisId()) : List.of();
+        // 小鹏同一工单的单可以和技师手上那张并行跑（需求要求同一技师同时做几个项目，测联动）
+        java.util.Set<String> group = sameGroup(order, caseId);
+        List<String> siblingsRunning = siblingsRunning(tech.jisId(), group);
+        List<String> busyTech = !requireIdleTech ? List.of()
+                : group.isEmpty() ? taskService.activeTaskIds(null, tech.jisId())
+                : taskService.activeCaseIds(tech.jisId()).stream().filter(c -> !group.contains(c)).toList();
         if (!busyTech.isEmpty()) {
             throw new IllegalStateException("技师 " + tech.name() + " 正在跑 " + busyTech.get(0)
                     + "（平台规定一位技师同时只能有一个执行中任务），等它跑完或换一位技师");
@@ -319,6 +349,12 @@ public class OrderSimulation {
         // 已派单的单属于 caseToOrgId 那家，调度 / 查车都按它；要派 / 改派的按派给的那家
         int ownerOrg = needAssign || toOrg == null ? orgId : toOrg;
         List<String> warnings = new ArrayList<>();
+        if (!siblingsRunning.isEmpty()) {
+            warnings.add("同一小鹏工单（workId " + xpengGroup(order) + "）的 " + String.join("、", siblingsRunning) + " 正由 "
+                    + tech.name() + " 在跑：本单和它并行（测同组联动），技师不重新登录，免得挤掉那单的会话");
+        } else if (!xpengGroup(order).isEmpty() && p.autoTechnicianFlow() && !p.dispatchOnly()) {
+            warnings.add("小鹏工单 " + xpengGroup(order) + " 的单：签收 / 到达 / 开始前先查平台联动，已联动的步骤跳过，结果记在任务的联动记录里");
+        }
         if (!tech.app() && !p.dispatchOnly() && p.autoTechnicianFlow()) {
             // 客服代点四步要坐席角色：客服账号没有就换管理员账号（确认卡提示），都没有在预检就拒
             PlatformAccounts.Pick kefu = PlatformAccounts.pickCs(auth, PlatformAccounts.zuoxi("客服介入代点技师步骤"));
@@ -667,8 +703,11 @@ public class OrderSimulation {
                 for (String w : route.warnings()) done.add("⚠ " + w);
             }
 
-            // 2. 有 App 账号的技师现登录（token 要最新的）；没有的由客服代点，不用登录
-            Tech tech = plan.tech().app() ? login(plan.tech().key()) : plan.tech();
+            // 2. 有 App 账号的技师现登录（token 要最新的）；没有的由客服代点，不用登录。
+            //    技师正在跑同一小鹏工单的另一张单时不重新登录（同一设备再登录会挤掉那单的 token），用缓存的身份
+            String group = xpengGroup(plan.order());
+            boolean shareSession = !siblingsRunning(plan.tech().jisId(), sameGroup(plan.order(), caseId)).isEmpty();
+            Tech tech = !plan.tech().app() ? plan.tech() : shareSession ? identity(plan.tech().key()) : login(plan.tech().key());
             if (!tech.jisId().equals(plan.tech().jisId())) throw new IllegalStateException("技师账号 acctId 变了，请重试");
             String operatorToken = auth.getCachedToken();
 
@@ -713,6 +752,7 @@ public class OrderSimulation {
             req.setCompanyName(companyName.isEmpty() ? null : companyName);
             req.setEsbToken(tech.token());
             req.setChannel(tech.app() ? "APP" : TaskService.CHANNEL_KEFU);
+            req.setLinkGroup(group.isEmpty() ? null : group);
             String taskId = launch(req, points, (id, why) -> "技师签收失败，模拟任务 " + id + " 已停下，订单停在「已调度」：" + why
                     + (why.contains("执行中的任务") ? "（" + tech.name() + " 在平台上还挂着别的单，先把那单跑完、取消或空驶）" : ""));
             String flowStop = autoFlow ? p.flowStop() : null;

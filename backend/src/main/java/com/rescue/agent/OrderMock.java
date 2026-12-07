@@ -79,6 +79,8 @@ final class OrderMock {
         for (Map.Entry<Integer, String> e : CATEGORIES.entrySet()) {
             if (e.getValue().equals(s)) return e.getKey();
         }
+        // 口头叫法：「地库」就是车库牵引
+        if (s.equals("地库") || s.equals("地库牵引")) return 6;
         return null;
     }
 

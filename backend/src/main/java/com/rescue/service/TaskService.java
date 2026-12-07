@@ -76,6 +76,9 @@ public class TaskService {
         private String flowError;
         /** 步骤钩子（如「到达时报备」）的状态 / 结果 */
         private String stageNote;
+        /** 小鹏多项目拆单：所属小鹏工单号 + 签收 / 到达 / 开始前的联动探测记录（一步一行），见 XpengLink */
+        private String linkGroup;
+        private String linkNote;
     }
 
     @Data
@@ -119,6 +122,14 @@ public class TaskService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setStepLanded(StepLanded stepLanded) {
         this.stepLanded = stepLanded;
+    }
+
+    /** 小鹏同组联动探测；单测里可以不设 */
+    private XpengLink xpengLink;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setXpengLink(XpengLink xpengLink) {
+        this.xpengLink = xpengLink;
     }
 
     /** KEFU 通道的技师步骤；单测里可以直接设 */
@@ -205,6 +216,8 @@ public class TaskService {
         // stop_after 是后加的列：MyBatis-Plus 会 SELECT 实体的所有字段，老库缺列连恢复任务都会失败，所以先补上
         try {
             jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS stop_after VARCHAR(16)");
+            jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS link_group VARCHAR(64)");
+            jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS link_note TEXT");
         } catch (RuntimeException e) {
             log.warn("rescue_task.stop_after 加列失败: {}", e.getMessage());
         }
@@ -272,6 +285,7 @@ public class TaskService {
         entity.setAutoTechnicianFlow(autoTechnicianFlow);
         entity.setUploadPhotos(Boolean.TRUE.equals(req.getUploadPhotos()));
         entity.setStopAfter(autoTechnicianFlow ? normalizeStopAfter(req.getStopAfter()) : null);
+        entity.setLinkGroup(req.getLinkGroup() == null || req.getLinkGroup().isBlank() ? null : req.getLinkGroup().trim());
         entity.setSigned(false);
         entity.setArrived(false);
         entity.setStarted(false);
@@ -447,6 +461,28 @@ public class TaskService {
                         || (jisId != null && jisId.equals(ctx.getEntity().getJisId())))
                 .map(ctx -> ctx.getEntity().getTaskId())
                 .collect(Collectors.toList());
+    }
+
+    /** 技师手上还在跑（running / paused）的任务各属哪一单：小鹏同组的单允许同一技师并行 */
+    public List<String> activeCaseIds(String jisId) {
+        if (jisId == null) return List.of();
+        return activeTasks.values().stream()
+                .filter(ctx -> ctx.getState() == TaskState.running || ctx.getState() == TaskState.paused)
+                .filter(ctx -> jisId.equals(ctx.getEntity().getJisId()))
+                .map(ctx -> ctx.getEntity().getCaseId())
+                .distinct()
+                .collect(Collectors.toList());
+    }
+
+    /** 这单最近一次模拟任务的联动探测记录（小鹏同组单）；没有回 null */
+    public String latestLinkNote(String caseId) {
+        RescueTask row = taskMapper.selectOne(new LambdaQueryWrapper<RescueTask>()
+                .eq(RescueTask::getCaseId, caseId)
+                .orderByDesc(RescueTask::getCreatedAt)
+                .last("LIMIT 1"));
+        if (row == null) return null;
+        TaskContext ctx = activeTasks.get(row.getTaskId());
+        return ctx != null ? ctx.getEntity().getLinkNote() : row.getLinkNote();
     }
 
     /** 续跑要看的：这单最近一次模拟任务走到了哪 */
@@ -725,6 +761,28 @@ public class TaskService {
         taskMapper.updateById(entity);
     }
 
+    /**
+     * 小鹏同组联动（{@link XpengLink}）：签收 / 到达 / 开始之前看平台是不是已经替这单做了——做了就不再点（返回 true），
+     * 该联动没联动就照常自己点；探测结果一步一行记进 link_note。不是这类单（没有 linkGroup）、H5 通道不查。
+     */
+    private boolean linkedAlready(TaskContext ctx, String jisStep) {
+        RescueTask e = ctx.getEntity();
+        if (xpengLink == null || isH5(e) || e.getLinkGroup() == null || e.getLinkGroup().isBlank()) return false;
+        XpengLink.Step step = XpengLink.Step.of(jisStep);
+        if (step == null) return false;
+        XpengLink.Probe p = xpengLink.probe(step, e.getCaseId(), e.getWorkId(), e.getJisId(), e.getLinkGroup());
+        if (p.note() != null) {
+            String line = com.rescue.util.PlatformTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " " + p.note();
+            e.setLinkNote(e.getLinkNote() == null || e.getLinkNote().isBlank() ? line : e.getLinkNote() + "\n" + line);
+            log.info("[xpeng] {} caseId={} {}", jisStep, e.getCaseId(), p.note());
+        }
+        if (p.skip()) {
+            ctx.setFlowError(null);
+            updateTaskProgressInDb(ctx);
+        }
+        return p.skip();
+    }
+
     private void triggerSign(TaskContext ctx) {
         RescueTask e = ctx.getEntity();
         Runnable action = isH5(e)
@@ -736,7 +794,7 @@ public class TaskService {
                     h5Api.jisSign(e.getH5Id(), e.getCaseId(), e.getJisName(), e.getJisPhone(), p[0], p[1]);
                 }
                 : techStep(ctx, "jisSign", () -> externalApi.technicianSign(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
-        if (tryWithRetry("jisSign", ctx, action)) {
+        if (linkedAlready(ctx, "jisSign") || tryWithRetry("jisSign", ctx, action)) {
             e.setSigned(true);
             updateTaskProgressInDb(ctx);
             fireReportIfDue(ctx, "signed");
@@ -752,7 +810,7 @@ public class TaskService {
                     h5Api.jisArrive(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
                 }
                 : techStep(ctx, "jisArrive", () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
-        if (tryWithRetry("jisArrive", ctx, action)) {
+        if (linkedAlready(ctx, "jisArrive") || tryWithRetry("jisArrive", ctx, action)) {
             e.setArrived(true);
             ctx.setArriveReportedCount(e.getCurrentPointIndex());
             updateTaskProgressInDb(ctx);
@@ -770,7 +828,7 @@ public class TaskService {
                     h5Api.jisStart(e.getH5Id(), e.getCaseId(), e.getJisName(), p[0], p[1]);
                 }
                 : techStep(ctx, "jisStart", () -> externalApi.technicianStart(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
-        if (tryWithRetry("jisStart", ctx, action)) {
+        if (linkedAlready(ctx, "jisStart") || tryWithRetry("jisStart", ctx, action)) {
             e.setStarted(true);
             updateTaskProgressInDb(ctx);
             startStepPhotos(ctx, 3, 3, "施救照片");
@@ -1265,6 +1323,8 @@ public class TaskService {
         s.setStopAfter(entity.getStopAfter());
         s.setFlowError(ctx.getFlowError());
         s.setStageNote(ctx.getStageNote());
+        s.setLinkGroup(entity.getLinkGroup());
+        s.setLinkNote(entity.getLinkNote());
         fillReportStatus(s, entity);
         return s;
     }
@@ -1306,6 +1366,8 @@ public class TaskService {
         s.setStarted(Boolean.TRUE.equals(entity.getStarted()));
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
         s.setStopAfter(entity.getStopAfter());
+        s.setLinkGroup(entity.getLinkGroup());
+        s.setLinkNote(entity.getLinkNote());
         fillReportStatus(s, entity);
         return s;
     }
