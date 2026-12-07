@@ -155,12 +155,25 @@ public class XpengOrders {
 
         AmapService.Point point = null;
         AmapService.Geo geo = null;
-        for (int attempt = 0; attempt < 4 && geo == null; attempt++) {
-            point = amap.randomPoint(city.center(), Math.max(1, p.spreadKm()) * 1000);
-            AmapService.Geo g = amap.regeoDetail(point);
-            if (g != null && !g.adcode().isEmpty()) geo = g;
+        // 撒点要落在这个地市里：广州市中心 10 km 内会撒到佛山，平台按非广州不拆单（2026-12-07 XP-05-013 实测）
+        String cityKey = cityName.replaceAll("市$", "");
+        AmapService.Geo outside = null;
+        for (int attempt = 0; attempt < 8 && geo == null; attempt++) {
+            AmapService.Point pt = amap.randomPoint(city.center(), Math.max(1, p.spreadKm()) * 1000);
+            AmapService.Geo g = amap.regeoDetail(pt);
+            if (g == null || g.adcode().isEmpty()) continue;
+            if (!inCity(g, cityKey)) {
+                outside = g;
+                continue;
+            }
+            point = pt;
+            geo = g;
         }
-        if (geo == null) throw new IllegalStateException("救援地址生成失败：撒点范围内逆地理无结果，可以把撒点半径调小再试");
+        if (geo == null) {
+            throw new IllegalStateException(outside != null
+                    ? "救援地址生成失败：撒的点都落在「" + cityName + "」外（如 " + outside.city() + "），把撒点半径调小再试"
+                    : "救援地址生成失败：撒点范围内逆地理无结果，可以把撒点半径调小再试");
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("workId", workId);
@@ -179,7 +192,7 @@ public class XpengOrders {
         List<String> warnings = new ArrayList<>();
         Set<Integer> distinct = new LinkedHashSet<>(cats);
         if (distinct.size() < cats.size()) warnings.add("项目有重复（测「报案项目与附加项目重复」），按需求应去重");
-        boolean guangzhou = geo.city().contains("广州") || city.name().contains("广州");
+        boolean guangzhou = inCity(geo, "广州");
         if (!guangzhou && distinct.size() > 1) warnings.add("不是广州：按需求不拆单，预期只生成 1 张单");
         for (Integer c : distinct) {
             String n = OrderMock.CATEGORIES.get(c);
@@ -190,6 +203,12 @@ public class XpengOrders {
         }
         int expected = guangzhou ? distinct.size() : 1;
         return new Plan(workId, city.name(), List.copyOf(cats), body, expected, warnings);
+    }
+
+    /** 逆地理的地市是不是 cityKey（直辖市的 city 可能为空，看省） */
+    static boolean inCity(AmapService.Geo g, String cityKey) {
+        String c = g.city() == null || g.city().isBlank() ? g.province() : g.city();
+        return c != null && c.contains(cityKey);
     }
 
     static String randomVin(Random r) {
@@ -338,7 +357,8 @@ public class XpengOrders {
     static final String CMD_URGE = "insurerUrge";
 
     /**
-     * 变更项目（{@code updateRescue}）：{@code rescueType} 报案项目 + {@code appendRescueType} 附加项目，车辆 / 车主 / 地址照这组原单。
+     * 变更项目（{@code updateRescue}）：{@code rescueType} 报案项目 + {@code appendRescueType} 附加项目 + {@code rescueTypeList}
+     * 全部项目（报案项目在前，必填），车辆 / 车主 / 地址照这组原单。
      * 不带 caseId（小鹏说可以去掉）。
      *
      * @param before      变更前这组的订单
@@ -401,6 +421,8 @@ public class XpengOrders {
         body.put("userPhone", OrderSimulation.str(d.get("userPhone")));
         body.put("rescueType", main);
         body.put("appendRescueType", List.copyOf(append));
+        // 2026-12-07 实测：不带 rescueTypeList 小鹏回「[99] rescueTypeList 不能为空」——和下单一样要全部项目（报案项目在前）
+        body.put("rescueTypeList", concat(main, append));
         body.put("rescueAddrLon", OrderSimulation.str(d.get("rescueLon")));
         body.put("rescueAddrLat", OrderSimulation.str(d.get("rescueLat")));
         body.put("rescueAddress", OrderSimulation.str(d.get("rescueAddress")));

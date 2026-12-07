@@ -85,6 +85,24 @@ class XpengOrdersTest {
     }
 
     @Test
+    void pointsThatFallInANeighbouringCityAreThrownAway() {
+        when(amap.regeoDetail(any())).thenReturn(
+                new AmapService.Geo("广东省佛山市南海区桂城街道", "440605", "广东省", "佛山市"),
+                new AmapService.Geo("广东省广州市荔湾区逢源街道", "440103", "广东省", "广州市"));
+        XpengOrders.Plan plan = xp.plan(new XpengOrders.Params("广州", List.of(1, 3), "W9", false, 10));
+        assertEquals("广东省广州市荔湾区逢源街道", plan.body().get("rescueAddress"));
+        assertEquals(2, plan.expectedOrders(), "落在广州才拆单");
+    }
+
+    @Test
+    void anAddressIsRefusedWhenEveryPointLandsOutsideTheCity() {
+        when(amap.regeoDetail(any())).thenReturn(new AmapService.Geo("广东省佛山市南海区", "440605", "广东省", "佛山市"));
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> xp.plan(new XpengOrders.Params("广州", List.of(1, 3), "W10", false, 10)));
+        assertTrue(e.getMessage().contains("佛山市"), e.getMessage());
+    }
+
+    @Test
     void duplicatesAreKeptButFlaggedAndCountedOnce() {
         XpengOrders.Plan plan = xp.plan(new XpengOrders.Params("广州", List.of(1, 1), "W7", false, 10));
         assertEquals(List.of(1, 1), plan.body().get("rescueTypeList"), "原样下发，测平台去重");
@@ -255,6 +273,7 @@ class XpengOrdersTest {
 
         assertEquals(1, plan.body().get("rescueType"), "没说报案项目就沿用最早那张单（拖车）");
         assertEquals(List.of(6), plan.body().get("appendRescueType"));
+        assertEquals(List.of(1, 6), plan.body().get("rescueTypeList"), "小鹏要全部项目，报案项目在前");
         assertEquals("L1NSPGHB2LA005204", plan.body().get("vehIdentiNum"));
         assertEquals("A", plan.body().get("carKindCode"), "小鹏车型码，不回填平台的 1");
         assertFalse(plan.body().containsKey("caseId"));
