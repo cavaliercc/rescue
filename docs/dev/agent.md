@@ -79,6 +79,9 @@
   按点数比例压在这段里走完，完工轨迹里程按实际上报点算；**平台上的目的地不改**，确认卡写「驾车 3.0 km（全程 16.0 km，只跑前 3.0 km，轨迹停在半路…）」。
   没目的地的单直接拿 N 当随机终点里程（覆盖 `randomDestKm`），路线比 N 长也照样截。批量存进 `agent_batch` 快照，老快照没有这个键按 0。
   系统提示词要求「跑 N 公里」一律用它，不要改用 `randomDestKm` / `update_address`。建单时的「里程 N 公里」是 `create_orders.mileageKm`（默认 5）。
+- **上报间隔 `intervalSeconds`**（三个模拟工具都有，5~120）：默认 **10 秒**（原来 30，和前端页面的默认 30 不同）。
+  路线按「车速 × 间隔」取点，60 km/h 时每 167 m 一个点：同一条路时长不变、点数是原来的 3 倍，平台上的轨迹更顺，
+  每点的 `rms/addRescueProcessAppPosPoints` + 按 vehId 的车辆位置上报也多 3 倍。
 - **`resume_order`**（`OrderResume` + `TaskService.latestFlow` / `continueFlow`）：停在中途（停止点或某个 jis* 失败）的单接着走。
   **不新建任务**，而是让这单最近一次的模拟任务原地复活：同一个 taskId、日志接着记、`stop_after` 换成新的（默认走到完成）、
   状态改回 running 后走 `restoreTask` 重新调度——剩下的点照常上报，步骤照常按 25/50/100% 和照片闸门触发；

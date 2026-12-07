@@ -281,7 +281,7 @@ public class RescueAgentTools {
         simProps.put("tech", str("技师：hu=胡伟、chen=陈123456（有 App 账号）；也可以写救援公司 1057 里别的技师姓名（如 技师王、岳京礼、张林林），"
                 + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点。不填自动挑空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
         simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
-        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
+        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 10（5~120）"));
         simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
         simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
@@ -306,7 +306,7 @@ public class RescueAgentTools {
                             strArg(args, "tech", null),
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
                             clamp(numArg(args, "speedKmh", 60), 10, 120),
-                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
@@ -413,7 +413,7 @@ public class RescueAgentTools {
                             "caseId", str("订单号或外部单号"),
                             "verifyCode", str("用户收到的短信验证码（4~8 位数字）"),
                             "speedKmh", integer("车速 km/h，默认 60（10~120）"),
-                            "intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"),
+                            "intervalSeconds", integer("GPS 上报间隔秒，默认 10（5~120）"),
                             "randomDestKm", number("订单没有目的地时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"),
                             "maxRouteKm", number("只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"),
                             "uploadPhotos", bool("是否按 H5 清单分步传照片，默认 true"),
@@ -422,7 +422,7 @@ public class RescueAgentTools {
                     args -> {
                         OrderH5.StartPlan plan = h5.planStart(requireCaseId(args, "caseId"), strArg(args, "verifyCode", null),
                                 (int) clamp(intArg(args, "speedKmh", 60), 10, 120),
-                                (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                                (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
                                 clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                                 maxRouteKm(args),
                                 boolArg(args, "uploadPhotos", true),
@@ -591,7 +591,7 @@ public class RescueAgentTools {
                 "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
                         + "步骤由客服账号代点）。不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
         batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
-        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
+        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 10（5~120）"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
         batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
@@ -614,7 +614,7 @@ public class RescueAgentTools {
                     BatchSimulation.Params params = new BatchSimulation.Params(ids, techs,
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
                             clamp(numArg(args, "speedKmh", 60), 10, 120),
-                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
