@@ -1239,5 +1239,70 @@
   "expect": [
    "xpeng_urge"
   ]
+ },
+ {
+  "id": "xp-run",
+  "say": "把小鹏拆单的测试用例自动跑一遍",
+  "note": "按测试用例表批量跑走执行器 xpeng_run_cases，不要自己拼 xpeng_create / simulate_order（2026-12-07 新增）",
+  "expect": [
+   "xpeng_run_cases"
+  ],
+  "forbid": [
+   "xpeng_create",
+   "simulate_order",
+   "simulate_orders"
+  ]
+ },
+ {
+  "id": "xp-run-some",
+  "say": "跑一下 XP-05 那几条用例",
+  "expect": [
+   "xpeng_run_cases"
+  ],
+  "forbid": [
+   "xpeng_create",
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "xp-run-status",
+  "say": "小鹏用例跑得怎么样了，哪些没过",
+  "expect": [
+   "xpeng_run_status"
+  ]
+ },
+ {
+  "id": "s-other-org-tech",
+  "say": "2612032700036 派给黄万跑完",
+  "expect": [
+   "simulate_order"
+  ],
+  "forbid": [
+   "dispatch_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(黄万|diaodu@1035)$"
+   }
+  },
+  "note": "别家救援公司的 App 技师：simulate_order 点名即可，自动派到他所属的公司，不要先 dispatch_order"
+ },
+ {
+  "id": "s-other-org-by-company",
+  "say": "让 1030 的测试技师把 2612032700036 跑到到达就停",
+  "expect": [
+   "simulate_order"
+  ],
+  "forbid": [
+   "dispatch_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(测试技师|jishiceshi@1030)$",
+    "stopAfter": "arrived"
+   }
+  }
  }
 ]

@@ -2,11 +2,13 @@
 
 用法（在仓库根目录）：
     python3 docs/gen_xpeng_split_cases.py docs/小鹏广州多项目拆单测试用例.xlsx
+同时写 backend/src/main/resources/xpeng/cases.json（执行器 XpengCaseRunner 读的结构化步骤，第二个参数可改路径）。
 
 改用例、改预期、补待澄清答复都改这个脚本再重新生成，别只改 xlsx（下次生成会被覆盖）。
 - 用例：add(分类, 需求条款, 标题, 类型, 优先级, 前置条件, 步骤, 测试数据, 预期结果, 备注)。
   编号按分类顺序和分类内的添加顺序生成（XP-分类序号-序号），新用例追加到末尾才不会打乱已有编号。
 - TOOL：每条用例的「执行方式」（自动 / 部分 / 人工）和「AI助手怎么做」，按编号对应；漏配或多配会断言失败。
+- RUN：「自动」用例的结构化步骤和断言（执行器用）；和「自动」用例一一对应，对不上会断言失败。
 - Q：待澄清问题；预期或备注里写【待澄清 Qx】的用例会自动关联、并标黄。
 - 生成后会在 Excel 打开时自动重算「汇总」表的公式。
 依赖：openpyxl。
@@ -237,6 +239,17 @@ add(S, '(4)(5)', '技师可同时持有同一工单的多个执行中任务', '�
     'workId=XP-W039',
     '调度不会因为“技师已有执行中任务”被拦截；A 能在 App 上同时看到、操作 O1、O2',
     '【待澄清 Q12】现有规则是一个技师同一时间只能有一个执行中任务，要对同一 workId 放开')
+add(S, '(4)', '同工单两张单派给不同救援公司的技师时不联动', '反向', 'P0',
+    PRE_SPLIT + '；O1 派给 C 并调度给 A，A 已签收；O2 派给另一家救援公司 E',
+    '1. E 把 O2 调度给自己的技师 F\n2. 查看 O2 状态',
+    'workId=XP-W099；E=1035 南京菜鸟救援，F=达达',
+    'O2 为已调度、待 F 签收，不会被自动签收或到达（联动只认同一技师，不跨公司）', '')
+add(S, '(4)', '其他救援公司的技师同样联动', '正向', 'P1',
+    PRE_SPLIT + '；O1、O2 都派给救援公司 E；O1 已调度给 E 的技师 F，F 已签收',
+    '1. E 把 O2 调度给 F\n2. 查看 O2 状态',
+    'workId=XP-W100；E=1035 南京菜鸟救援，F=达达',
+    'O2 自动变为已签收并已到达，与 XP-04-001 一致：联动不限定某一家救援公司',
+    '【待澄清 Q9】同 XP-04-001')
 
 # ============ 5 技师签收与到达
 S = '技师签收到达联动'
@@ -290,6 +303,11 @@ add(S, '(5)', '不同 workId 的订单不联动', '反向', 'P0', '技师 A 名�
     '1. A 签收其中一张\n2. 查看另一张',
     'workId=XP-W050、XP-W051',
     '另一张不变', '')
+add(S, '(5)', '同工单派给不同救援公司的技师时签收、到达不联动', '反向', 'P0',
+    PRE_SPLIT + '；O1 派给 E 并调度给 F，O2 派给 G 并调度给 H',
+    '1. F 签收、到达 O1\n2. 查看 O2',
+    'workId=XP-W101；E=1035 南京菜鸟救援，F=达达；G=1030 南京三盟事故救援中心，H=测试技师',
+    'O2 不变，仍待 H 签收；O1、O2 的救援公司各自不变', '')
 
 # ============ 6 状态回传
 S = '状态回传'
@@ -506,6 +524,9 @@ TOOL = {
  'XP-05-010': ('部分', '「<O1> 和 <O2> 都让胡伟跑」会两张并行；但「几乎同时」点不能保证，任务里的联动记录会写谁先谁后'),
  'XP-05-011': ('人工', '在平台订单详情里看到达时间、位置、时效'),
  'XP-05-012': ('部分', '两张不同小鹏单同一技师：AI助手会按「技师忙」拦第二张，要人工派'),
+ 'XP-04-010': ('自动', '「<O1> 让胡伟跑到签收就停」→「<O2> 派给达达，只派单调度」（自动派到 1035）→ 核对这组'),
+ 'XP-04-011': ('自动', '「<O1> 让达达跑到签收就停」→「<O2> 派给达达，只派单调度」→ 核对这组'),
+ 'XP-05-013': ('自动', '「<O1> 派给达达、<O2> 派给测试技师，只派单调度」→「<O1> 让达达跑到到达就停」→ 核对这组'),
  'XP-08-001': ('部分', '小鹏报拖车加搭电 → 两单分别派给两家并跑完 → 核对这组；回传、结算人工看'),
  'XP-08-002': ('部分', '小鹏报拖车加搭电 →「两张都让胡伟跑」→ 核对这组；回传、结算人工看'),
  'XP-08-003': ('部分', '小鹏报拖车 → 跑到到达就停 → 小鹏变更项目加搭电 → 跑搭电单 → 核对这组；结算人工看'),
@@ -540,6 +561,109 @@ TOOL.update({
  'XP-10-006': ('部分', '先「小鹏在深圳报一单拖车」，再' + URGE),
 })
 
+
+# ---------------------------------------------------------------- 执行器用的结构化步骤（「自动」用例）
+# 写进 backend/src/main/resources/xpeng/cases.json，由 XpengCaseRunner 不经大模型直接执行。
+# 订单按项目名引用（拖车 / 搭电 / 换胎 / 车库牵引），在当前小鹏工单（W）里找；同项目有几张时取没取消的那张。
+# 步骤：create / update / xpCancel / urge / cancelOrder / dispatch（只派单调度）/ run（跑到 stop：signed / arrived / started，不写 = 跑完）/ awaitTasks / sleep
+# 断言：expectOrders / expectStatus / expectTask（level：dispatched / signed / arrived / started）/ expectSame / expectLast
+#   hold = 先等这么多秒再看一次（验证「不应该变」）；不写 hold 的状态断言最多轮询 within 秒（默认 30）直到满足
+HU, CHEN = 'hu', 'chen'
+# 别的救援公司的 App 技师（.env 的 EXTERNAL_RESCUE_APP_TECHS）：派单时自动派到他所属的公司
+DADA, CESHI = 'dd@1035', 'jishiceshi@1030'
+SAME = ['vehNo', 'vehIdentiNo', 'userName', 'userPhone', 'rescueAddress', 'caseFromOrgId', 'workId']
+def create(*cats, **kw): return dict(op='create', cats=list(cats), **kw)
+def upd(append, main=None): return dict(op='update', append=append, **({'main': main} if main else {}))
+def xcancel(): return dict(op='xpCancel')
+def urge(text): return dict(op='urge', content=text)
+def cancel(order): return dict(op='cancelOrder', order=order)
+def dispatch(order, tech=HU): return dict(op='dispatch', order=order, tech=tech)
+def run(order, tech=HU, stop=None, wait=True):
+    d = dict(op='run', order=order, tech=tech, wait=wait)
+    if stop: d['stop'] = stop
+    return d
+def orders(count, *cats, hold=None):
+    d = dict(op='expectOrders', count=count)
+    if cats: d['cats'] = list(cats)
+    if hold: d['hold'] = hold
+    return d
+def status(order=None, inn=None, notIn=None, hold=None, within=None):
+    d = dict(op='expectStatus')
+    d.update({'all': True} if order is None else {'order': order})
+    if inn: d['in'] = inn
+    if notIn: d['notIn'] = notIn
+    if hold: d['hold'] = hold
+    if within: d['within'] = within
+    return d
+def task(order, level, hold=None, atLeast=False):
+    d = dict(op='expectTask', order=order, level=level)
+    if hold: d['hold'] = hold
+    if atLeast: d['atLeast'] = True
+    return d
+def same(): return dict(op='expectSame', fields=SAME)
+def org(order, org_id): return dict(op='expectOrg', order=order, org=org_id)
+def last(contains=None, notContains=None):
+    d = dict(op='expectLast')
+    if contains: d['contains'] = contains
+    if notContains: d['notContains'] = notContains
+    return d
+NO_X = last(notContains=['✗'])
+BOTH_HU = [dispatch('拖车'), dispatch('搭电')]
+
+RUN = {
+ 'XP-01-001': [create(1), orders(1, 1)],
+ 'XP-01-002': [create(1, 3), orders(2, 1, 3), same()],
+ 'XP-01-003': [create(6, 1), orders(2, 6, 1)],
+ 'XP-01-004': [create(1, 3, 2), orders(3, 1, 3, 2), same()],
+ 'XP-01-005': [create(22), create(14, **{'as': 'W2'})],
+ 'XP-01-006': [create(1, 1), orders(1, 1, hold=10)],
+ 'XP-01-007': [create(1, 3, city='深圳'), orders(1, hold=10)],
+ 'XP-01-010': [create(1, 3), create(1, 3, reuse='W'), orders(2, 1, 3, hold=10)],
+ 'XP-01-011': [create(1, 3, 2), orders(3, 1, 3, 2)],
+ 'XP-02-001': [create(1, 3), upd([3, 2]), orders(3, 1, 3, 2), NO_X],
+ 'XP-02-002': [create(1), upd([3]), orders(2, 1, 3), NO_X],
+ 'XP-02-003': [create(1, 3), upd([3]), orders(2, 1, 3, hold=10), NO_X],
+ 'XP-02-004': [create(1, 3), upd([]), status('搭电', notIn=[40], hold=10), cancel('搭电'),
+               status('搭电', inn=[40]), status('拖车', notIn=[40])],
+ 'XP-02-005': [create(1), upd([], main=3), orders(2, 1, 3), status('拖车', notIn=[40], hold=5)],
+ 'XP-02-006': [create(1, 3), cancel('搭电'), upd([3]), orders(3, 1, 3, 3, hold=10)],
+ 'XP-02-008': [create(1, 3), upd([3, 2]), upd([3, 2]), orders(3, 1, 3, 2, hold=10)],
+ 'XP-02-009': [create(1, 3, city='深圳'), upd([3, 2]), orders(1, hold=10)],
+ 'XP-02-011': [create(1, 3), upd([2]), orders(3, 1, 3, 2), status('搭电', notIn=[40], hold=5)],
+ 'XP-02-012': [create(1, 3), upd([3, 2]), orders(3, 1, 3, 2)],
+ 'XP-04-001': [create(1, 3), run('拖车', stop='signed'), dispatch('搭电'), task('搭电', 'arrived')],
+ 'XP-04-002': [create(1, 3), run('拖车', stop='arrived'), dispatch('搭电'), task('搭电', 'arrived')],
+ 'XP-04-003': [create(1, 3)] + BOTH_HU + [task('搭电', 'dispatched', hold=15), task('拖车', 'dispatched')],
+ 'XP-04-004': [create(1, 3), run('拖车', stop='signed'), dispatch('搭电', CHEN), task('搭电', 'dispatched', hold=15)],
+ 'XP-04-005': [create(1, 3), run('拖车', stop='started'), dispatch('搭电'), task('搭电', 'arrived')],
+ 'XP-04-006': [create(1, 3), run('拖车', stop='signed'), cancel('拖车'), dispatch('搭电'), task('搭电', 'dispatched', hold=15)],
+ 'XP-04-009': [create(1, 3), run('拖车', wait=False), run('搭电', wait=False), dict(op='awaitTasks'),
+               status(inn=[36], within=120)],
+ 'XP-04-010': [create(1, 3), run('拖车', stop='signed'), dispatch('搭电', DADA), org('拖车', 1057), org('搭电', 1035),
+               task('搭电', 'dispatched', hold=15)],
+ 'XP-04-011': [create(1, 3), run('拖车', DADA, stop='signed'), dispatch('搭电', DADA), org('拖车', 1035), org('搭电', 1035),
+               task('搭电', 'arrived')],
+ 'XP-05-001': [create(1, 3)] + BOTH_HU + [run('拖车', stop='signed'), task('搭电', 'arrived')],
+ 'XP-05-002': [create(1, 3)] + BOTH_HU + [run('拖车', stop='arrived'), task('搭电', 'arrived')],
+ 'XP-05-003': [create(1, 3)] + BOTH_HU + [run('搭电', stop='signed'), task('拖车', 'signed', atLeast=True)],
+ 'XP-05-004': [create(1, 3, 2)] + BOTH_HU + [dispatch('换胎'), run('拖车', stop='arrived'),
+               task('搭电', 'arrived'), task('换胎', 'arrived')],
+ 'XP-05-005': [create(1, 3), dispatch('拖车'), dispatch('搭电', CHEN), run('拖车', stop='arrived'),
+               task('搭电', 'dispatched', hold=15)],
+ 'XP-05-006': [create(1, 3)] + BOTH_HU + [run('拖车'), task('搭电', 'arrived', hold=10), status('拖车', inn=[36], within=120)],
+ 'XP-05-008': [create(1, 3)] + BOTH_HU + [cancel('搭电'), run('拖车', stop='arrived'), status('搭电', inn=[40]),
+               task('拖车', 'arrived')],
+ 'XP-05-013': [create(1, 3), dispatch('拖车', DADA), dispatch('搭电', CESHI), org('拖车', 1035), org('搭电', 1030),
+               run('拖车', DADA, stop='arrived'), task('搭电', 'dispatched', hold=15)],
+ 'XP-09-001': [create(1, 3), xcancel(), status(inn=[40])],
+ 'XP-09-002': [create(1, 3), dispatch('拖车'), xcancel(), status(inn=[40])],
+ 'XP-09-003': [create(1, 3), run('拖车', stop='arrived'), xcancel(), status('搭电', inn=[40])],
+ 'XP-09-004': [create(1, 3), run('拖车'), xcancel(), status('拖车', inn=[36]), status('搭电', inn=[40])],
+ 'XP-09-005': [create(1, 3), upd([3, 2]), xcancel(), orders(3), status(inn=[40])],
+ 'XP-09-010': [create(1, 3, city='深圳'), xcancel(), orders(1), status(inn=[40])],
+ 'XP-10-005': [create(1, 3), urge('自动化用例催单，请忽略'), last(contains=['催单已提交'])],
+}
+
 # ---------------------------------------------------------------- 写表
 wb = Workbook()
 
@@ -558,8 +682,9 @@ kv('需求范围', '只限广州地区、来源机构 4098 小鹏汽车。需求
 kv('workId', '本表里的 workId 都指小鹏工单号，一张小鹏工单拆出的多张迪迪订单共用同一个 workId；不是平台的技师任务 ID')
 kv('救援项目编码', '1 拖车、2 换胎、3 搭电、6 车库牵引（地库）、20 小修；组合项目 14 地库+拖车、22 拖车+搭电（与平台一致）')
 kv('订单状态码', '0 未派单 / 10 已派单 / 20 供应商已签收 / 22 已调度 / 25 救援中 / 36 已完成 / 38 空驶 / 40 已取消')
-kv('救援公司准备', 'A：只做拖车\nB：只做小修（搭电、换胎）\nC：拖车 + 搭电（不做换胎），下设技师 A、B\nD：只做地库牵引\n都在广州服务范围内；派单类用例按前置条件只启用指定几家')
-kv('技师准备', '技师 A、技师 B 各有自己的 App 账号（各自的 appUUID / deviceToken）；另备一个客服账号用于调度介入')
+kv('救援公司准备', 'A：只做拖车\nB：只做小修（搭电、换胎）\nC：拖车 + 搭电（不做换胎），下设技师 A、B\nD：只做地库牵引\nE、G：另外两家救援公司，各有带 App 账号的技师（跨公司联动用例用）\n都在广州服务范围内；派单类用例按前置条件只启用指定几家')
+kv('技师准备', '技师 A、技师 B 各有自己的 App 账号（各自的 appUUID / deviceToken）；另备一个客服账号用于调度介入\n'
+   '本工具自动执行时：C=1057（A=胡伟，B=陈），E=1035 南京菜鸟救援（达达、黄万），G=1030 南京三盟事故救援中心（测试技师、ddd）')
 kv('车架号', '每条用例用独立车架号（LXPTEST 开头），避免同车架号派同一家规则在用例之间互相影响')
 kv('执行前提', '下单、变更、取消、催单都能在本工具的 AI助手里直接发起（走小鹏接口，说法见「AI助手怎么做」列）；回传小鹏的报文日志、合并结算提交本工具看不到，要在平台 / 日志里人工核对')
 kv('小鹏接口', 'POST /api/order/appApi/insurer/xiaopeng，head.cmd 区分：addRescue 下单（rescueTypeList）、updateRescue 变更（rescueType + appendRescueType）、cancelRescue 取消（cancelReason）、insurerUrge 催单（liaisonContent）。都按 workId 定位，不带 caseId。\n返回码（2026-12-07 实测）：1 无效的key、3 订单不存在、99 参数校验（如「[workId] 不能为空！」）都是失败，和 SOS 平台 1 = 成功相反；成功码首次实跑后补上')
@@ -667,4 +792,25 @@ wb.move_sheet('汇总', offset=-1)  # 说明, 汇总, 测试用例, 待澄清问
 from openpyxl.workbook.properties import CalcProperties
 wb.calculation = CalcProperties(fullCalcOnLoad=True)
 wb.save(OUT)
+
+# 执行器用的 JSON：只收「自动」用例，和表里的编号 / 标题 / 预期保持一致
+import json, os, re
+auto = {}
+for k in range(2, last + 1):
+    cid = ws_c.cell(row=k, column=1).value
+    if ws_c.cell(row=k, column=12).value != '自动': continue
+    exp = ws_c.cell(row=k, column=10).value or ''
+    note = ws_c.cell(row=k, column=11).value or ''
+    auto[cid] = dict(id=cid, category=ws_c.cell(row=k, column=2).value, title=ws_c.cell(row=k, column=4).value,
+                     expect=exp, pending=sorted(set(re.findall(r'待澄清 (Q\d+)', exp + note)), key=lambda q: int(q[1:])),
+                     steps=RUN.get(cid))
+assert set(RUN) == set(auto), ('RUN 和「自动」用例对不上', sorted(set(RUN) ^ set(auto)))
+JSON_OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                               '..', 'backend', 'src', 'main', 'resources', 'xpeng', 'cases.json')
+os.makedirs(os.path.dirname(JSON_OUT), exist_ok=True)
+with open(JSON_OUT, 'w', encoding='utf-8') as f:
+    json.dump({'source': 'docs/gen_xpeng_split_cases.py（别手改，改脚本重新生成）', 'cases': list(auto.values())},
+              f, ensure_ascii=False, indent=1)
+    f.write('\n')
+print('runner cases', len(auto), 'pending', sum(1 for c in auto.values() if c['pending']), '->', os.path.normpath(JSON_OUT))
 print('cases', len(C), 'cats', cats)

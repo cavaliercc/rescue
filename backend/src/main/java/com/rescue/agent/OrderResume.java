@@ -86,8 +86,13 @@ public class OrderResume {
 
         String techKey = null, techName = snap.jisName();
         for (String key : OrderSimulation.TECHS) {
-            OrderSimulation.Tech t = sim.techOf(key);
-            if (t.jisId().equals(snap.jisId())) {
+            OrderSimulation.Tech t;
+            try {
+                t = sim.techOf(key);
+            } catch (RuntimeException e) {
+                continue; // 别家 App 技师登录不了，不影响认别人
+            }
+            if (t != null && t.jisId().equals(snap.jisId())) {
                 techKey = key;
                 techName = t.name();
             }

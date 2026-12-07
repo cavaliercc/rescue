@@ -119,6 +119,13 @@ public class ExternalAuthController {
     private String appDeviceToken2;
     @Value("${external.rescue.app-login.os-version:10}")
     private String appOsVersion;
+    /**
+     * 其他 App 技师（多半是别的救援公司的）：{@code 账号,appUUID,deviceToken[,密码明文]}，多位用 {@code ;} 隔开。
+     * 密码不填用坐席默认密码；明文登录时现取平台公钥做 SM2 加密（和网页登录同一把公钥，2026-12-07 实测 App 登录认）。
+     * 技师的 key 就是账号（小写），所属救援公司看登录结果的 acctOrg。
+     */
+    @Value("${external.rescue.app-login.techs:}")
+    private String extraAppTechs;
 
     /** 网络抖动时每个外部调用的最大重试次数（外部主机出站不稳定，单次易超时）。 */
     private static final int MAX_RETRIES = 2;
@@ -485,19 +492,28 @@ public class ExternalAuthController {
     /**
      * 救援技师 App 登录（{@code POST /api/auth/v2/appLogin}），返回技师 token。
      * 与运营端登录不同：单次 POST，password 已是 SM2 密文，后端不再加密、不缓存。
-     * {@code tech} 选择技师：{@code hu}=胡伟（默认），{@code chen}=陈123456。
+     * {@code tech} 选择技师：{@code hu}=胡伟（默认），{@code chen}=陈123456，或 {@code app-login.techs} 里配的账号（如 dd@1035）。
      */
     @PostMapping("/app-login")
     public ApiResponse<Map<String, Object>> appLogin(
             @RequestParam(name = "tech", defaultValue = "hu") String tech) {
-        return doAppLogin(techAccount(tech));
+        TechAccount account;
+        try {
+            account = techAccount(tech);
+        } catch (IllegalArgumentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+        return doAppLogin(account);
     }
 
     /**
      * 一位技师的登录凭证 + 设备标识。设备标识必须每人一套：平台按 appUUID/deviceToken
      * 维护 App 会话，共用会让后登录的把先登录的挤下线。
      */
-    private record TechAccount(String loginName, String password, String appUuid, String deviceToken) {
+    record TechAccount(String loginName, String password, String appUuid, String deviceToken, boolean plainPassword) {
+        TechAccount(String loginName, String password, String appUuid, String deviceToken) {
+            this(loginName, password, appUuid, deviceToken, false);
+        }
     }
 
     private TechAccount techAccount(String tech) {
@@ -505,7 +521,33 @@ public class ExternalAuthController {
             return new TechAccount(appLoginName2, appPassword2,
                     blankTo(appUuid2, appUuid), blankTo(appDeviceToken2, appDeviceToken));
         }
+        if (tech != null && !"hu".equalsIgnoreCase(tech)) {
+            TechAccount extra = parseAppTechs(extraAppTechs, defaultPassword).get(tech.trim().toLowerCase());
+            if (extra == null) throw new IllegalArgumentException("没有这个 App 技师：" + tech + "，可选 hu / chen / " + appTechKeys());
+            return extra;
+        }
         return new TechAccount(appLoginName, appPassword, appUuid, appDeviceToken);
+    }
+
+    /** 配置里的其他 App 技师账号（小写，按配置顺序），不含 hu / chen */
+    public List<String> appTechKeys() {
+        return new ArrayList<>(parseAppTechs(extraAppTechs, defaultPassword).keySet());
+    }
+
+    /** {@code 账号,appUUID,deviceToken[,密码]};… → 账号（小写）→ 凭证；缺设备标识的跳过（共用设备会互相挤下线） */
+    static Map<String, TechAccount> parseAppTechs(String spec, String defaultPassword) {
+        Map<String, TechAccount> out = new LinkedHashMap<>();
+        if (spec == null || spec.isBlank()) return out;
+        for (String entry : spec.split(";")) {
+            String[] p = entry.trim().split(",", 4);
+            if (p.length < 3 || p[0].isBlank() || p[1].isBlank() || p[2].isBlank()) {
+                if (!entry.isBlank()) log.warn("[app-login] 技师配置「{}」要写成 账号,appUUID,deviceToken[,密码]，跳过", p[0]);
+                continue;
+            }
+            String pwd = p.length > 3 && !p[3].isBlank() ? p[3].trim() : defaultPassword;
+            out.putIfAbsent(p[0].trim().toLowerCase(), new TechAccount(p[0].trim(), pwd, p[1].trim(), p[2].trim(), true));
+        }
+        return out;
     }
 
     private static String blankTo(String value, String fallback) {
@@ -516,6 +558,12 @@ public class ExternalAuthController {
     @SuppressWarnings("unchecked")
     private ApiResponse<Map<String, Object>> doAppLogin(TechAccount account) {
         try {
+            String password = account.password();
+            if (account.plainPassword()) {
+                Object pk = extract(getForMap(baseUrl + "/api/auth/openApi/getPublicKey"), "publicKey");
+                if (pk == null) return ApiResponse.fail("技师登录失败: 取不到平台公钥");
+                password = Sm2Util.encryptC1C3C2(password, String.valueOf(pk));
+            }
             Map<String, Object> loginBody = new LinkedHashMap<>();
             loginBody.put("appName", appName);
             loginBody.put("appUUID", account.appUuid());
@@ -525,7 +573,7 @@ public class ExternalAuthController {
             loginBody.put("deviceToken", account.deviceToken());
             loginBody.put("loginName", account.loginName());
             loginBody.put("osVersion", appOsVersion);
-            loginBody.put("password", account.password());
+            loginBody.put("password", password);
 
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);

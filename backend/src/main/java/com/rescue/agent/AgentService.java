@@ -66,6 +66,9 @@ public class AgentService {
             Map.entry("xpeng_update", "生成小鹏变更项目预览"),
             Map.entry("xpeng_cancel", "生成小鹏取消预览"),
             Map.entry("xpeng_urge", "生成小鹏催单预览"),
+            Map.entry("xpeng_run_cases", "准备自动跑小鹏用例"),
+            Map.entry("xpeng_run_status", "查小鹏用例执行结果"),
+            Map.entry("xpeng_run_stop", "准备停止小鹏用例批次"),
             Map.entry("reorder_case", "复制原单重下预览"),
             Map.entry("update_rescue_category", "预检修改服务项目"),
             Map.entry("update_address", "解析新地址并预检"),
@@ -116,6 +119,7 @@ public class AgentService {
               同一技师可以并行跑同组的单，预检不会因「技师正在跑同组另一张」拒绝；平台已联动的签收 / 到达模拟时自动跳过，跑完用 xpeng_check 看结论。
               小鹏侧的变更 / 取消 / 催单走小鹏接口：变更项目 → xpeng_update（appendCategories 是变更后完整的附加项目，用户说「加一个搭电」要把原有附加项目也带上，先 xpeng_check 看原来有哪些）；
               整张工单撤单 → xpeng_cancel；催单 → xpeng_urge。只取消组里某一张（客服人工取消被去掉的项目）用 cancel_order；平台侧改单张订单项目用 update_rescue_category。
+              按测试用例表自动跑（XP-01-001 这类用例编号）→ xpeng_run_cases（cases 填编号 / 前缀，不填 = 全部）；进度和结果 → xpeng_run_status；停 → xpeng_run_stop。不要自己用 xpeng_create / simulate_order 一条条拼。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。
@@ -126,6 +130,7 @@ public class AgentService {
             - 走技师 H5（线下技师，用户说「H5 / 线下技师」）：两步——h5_prepare 派线下 + 生成链接 + 发短信验证码，等用户回验证码后 h5_start 启动。
               验证码只能用户给，绝不自己编；没给就提醒用户把收到的码发过来。
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
+              别的救援公司也有 App 技师：1035 菜鸟救援的 达达（dd@1035）、黄万（diaodu@1035），1030 三盟的 测试技师（jishiceshi@1030）、ddd（dd@1030）。点名他们时 simulate_order 的 tech 直接写姓名，会自动派到他那家公司，不要另填 rescueOrgId、也不要先 dispatch_order。
             - 撤回技师（到达前，订单留救援公司）：cancel_task；收回订单（回到未派单，到达后也可）：retract_order；技师空驶结束：empty_run；整单作废取消：cancel_order。批量清理测试单（「把今天建的测试单都取消」）：cancel_orders（默认找 AI助手今天建的单，一张确认卡）。
             - 提交真实报备：submit_report（同一单报多条只调一次：scenes 列场景，或 count 条数随机挑场景，一张确认卡）；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。

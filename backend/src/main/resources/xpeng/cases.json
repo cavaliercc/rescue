@@ -1,0 +1,1548 @@
+{
+ "source": "docs/gen_xpeng_split_cases.py（别手改，改脚本重新生成）",
+ "cases": [
+  {
+   "id": "XP-01-001",
+   "category": "拆单（下单）",
+   "title": "广州小鹏单项目订单只生成 1 张迪迪订单",
+   "expect": "只生成 1 张迪迪订单，项目=拖车，workId=XP-W001；订单字段与改造前一致",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 1,
+     "cats": [
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-01-002",
+   "category": "拆单（下单）",
+   "title": "报案拖车 + 附加搭电 拆成 2 张订单",
+   "expect": "生成 2 张订单：拖车单(项目=1)、搭电单(项目=3)；两张单 workId 都是 XP-W002；车牌、车架号、车主、电话、救援地址、来源机构(4098 小鹏汽车)一致；拖车单带目的地，搭电单无目的地；两张单订单号不同",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "expectSame",
+     "fields": [
+      "vehNo",
+      "vehIdentiNo",
+      "userName",
+      "userPhone",
+      "rescueAddress",
+      "caseFromOrgId",
+      "workId"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-01-003",
+   "category": "拆单（下单）",
+   "title": "报案地库 + 附加拖车 拆成 2 张订单",
+   "expect": "生成 2 张订单：地库单(项目=6)、拖车单(项目=1)，workId 相同；拖车单带目的地",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      6,
+      1
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      6,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-01-004",
+   "category": "拆单（下单）",
+   "title": "3 个项目（拖车 + 搭电 + 换胎）拆成 3 张订单",
+   "expect": "生成 3 张订单，项目分别为 1/3/2，workId 相同，公共字段一致",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectSame",
+     "fields": [
+      "vehNo",
+      "vehIdentiNo",
+      "userName",
+      "userPhone",
+      "rescueAddress",
+      "caseFromOrgId",
+      "workId"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-01-005",
+   "category": "拆单（下单）",
+   "title": "报案项目是组合项目（拖车+搭电 / 地库+拖车）时的拆分",
+   "expect": "【待澄清 Q2】按产品确认的规则：拆成单项目订单，或保持 1 张组合项目订单；两种情况都要和小鹏下单报文对得上",
+   "pending": [
+    "Q2"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      22
+     ]
+    },
+    {
+     "op": "create",
+     "cats": [
+      14
+     ],
+     "as": "W2"
+    }
+   ]
+  },
+  {
+   "id": "XP-01-006",
+   "category": "拆单（下单）",
+   "title": "报案项目与附加项目重复时不重复建单",
+   "expect": "【待澄清 Q3】只生成 1 张拖车单（不生成两张相同项目的订单）",
+   "pending": [
+    "Q3"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      1
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 1,
+     "cats": [
+      1
+     ],
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-01-007",
+   "category": "拆单（下单）",
+   "title": "非广州地区的小鹏多项目订单不拆单",
+   "expect": "按改造前的逻辑生成订单（不按项目拆），不触发后续的按项目派单和联动逻辑",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ],
+     "city": "深圳"
+    },
+    {
+     "op": "expectOrders",
+     "count": 1,
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-01-010",
+   "category": "拆单（下单）",
+   "title": "小鹏重复推送同一 workId 下单（幂等）",
+   "expect": "只有第一次生成的 2 张订单；第二次推送不新增订单，并按约定返回成功或“重复”",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ],
+     "reuse": "W"
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      1,
+      3
+     ],
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-01-011",
+   "category": "拆单（下单）",
+   "title": "按 workId 能查到全部关联订单",
+   "expect": "查询结果列出 3 张订单；单个订单详情能看到“同一小鹏工单的其他订单”或能跳转查看",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-02-001",
+   "category": "变更项目",
+   "title": "已拆单的工单新增项目，生成新订单",
+   "expect": "新增 1 张换胎单 O3，workId=XP-W012；O1、O2 的项目、状态、技师都不变",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectLast",
+     "notContains": [
+      "✗"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-02-002",
+   "category": "变更项目",
+   "title": "原来只有 1 张单的工单新增项目",
+   "expect": "新增 1 张搭电单，workId=XP-W013；O1 不变",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "expectLast",
+     "notContains": [
+      "✗"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-02-003",
+   "category": "变更项目",
+   "title": "变更后的项目与现有订单完全一致时不新增",
+   "expect": "不新增订单，已有订单没有任何变化",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      1,
+      3
+     ],
+     "hold": 10
+    },
+    {
+     "op": "expectLast",
+     "notContains": [
+      "✗"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-02-004",
+   "category": "变更项目",
+   "title": "变更取消某项目时不自动取消订单",
+   "expect": "第 2 步：O2 不被自动取消，状态不变；【待澄清 Q6】客服端能看到提示（如客服异常 / 待办）\n第 3 步：O2 变为已取消(40)，O1 不受影响",
+   "pending": [
+    "Q6"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": []
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "notIn": [
+      40
+     ],
+     "hold": 10
+    },
+    {
+     "op": "cancelOrder",
+     "order": "搭电"
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "in": [
+      40
+     ]
+    },
+    {
+     "op": "expectStatus",
+     "order": "拖车",
+     "notIn": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-02-005",
+   "category": "变更项目",
+   "title": "变更把拖车换成搭电",
+   "expect": "新增搭电单；拖车单 O1 不被自动取消，等客服人工取消（同上条）",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1
+     ]
+    },
+    {
+     "op": "update",
+     "append": [],
+     "main": 3
+    },
+    {
+     "op": "expectOrders",
+     "count": 2,
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "expectStatus",
+     "order": "拖车",
+     "notIn": [
+      40
+     ],
+     "hold": 5
+    }
+   ]
+  },
+  {
+   "id": "XP-02-006",
+   "category": "变更项目",
+   "title": "新增项目与已取消订单的项目相同",
+   "expect": "【待澄清 Q5】按产品确认：新建一张搭电单，或者不新建并提示",
+   "pending": [
+    "Q5"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "cancelOrder",
+     "order": "搭电"
+    },
+    {
+     "op": "update",
+     "append": [
+      3
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      3
+     ],
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-02-008",
+   "category": "变更项目",
+   "title": "同一变更重复推送（幂等）",
+   "expect": "不再新增换胎单，仍为 3 张订单",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ],
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-02-009",
+   "category": "变更项目",
+   "title": "非广州小鹏订单变更项目走原逻辑",
+   "expect": "按改造前的变更逻辑处理（不按项目新建订单）",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ],
+     "city": "深圳"
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 1,
+     "hold": 10
+    }
+   ]
+  },
+  {
+   "id": "XP-04-001",
+   "category": "调度联动",
+   "title": "同工单其他单的技师已签收，调度时自动签收并到达",
+   "expect": "O2 自动变为已签收并已到达；日志记录为系统联动；A 的 App 上 O2 显示已到达，可直接点开始",
+   "pending": [
+    "Q9"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-04-002",
+   "category": "调度联动",
+   "title": "同工单其他单的技师已到达，调度时自动签收并到达",
+   "expect": "O2 自动变为已签收并已到达",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-04-003",
+   "category": "调度联动",
+   "title": "同工单其他单的技师还没签收时不联动",
+   "expect": "O2 为已调度、待 A 签收，不会被自动签收",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    },
+    {
+     "op": "expectTask",
+     "order": "拖车",
+     "level": "dispatched"
+    }
+   ]
+  },
+  {
+   "id": "XP-04-004",
+   "category": "调度联动",
+   "title": "调度给不同技师时不联动",
+   "expect": "O2 为已调度、待 B 签收",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "chen"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    }
+   ]
+  },
+  {
+   "id": "XP-04-005",
+   "category": "调度联动",
+   "title": "其他单已开始 / 已完成时调度",
+   "expect": "【待澄清 Q11】按产品确认：救援中 / 已完成算不算“已签收或已到达”",
+   "pending": [
+    "Q11"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "started"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-04-006",
+   "category": "调度联动",
+   "title": "其他单已取消时不联动",
+   "expect": "O2 不被自动签收或到达，正常待签收",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "cancelOrder",
+     "order": "拖车"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    }
+   ]
+  },
+  {
+   "id": "XP-04-009",
+   "category": "调度联动",
+   "title": "技师可同时持有同一工单的多个执行中任务",
+   "expect": "调度不会因为“技师已有执行中任务”被拦截；A 能在 App 上同时看到、操作 O1、O2",
+   "pending": [
+    "Q12"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": false
+    },
+    {
+     "op": "run",
+     "order": "搭电",
+     "tech": "hu",
+     "wait": false
+    },
+    {
+     "op": "awaitTasks"
+    },
+    {
+     "op": "expectStatus",
+     "all": true,
+     "in": [
+      36
+     ],
+     "within": 120
+    }
+   ]
+  },
+  {
+   "id": "XP-04-010",
+   "category": "调度联动",
+   "title": "同工单两张单派给不同救援公司的技师时不联动",
+   "expect": "O2 为已调度、待 F 签收，不会被自动签收或到达（联动只认同一技师，不跨公司）",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "dd@1035"
+    },
+    {
+     "op": "expectOrg",
+     "order": "拖车",
+     "org": 1057
+    },
+    {
+     "op": "expectOrg",
+     "order": "搭电",
+     "org": 1035
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    }
+   ]
+  },
+  {
+   "id": "XP-04-011",
+   "category": "调度联动",
+   "title": "其他救援公司的技师同样联动",
+   "expect": "O2 自动变为已签收并已到达，与 XP-04-001 一致：联动不限定某一家救援公司",
+   "pending": [
+    "Q9"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "dd@1035",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "dd@1035"
+    },
+    {
+     "op": "expectOrg",
+     "order": "拖车",
+     "org": 1035
+    },
+    {
+     "op": "expectOrg",
+     "order": "搭电",
+     "org": 1035
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-05-001",
+   "category": "技师签收到达联动",
+   "title": "技师签收其中一单，其他单联动",
+   "expect": "O2 同时变化：按需求原文为“签收并到达”",
+   "pending": [
+    "Q10"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-05-002",
+   "category": "技师签收到达联动",
+   "title": "技师到达其中一单，其他单联动到达",
+   "expect": "O2 同时变为已到达",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-05-003",
+   "category": "技师签收到达联动",
+   "title": "先操作后生成的那张单也能联动",
+   "expect": "O1 联动，与上面两条一致（联动不分先后、不分主次）",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "run",
+     "order": "搭电",
+     "tech": "hu",
+     "wait": true,
+     "stop": "signed"
+    },
+    {
+     "op": "expectTask",
+     "order": "拖车",
+     "level": "signed",
+     "atLeast": true
+    }
+   ]
+  },
+  {
+   "id": "XP-05-004",
+   "category": "技师签收到达联动",
+   "title": "3 张单派给同一技师时都联动",
+   "expect": "另两张同时签收、到达",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "换胎",
+     "tech": "hu"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived"
+    },
+    {
+     "op": "expectTask",
+     "order": "换胎",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-05-005",
+   "category": "技师签收到达联动",
+   "title": "同工单派给同公司不同技师时不联动",
+   "expect": "O2 不变，仍待 B 签收",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "chen"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    }
+   ]
+  },
+  {
+   "id": "XP-05-006",
+   "category": "技师签收到达联动",
+   "title": "开始、完成不联动",
+   "expect": "O1 开始、完成时 O2 都保持已到达，要由 A 单独开始、完成",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "arrived",
+     "hold": 10
+    },
+    {
+     "op": "expectStatus",
+     "order": "拖车",
+     "in": [
+      36
+     ],
+     "within": 120
+    }
+   ]
+  },
+  {
+   "id": "XP-05-008",
+   "category": "技师签收到达联动",
+   "title": "其他单已被客服取消时不受影响",
+   "expect": "O2 仍为已取消，不被改成签收或到达",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "hu"
+    },
+    {
+     "op": "cancelOrder",
+     "order": "搭电"
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "in": [
+      40
+     ]
+    },
+    {
+     "op": "expectTask",
+     "order": "拖车",
+     "level": "arrived"
+    }
+   ]
+  },
+  {
+   "id": "XP-05-013",
+   "category": "技师签收到达联动",
+   "title": "同工单派给不同救援公司的技师时签收、到达不联动",
+   "expect": "O2 不变，仍待 H 签收；O1、O2 的救援公司各自不变",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "dd@1035"
+    },
+    {
+     "op": "dispatch",
+     "order": "搭电",
+     "tech": "jishiceshi@1030"
+    },
+    {
+     "op": "expectOrg",
+     "order": "拖车",
+     "org": 1035
+    },
+    {
+     "op": "expectOrg",
+     "order": "搭电",
+     "org": 1030
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "dd@1035",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "expectTask",
+     "order": "搭电",
+     "level": "dispatched",
+     "hold": 15
+    }
+   ]
+  },
+  {
+   "id": "XP-02-011",
+   "category": "变更项目",
+   "title": "变更报文的附加项目是完整列表还是只传新增",
+   "expect": "【待澄清 Q20】按「完整列表」理解：新增换胎单；搭电视为被去掉，搭电单不自动取消、要客服人工取消；按「只传新增」理解：只新增换胎单，搭电不算去掉。两种都要和小鹏的接口约定一致",
+   "pending": [
+    "Q20"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "notIn": [
+      40
+     ],
+     "hold": 5
+    }
+   ]
+  },
+  {
+   "id": "XP-02-012",
+   "category": "变更项目",
+   "title": "变更报文不带 caseId 也能按 workId 定位",
+   "expect": "变更受理，新增换胎单；拆单后一个 workId 对应多张单，不需要也不应该靠 caseId 定位",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "expectOrders",
+     "count": 3,
+     "cats": [
+      1,
+      3,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-001",
+   "category": "小鹏取消",
+   "title": "整单取消：几张单都未派单",
+   "expect": "取消受理；两张单都变成已取消(40)；取消原因记在各单上",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectStatus",
+     "all": true,
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-002",
+   "category": "小鹏取消",
+   "title": "整单取消：一张已派单 / 已调度、一张未派单",
+   "expect": "两张单都已取消(40)；拖车单的救援公司、技师收到取消通知，App 上任务消失",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "dispatch",
+     "order": "拖车",
+     "tech": "hu"
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectStatus",
+     "all": true,
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-003",
+   "category": "小鹏取消",
+   "title": "整单取消：其中一张已在救援中",
+   "expect": "【待澄清 Q17】搭电单取消(40)；救援中的拖车单按产品确认的规则处理：一起取消（可能产生空驶 / 取消费），或拒绝取消并告知小鹏",
+   "pending": [
+    "Q17"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true,
+     "stop": "arrived"
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-004",
+   "category": "小鹏取消",
+   "title": "整单取消：其中一张已完成",
+   "expect": "【待澄清 Q17】已完成的拖车单保持 36 不变；搭电单取消(40)；拖车单照常进入结算",
+   "pending": [
+    "Q17"
+   ],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "run",
+     "order": "拖车",
+     "tech": "hu",
+     "wait": true
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectStatus",
+     "order": "拖车",
+     "in": [
+      36
+     ]
+    },
+    {
+     "op": "expectStatus",
+     "order": "搭电",
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-005",
+   "category": "小鹏取消",
+   "title": "整单取消：变更新增的订单也一起取消",
+   "expect": "3 张单（含变更新增的换胎单）都已取消(40)",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "update",
+     "append": [
+      3,
+      2
+     ]
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectOrders",
+     "count": 3
+    },
+    {
+     "op": "expectStatus",
+     "all": true,
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-09-010",
+   "category": "小鹏取消",
+   "title": "非广州小鹏订单取消不变",
+   "expect": "与改造前一致：唯一一张单取消",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ],
+     "city": "深圳"
+    },
+    {
+     "op": "xpCancel"
+    },
+    {
+     "op": "expectOrders",
+     "count": 1
+    },
+    {
+     "op": "expectStatus",
+     "all": true,
+     "in": [
+      40
+     ]
+    }
+   ]
+  },
+  {
+   "id": "XP-10-005",
+   "category": "小鹏催单",
+   "title": "催单报文不带 caseId",
+   "expect": "按 workId 定位并受理，结果同「拆单后催单」",
+   "pending": [],
+   "steps": [
+    {
+     "op": "create",
+     "cats": [
+      1,
+      3
+     ]
+    },
+    {
+     "op": "urge",
+     "content": "自动化用例催单，请忽略"
+    },
+    {
+     "op": "expectLast",
+     "contains": [
+      "催单已提交"
+     ]
+    }
+   ]
+  }
+ ]
+}

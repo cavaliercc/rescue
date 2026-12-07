@@ -23,3 +23,6 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# 小鹏测试用例执行器的结果文件（XpengCaseRunner）
+photo/xpeng-runs/

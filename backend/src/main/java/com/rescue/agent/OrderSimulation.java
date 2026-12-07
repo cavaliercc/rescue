@@ -33,8 +33,15 @@ import java.util.function.BiFunction;
 @Component
 public class OrderSimulation {
 
-    /** 与 ExternalAuthController.app-login 的 tech 参数一致；加技师要同时改那边（含独立设备标识） */
-    static final List<String> TECHS = List.of("hu", "chen");
+    /**
+     * 有 App 账号的技师 key，与 ExternalAuthController.app-login 的 tech 参数一致：hu / chen 固定，
+     * 再加 .env 的 {@code EXTERNAL_RESCUE_APP_TECHS}（别的救援公司的技师，key = 账号小写，如 dd@1035），启动时并进来。
+     */
+    static final List<String> TECHS = new java.util.concurrent.CopyOnWriteArrayList<>(List.of("hu", "chen"));
+
+    /** App 技师 key → 所属救援公司（编号 / 名称），登录时从 acctOrg 记下 */
+    private final Map<String, Integer> techOrgs = new ConcurrentHashMap<>();
+    private final Map<String, String> techOrgNames = new ConcurrentHashMap<>();
 
     private final ExternalOrderController orders;
     private final ExternalAuthController auth;
@@ -81,6 +88,15 @@ public class OrderSimulation {
     List<String> siblingsRunning(String jisId, java.util.Set<String> group) {
         if (group.isEmpty()) return List.of();
         return taskService.activeCaseIds(jisId).stream().filter(group::contains).toList();
+    }
+
+    /** 把 .env 里配置的其他 App 技师并进 {@link #TECHS} */
+    @jakarta.annotation.PostConstruct
+    void registerAppTechs() {
+        List<String> keys = auth.appTechKeys();
+        if (keys == null) return;
+        for (String k : keys) if (!TECHS.contains(k)) TECHS.add(k);
+        if (!keys.isEmpty()) log.info("[agent] 其他 App 技师：{}", keys);
     }
 
     /** 1057 的车 ↔ 技师（没有 App 账号的技师从这里认）；单测里可以不设 */
@@ -314,7 +330,14 @@ public class OrderSimulation {
         Map<String, Object> firstTask = firstRescueTask(caseId);
         String dispatchedJisId = firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisId"), "");
         String workId = firstTask == null ? "" : workIdOf(firstTask);
-        int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : defaultRescueOrgId;
+        // 别的救援公司的 App 技师：派到他所属的公司（点名了他，或这单已调度给他）
+        Tech orgTech = wanted != null ? wanted : appTechByJis(dispatchedJisId);
+        Integer techOrg = orgTech == null ? null : orgOf(orgTech);
+        if (p.rescueOrgId() != null && techOrg != null && !techOrg.equals(p.rescueOrgId())) {
+            throw new IllegalArgumentException("技师 " + orgTech.name() + " 属于救援公司 " + techOrg + "，不能派到 " + p.rescueOrgId()
+                    + "；不填救援公司就会派到他那家");
+        }
+        int orgId = p.rescueOrgId() != null ? p.rescueOrgId() : techOrg != null ? techOrg : defaultRescueOrgId;
         Integer toOrg = intOrNull(order.get("caseToOrgId"));
         boolean needAssign = needAssign(order, orgId);
         boolean needDispatch = status < 22;
@@ -327,7 +350,7 @@ public class OrderSimulation {
         }
 
         Tech tech = chooseTech(wanted, needDispatch ? "" : dispatchedJisId,
-                firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""));
+                firstTask == null ? "" : Objects.toString(firstTask.get("dispatchJisName"), ""), orgId);
         // 小鹏同一工单的单可以和技师手上那张并行跑（需求要求同一技师同时做几个项目，测联动）
         java.util.Set<String> group = sameGroup(order, caseId);
         List<String> siblingsRunning = siblingsRunning(tech.jisId(), group);
@@ -360,9 +383,12 @@ public class OrderSimulation {
             PlatformAccounts.Pick kefu = PlatformAccounts.pickCs(auth, PlatformAccounts.zuoxi("客服介入代点技师步骤"));
             if (kefu.note() != null) warnings.add(kefu.note());
         }
-        if (!needAssign && needDispatch && toOrg != null && toOrg != defaultRescueOrgId) {
-            warnings.add("这单已派给「" + str(order.get("caseToOrgName")) + "」（" + toOrg + "），本系统的技师属于 "
-                    + defaultRescueOrgId + "，平台可能拒绝调度（未验证）");
+        if (!needAssign && needDispatch && toOrg != null && toOrg != orgId) {
+            warnings.add("这单已派给「" + str(order.get("caseToOrgName")) + "」（" + toOrg + "），技师 " + tech.name() + " 属于 "
+                    + orgId + "，平台可能拒绝调度（未验证）");
+        }
+        if (techOrg != null && techOrg != defaultRescueOrgId) {
+            warnings.add(tech.name() + " 是救援公司 " + techOrg + "（" + techOrgNames.getOrDefault(tech.key(), "") + "）的技师：派单到这家，用他自己的 App 账号签收");
         }
         String vehId = defaultVehId;
         String vehNote = vehId.isEmpty() ? "不指定" : vehId + "（配置）";
@@ -570,33 +596,40 @@ public class OrderSimulation {
      * 已调度的单：签收人必须是派单技师——有 App 账号的用他自己的账号，没有的由客服代点（指定了别人就拒）。
      * 未调度：用指定的，没指定就先挑有 App 账号且手上没活的，再挑救援公司里其他没活的技师。
      */
-    private Tech chooseTech(Tech wanted, String dispatchedJisId, String dispatchedName) {
+    private Tech chooseTech(Tech wanted, String dispatchedJisId, String dispatchedName, int orgId) {
         if (!dispatchedJisId.isBlank()) {
             if (wanted != null && !wanted.jisId().equals(dispatchedJisId)) {
                 throw new IllegalStateException("这单已调度给 " + (dispatchedName.isBlank() ? dispatchedJisId : dispatchedName)
                         + "，签收人必须是他，不能换成 " + wanted.name() + "（要换人先用 dispatch_order 换技师）");
             }
-            for (String key : TECHS) {
-                Tech t = identity(key);
-                if (dispatchedJisId.equals(t.jisId())) return t;
-            }
+            Tech app = appTechByJis(dispatchedJisId);
+            if (app != null) return app;
             Tech t = new Tech(dispatchedJisId, dispatchedJisId,
                     dispatchedName.isBlank() ? "技师 " + dispatchedJisId : dispatchedName, null);
             identities.putIfAbsent(dispatchedJisId, t);
             return t;
         }
         if (wanted != null) return wanted;
-        List<Tech> all = candidates();
+        List<Tech> all = candidatesFor(orgId);
+        if (all.isEmpty()) throw new IllegalStateException("救援公司 " + orgId + " 没有本系统能用的技师（.env 的 EXTERNAL_RESCUE_APP_TECHS），点名一位技师");
         for (Tech t : all) {
             if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) return t;
         }
         return all.get(0);
     }
 
-    /** 能用来模拟的技师：先 hu / chen（App 账号），再救援公司里其他绑了车的技师（客服代点） */
+    /**
+     * 默认救援公司（1057）能用来模拟的技师：先有 App 账号的（hu / chen 等），再这家公司里其他绑了车的技师（客服代点）。
+     * 别的救援公司的 App 技师不在里面（批量模拟轮转、没点名时自动挑都只用本公司的人），点名才用，见 {@link #resolve}。
+     */
     List<Tech> candidates() {
         List<Tech> out = new ArrayList<>();
-        for (String key : TECHS) out.add(identity(key));
+        for (String key : TECHS) {
+            Integer hint = orgHint(key);
+            if (hint != null && hint != defaultRescueOrgId) continue;
+            if (key.equals("hu") || key.equals("chen")) out.add(identity(key));
+            else tryIdentity(key).ifPresent(out::add);
+        }
         for (Tech t : roster()) {
             if (out.stream().noneMatch(o -> o.jisId().equals(t.jisId()))) out.add(t);
         }
@@ -626,11 +659,73 @@ public class OrderSimulation {
         return out;
     }
 
-    /** hu / chen、技师编号或姓名（全名优先，唯一包含也行）→ 技师 */
+    /** 指定救援公司里能用来自动挑的技师：默认公司见 {@link #candidates}，别家只有配置了的 App 技师 */
+    List<Tech> candidatesFor(int orgId) {
+        if (orgId == defaultRescueOrgId) return candidates();
+        List<Tech> out = new ArrayList<>();
+        for (String key : TECHS) {
+            Integer hint = orgHint(key);
+            if (hint != null && hint == orgId) tryIdentity(key).ifPresent(out::add);
+        }
+        return out;
+    }
+
+    /** 全部能点名的技师：默认公司的 + 别的救援公司的 App 技师（登录失败的跳过） */
+    List<Tech> allTechs() {
+        List<Tech> out = new ArrayList<>(candidates());
+        for (String key : TECHS) {
+            Integer hint = orgHint(key);
+            if (hint == null || hint == defaultRescueOrgId) continue;
+            tryIdentity(key).filter(t -> out.stream().noneMatch(o -> o.jisId().equals(t.jisId()))).ifPresent(out::add);
+        }
+        return out;
+    }
+
+    /** App 技师所属救援公司；客服代点的技师（默认公司的）回 null */
+    Integer orgOf(Tech t) {
+        if (t == null || !t.app()) return null;
+        Integer o = techOrgs.get(t.key());
+        if (o == null) {
+            identity(t.key());
+            o = techOrgs.get(t.key());
+        }
+        return o;
+    }
+
+    /** 不登录先猜所属公司：登录过的看 acctOrg，没登录的看账号后缀 @1035；hu / chen 这类手机号账号猜不出回 null（当默认公司） */
+    Integer orgHint(String key) {
+        Integer o = techOrgs.get(key);
+        if (o != null) return o;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("@(\\d+)$").matcher(key);
+        return m.find() ? Integer.valueOf(m.group(1)) : null;
+    }
+
+    /** 已登录（缓存里有）的 App 技师里按技师编号找；没有就逐个登录配置的 App 技师找 */
+    Tech appTechByJis(String jisId) {
+        if (jisId == null || jisId.isBlank()) return null;
+        for (Tech t : identities.values()) if (t.app() && jisId.equals(t.jisId())) return t;
+        for (String key : TECHS) {
+            Tech t = key.equals("hu") || key.equals("chen") ? identity(key) : tryIdentity(key).orElse(null);
+            if (t != null && jisId.equals(t.jisId())) return t;
+        }
+        return null;
+    }
+
+    /** 配置的 App 技师登录失败（密码改了 / 账号停用）不影响别的技师 */
+    private java.util.Optional<Tech> tryIdentity(String key) {
+        try {
+            return java.util.Optional.of(identity(key));
+        } catch (RuntimeException e) {
+            log.warn("[agent] App 技师 {} 登录失败，先不用他: {}", key, e.getMessage());
+            return java.util.Optional.empty();
+        }
+    }
+
+    /** hu / chen / 配置的技师账号、技师编号或姓名（全名优先，唯一包含也行）→ 技师 */
     Tech resolve(String wanted) {
         String w = wanted.trim();
         if (TECHS.contains(w.toLowerCase())) return identity(w.toLowerCase());
-        List<Tech> all = candidates();
+        List<Tech> all = allTechs();
         for (Tech t : all) if (t.jisId().equals(w) || t.name().equals(w)) return t;
         Tech cached = identities.get(w);
         if (cached != null) return cached;
@@ -660,6 +755,11 @@ public class OrderSimulation {
         String jisId = Objects.toString(user.get("acctId"), "");
         if (jisId.isBlank()) throw new IllegalStateException("技师 " + key + " 登录结果里没有 acctId");
         String name = Objects.toString(user.get("realName"), key);
+        if (user.get("acctOrg") instanceof Map<?, ?> org) {
+            Integer orgId = intOrNull(org.get("id"));
+            if (orgId != null) techOrgs.put(key, orgId);
+            techOrgNames.put(key, Objects.toString(org.get("name"), ""));
+        }
         Tech t = new Tech(key, jisId, name, Objects.toString(data.get("token"), ""));
         identities.put(key, t);
         return t;
@@ -749,7 +849,9 @@ public class OrderSimulation {
             req.setJisName(tech.name());
             req.setVehId(rescueVeh[0].isEmpty() ? null : rescueVeh[0]);
             req.setVehNo(rescueVeh[1].isEmpty() ? null : rescueVeh[1]);
-            req.setCompanyName(companyName.isEmpty() ? null : companyName);
+            String orgName = techOrgNames.get(tech.key());
+            boolean otherOrg = tech.app() && techOrgs.containsKey(tech.key()) && techOrgs.get(tech.key()) != defaultRescueOrgId;
+            req.setCompanyName(otherOrg && orgName != null && !orgName.isBlank() ? orgName : companyName.isEmpty() ? null : companyName);
             req.setEsbToken(tech.token());
             req.setChannel(tech.app() ? "APP" : TaskService.CHANNEL_KEFU);
             req.setLinkGroup(group.isEmpty() ? null : group);

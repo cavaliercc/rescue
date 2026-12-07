@@ -132,6 +132,14 @@ public class RescueAgentTools {
         this.xpeng = xpeng;
     }
 
+    /** 小鹏测试用例执行器；单测里可以不设（不设就不注册 xpeng_run_*） */
+    private XpengCaseRunner xpengRunner;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setXpengRunner(XpengCaseRunner xpengRunner) {
+        this.xpengRunner = xpengRunner;
+    }
+
     /** H5 通道模拟；单测里可以不设（不设就不注册 h5_prepare / h5_start） */
     private OrderH5 h5;
 
@@ -287,7 +295,9 @@ public class RescueAgentTools {
         Map<String, Object> simProps = new LinkedHashMap<>();
         simProps.put("caseId", str("订单号 caseId 或外部单号/报案号（如 HGDD2612010001）"));
         simProps.put("tech", str("技师：hu=胡伟、chen=陈123456（有 App 账号）；也可以写救援公司 1057 里别的技师姓名（如 技师王、岳京礼、张林林），"
-                + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点。不填自动挑空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
+                + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点；别的救援公司配了 App 账号的技师按姓名或账号写"
+                + "（如 达达 / dd@1035、黄万 / diaodu@1035、测试技师 / jishiceshi@1030、ddd / dd@1030），派单时自动派到他所属的公司，不用填 rescueOrgId。"
+                + "不填自动挑 1057 空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
         simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
         simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 10（5~120）"));
         simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
@@ -484,6 +494,38 @@ public class RescueAgentTools {
                         XpengOrders.UrgePlan plan = xpeng.planUrge(requireStr(args, "workId"), strArg(args, "content", null));
                         return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.runUrge(plan));
                     }));
+        }
+
+        if (xpengRunner != null) {
+            list.add(new AgentTool("xpeng_run_cases",
+                    "自动跑小鹏多项目拆单的测试用例（写操作，需用户确认）：后台按测试用例表里执行方式为「自动」的用例逐条执行"
+                            + "（小鹏下单 / 变更 / 取消、派单、技师跑到某一步），按预期断言判通过 / 不通过 / 阻塞，带待澄清的记「待判定」；"
+                            + "每条跑完自动取消建的单。用户说「自动跑小鹏用例 / 跑一下 XP-05 / 回归一下拆单用例」时用它。",
+                    schema(Map.of("cases", str("要跑哪些：不填 = 全部自动用例；「明确」= 只跑不带待澄清的；"
+                            + "或用例编号 / 前缀，逗号分隔，如 \"XP-05\"、\"XP-01-002, XP-09\"")), new String[0]), true,
+                    args -> {
+                        XpengCaseRunner.Plan plan = xpengRunner.plan(strArg(args, "cases", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(),
+                                () -> xpengRunner.start(plan, AgentController.currentUser()));
+                    }));
+            list.add(new AgentTool("xpeng_run_status",
+                    "查小鹏测试用例自动执行的进度和结果（只读）：每条用例的结论（通过 / 不通过 / 阻塞 / 待判定）和实际结果。"
+                            + "用户问「小鹏用例跑得怎么样 / 哪些没过」时用它；不给 runId 看最近一批。",
+                    schema(Map.of("runId", str("批次号（XPRUN_ 开头），不填 = 最近一批"),
+                            "onlyProblems", bool("只看没通过的（不通过 / 阻塞 / 待判定），默认 false")), new String[0]), false,
+                    args -> {
+                        Map<String, Object> out = new LinkedHashMap<>(xpengRunner.status(strArg(args, "runId", null)));
+                        if (boolArg(args, "onlyProblems", false) && out.get("cases") instanceof List<?> l) {
+                            out.put("cases", l.stream().filter(c -> c instanceof Map<?, ?> m
+                                    && !"通过".equals(m.get("verdict")) && !"未执行".equals(m.get("verdict"))).toList());
+                        }
+                        return out;
+                    }));
+            list.add(new AgentTool("xpeng_run_stop",
+                    "停止正在跑的小鹏测试用例批次（写操作，需用户确认）：当前这条停在下一步并收尾（取消建的单），后面的不再执行。",
+                    schema(Map.of("runId", str("批次号，不填 = 正在跑的那批")), new String[0]), true,
+                    args -> new PendingActions.Proposal("停止小鹏用例批次", "当前这条停在下一步、取消建的单，后面的用例不再执行",
+                            () -> xpengRunner.stop(strArg(args, "runId", null)))));
         }
 
         if (h5 != null) {
@@ -687,7 +729,8 @@ public class RescueAgentTools {
                 "description", "要模拟的订单号或外部单号，2~" + BatchSimulation.MAX_ORDERS + " 个"));
         batchProps.put("techs", Map.of("type", "array", "items", Map.of("type", "string"),
                 "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
-                        + "步骤由客服账号代点）。不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
+                        + "步骤由客服账号代点），或别的救援公司的 App 技师（达达 / 黄万 / 测试技师 / ddd，单子派到他那家）。"
+                        + "不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
         batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
         batchProps.put("intervalSeconds", integer("上报间隔秒，默认 10（5~120）"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
@@ -1158,7 +1201,7 @@ public class RescueAgentTools {
         if (p.tech() != null || !plan.needDispatch() || !p.autoTechnicianFlow() || p.dispatchOnly()) return plan;
         java.util.Set<String> group = simulation.sameGroup(plan.order(), p.caseId());
         if (blockers(plan.tech().jisId(), p.caseId()).stream().allMatch(h -> group.contains(h.caseId()))) return plan;
-        for (OrderSimulation.Tech t : simulation.candidates()) {
+        for (OrderSimulation.Tech t : simulation.candidatesFor(plan.rescueOrgId())) {
             if (t.jisId().equals(plan.tech().jisId())) continue;
             if (!taskService.activeTaskIds(null, t.jisId()).isEmpty() || !blockers(t.jisId(), p.caseId()).isEmpty()) continue;
             OrderSimulation.Plan swapped = simulation.check(p.withTech(t.key())).withRoute(plan.route());

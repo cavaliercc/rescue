@@ -40,6 +40,7 @@ class SwapBusyTechTest {
         tasks = mock(TaskService.class);
         tools = build(tasks, sim, busy);
         when(sim.candidates()).thenReturn(List.of(hu, chen, wang));
+        when(sim.candidatesFor(anyInt())).thenReturn(List.of(hu, chen, wang));
         when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of());
         when(busy.blockingFor(anyString(), anyInt())).thenReturn(List.of());
     }

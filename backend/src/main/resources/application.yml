@@ -76,6 +76,9 @@ external:
       client-name: ${EXTERNAL_RESCUE_APP_CLIENT_NAME:HONOR(KOZ-AL00)}
       device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
       os-version: ${EXTERNAL_RESCUE_APP_OS_VERSION:10}
+      # 其他 App 技师（别的救援公司的）：账号,appUUID,deviceToken[,密码明文];… 密码不填用坐席默认密码，登录时现取公钥加密。
+      # 每位技师要有自己固定的 appUUID / deviceToken（共用会互相挤下线）。值放 .env
+      techs: ${EXTERNAL_RESCUE_APP_TECHS:}
 
 # 自然语言控制（/api/agent）：OpenAI 兼容协议的 chat.completions，值放 .env，key 不进仓库
 agent:
