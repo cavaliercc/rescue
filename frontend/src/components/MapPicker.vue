@@ -36,7 +36,7 @@ const props = withDefaults(
     routePoints: () => [],
     currentPosition: null,
     reportedCount: 0,
-    intervalSeconds: 30,
+    intervalSeconds: 10,
     moving: false,
   },
 )
@@ -330,7 +330,7 @@ function tick(ts: number) {
   const dt = Math.min(0.1, (ts - lastFrameTs) / 1000) // seconds, cap for tab-switch spikes
   lastFrameTs = ts
 
-  const interval = Math.max(1, props.intervalSeconds || 30)
+  const interval = Math.max(1, props.intervalSeconds || 10)
   // One discrete route point per report interval → uniform index rate
   const rate = 1 / interval
 
