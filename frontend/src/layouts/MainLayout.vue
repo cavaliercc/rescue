@@ -21,10 +21,7 @@
     >
       <div class="brand" :class="{ 'brand--mini': isCollapsed }">
         <div class="brand-mark">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V6l7-4z" />
-            <path d="M12 8v4M10 10h4" />
-          </svg>
+          <img src="/favicon.svg" width="22" height="22" alt="" />
         </div>
         <div v-if="!isCollapsed" class="brand-text">
           <span class="brand-title">救援辅助系统</span>
@@ -395,9 +392,8 @@ html:not(.dark) .sidebar {
   display: grid;
   place-items: center;
   border-radius: 11px;
-  color: #fff;
-  background: linear-gradient(135deg, #2563eb, #06b6d4);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 22px -6px rgba(37, 99, 235, 0.85);
+  background: rgba(217, 119, 87, 0.14);
+  box-shadow: 0 0 0 1px rgba(217, 119, 87, 0.35), 0 8px 22px -6px rgba(217, 119, 87, 0.6);
 }
 .brand-text { display: flex; flex-direction: column; line-height: 1.2; overflow: hidden; }
 .brand-title { color: #f1f5f9; font-size: 15px; font-weight: 700; white-space: nowrap; }

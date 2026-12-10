@@ -15,7 +15,7 @@
         <div class="emblem">
           <span class="emblem-ring"></span>
           <span class="emblem-ring emblem-ring--2"></span>
-          <img class="emblem-icon" src="/didisos-logo.png" alt="didisos" />
+          <img class="emblem-icon" src="/favicon.svg" alt="" />
         </div>
         <h1 class="title">救援辅助<br />管理系统</h1>
         <p class="subtitle">RESCUE ASSIST PLATFORM</p>
@@ -258,7 +258,7 @@ async function onLogin() {
   width: 58px;
   height: 58px;
   object-fit: contain;
-  filter: drop-shadow(0 0 18px rgba(249, 115, 22, 0.55));
+  filter: drop-shadow(0 0 18px rgba(217, 119, 87, 0.55));
 }
 
 .title {
