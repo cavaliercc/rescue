@@ -17,7 +17,7 @@
           <span class="emblem-ring emblem-ring--2"></span>
           <img class="emblem-icon" src="/favicon.svg" alt="" />
         </div>
-        <h1 class="title">救援辅助<br />管理系统</h1>
+        <h1 class="title">辅助<br />管理系统</h1>
         <p class="subtitle">RESCUE ASSIST PLATFORM</p>
         <ul class="cover-feats">
           <li><span class="feat-dot"></span> 实时接收 SOS 派单与调度</li>

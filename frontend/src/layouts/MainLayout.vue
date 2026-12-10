@@ -24,7 +24,7 @@
           <img src="/favicon.svg" width="22" height="22" alt="" />
         </div>
         <div v-if="!isCollapsed" class="brand-text">
-          <span class="brand-title">救援辅助系统</span>
+          <span class="brand-title">辅助管理系统</span>
           <span class="brand-sub">RESCUE CONSOLE</span>
         </div>
       </div>
