@@ -31,6 +31,7 @@ class TaskServicePhotoStageTest {
     /** 每次发起分步上传时：步骤范围 + 当时已上报到第几个点 */
     private final List<String> uploads = new ArrayList<>();
     private String taskId;
+    private boolean autoFlow = true;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -74,7 +75,7 @@ class TaskServicePhotoStageTest {
         req.setJisId("101");
         req.setJisName("陈");
         req.setEsbToken("tok");
-        req.setAutoTechnicianFlow(true);
+        req.setAutoTechnicianFlow(autoFlow);
         req.setUploadPhotos(uploadPhotos);
         req.setStopAfter(stopAfter);
         List<TaskService.RoutePoint> pts = new ArrayList<>();
@@ -133,7 +134,7 @@ class TaskServicePhotoStageTest {
         org.mockito.ArgumentCaptor<Double> lon = org.mockito.ArgumentCaptor.forClass(Double.class);
         org.mockito.ArgumentCaptor<Double> lat = org.mockito.ArgumentCaptor.forClass(Double.class);
         verify(api, times(8)).reportVehPosition(eq(veh), lon.capture(), lat.capture(), any(), eq("tok"));
-        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), eq("2612042700010"), any());
+        verify(api, never()).reportVehPoint(any(), anyDouble(), anyDouble(), any());
         // 路线是 GCJ-02，车辆位置按 App 传 WGS-84：南京一带差几百米
         double[] gcj = com.rescue.util.CoordUtil.wgs84ToGcj02(lon.getAllValues().get(0), lat.getAllValues().get(0));
         assertEquals(118.700, gcj[0], 1e-6);
@@ -142,49 +143,53 @@ class TaskServicePhotoStageTest {
         assertEquals("车辆位置已上报（苏A88888）", service.getStatus(taskId).getVehPositionNote());
     }
 
-    /** 车辆位置的报文带着上班状态：没上班就报，很可能等于替技师点了「接单中」 */
+    /** App 接口的报文带着上班状态，没上班不能用；换成按车上报，订单实时位置照样更新 */
     @Test
-    void offDutyTechnicianGetsNoVehiclePositionButTheOrderStillRuns() {
+    void offDutyTechnicianStillUpdatesTheLivePositionOfTheOrder() {
         when(duty.find("879", "101")).thenReturn(vehicle("未上班", 0));
         start(null, false, "879");
         runAllTicks();
 
         verify(api, never()).reportVehPosition(any(), anyDouble(), anyDouble(), any(), any());
-        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), anyString(), any());
+        org.mockito.ArgumentCaptor<Double> lon = org.mockito.ArgumentCaptor.forClass(Double.class);
+        verify(api, times(8)).reportVehPoint(eq("879"), lon.capture(), anyDouble(), eq("tok"));
+        assertEquals(com.rescue.util.CoordUtil.gcj02ToWgs84(118.700, 32.00)[0], lon.getAllValues().get(0), 1e-9);
         assertTrue(service.getStatus(taskId).isCompleted());
         assertTrue(service.getStatus(taskId).getVehPositionNote().contains("未上班"));
     }
 
     @Test
-    void goingOffDutyMidwayStopsTheVehiclePosition() {
+    void goingOffDutyMidwaySwitchesToTheReportWithoutDutyState() {
         when(duty.find("879", "101")).thenReturn(vehicle("接单中", 1), vehicle("接单中", 1), vehicle("未上班", 0));
         start(null, false, "879");
         runAllTicks();
 
         verify(api, times(2)).reportVehPosition(any(), anyDouble(), anyDouble(), any(), any());
-        assertTrue(service.getStatus(taskId).getVehPositionNote().contains("未上班"));
+        verify(api, times(6)).reportVehPoint(eq("879"), anyDouble(), anyDouble(), eq("tok"));
     }
 
     @Test
-    void vehicleBoundToSomeoneElseIsNotReported() {
-        when(duty.find("879", "101")).thenReturn(null);
+    void unboundVehicleOrUnknownDutyNeverUsesTheAppInterface() {
+        when(duty.find("879", "101")).thenReturn(null).thenThrow(new IllegalStateException("查技师上班状态失败：超时"));
         start(null, false, "879");
         runAllTicks();
+
         verify(api, never()).reportVehPosition(any(), anyDouble(), anyDouble(), any(), any());
-        assertTrue(service.getStatus(taskId).getVehPositionNote().contains("没绑这位技师"));
+        verify(api, times(8)).reportVehPoint(eq("879"), anyDouble(), anyDouble(), eq("tok"));
+        assertTrue(service.getStatus(taskId).getVehPositionNote().contains("超时"));
     }
 
-    /** 查不到上班状态、或平台拒收，都只影响车辆位置，不影响订单和逐点轨迹 */
+    /** 平台拒收只影响车辆位置，不影响订单 */
     @Test
     void vehiclePositionFailuresShowInTheNoteOnly() {
-        when(duty.find("879", "101")).thenThrow(new IllegalStateException("查技师上班状态失败：超时"));
+        when(duty.find("879", "101")).thenReturn(vehicle("接单中", 1));
+        when(api.reportVehPosition(any(), anyDouble(), anyDouble(), any(), any())).thenThrow(new RuntimeException("平台拒绝"));
         start(null, false, "879");
         runAllTicks();
 
-        verify(api, never()).reportVehPosition(any(), anyDouble(), anyDouble(), any(), any());
         assertTrue(service.getStatus(taskId).isCompleted());
         assertTrue(service.getStatus(taskId).isLastReportSuccess());
-        assertEquals("车辆位置没报上：查技师上班状态失败：超时", service.getStatus(taskId).getVehPositionNote());
+        assertEquals("车辆位置没报上：平台拒绝", service.getStatus(taskId).getVehPositionNote());
     }
 
     /** 平台慢的时候：上一次没报完就跳过这一拍，不排队 */
@@ -195,16 +200,18 @@ class TaskServicePhotoStageTest {
         start(null, false, "879");
         runAllTicks();
         assertEquals(1, pending.size());
-        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), anyString(), any());
+        assertTrue(service.getStatus(taskId).isCompleted());
     }
 
     /**
      * 平台把逐点上报的坐标当 WGS-84 再转一次 GCJ-02（2026-12-13 读回轨迹实测）：直接发路线的 GCJ-02 会在平台地图上偏几百米。
      * 没有 vehId 的单（不报车辆位置）也要转；本地记录仍是 GCJ-02，页面地图和完工轨迹都按它算。
+     * 只有没开自动技师流程的单才逐点报。
      */
     @Test
     @SuppressWarnings("unchecked")
     void perPointReportsAreWgs84AndLocalLogsStayGcj02() {
+        autoFlow = false;
         start(null, false);
         runAllTicks();
 
@@ -221,12 +228,23 @@ class TaskServicePhotoStageTest {
         assertTrue(logs.stream().anyMatch(l -> "118.707".equals(l.getLon()) && "32.00".equals(l.getLat())));
     }
 
+    /** 平台只留最后一次逐点上报，它落在哪一段，那一段整段上传的点就只剩 1 个：会传整段的单一个逐点都不能报 */
+    @Test
+    void ordersThatUploadTheWholeTrackSendNoPerPointReports() {
+        start(null, false, "879");
+        runAllTicks();
+        verify(api, never()).reportLocation(anyDouble(), anyDouble(), any(), any());
+        verify(api).uploadAppTrack(eq("2612042700010"), eq("W1"), anyDouble(), any(), any(), eq("tok"));
+        assertEquals(8, service.getStatus(taskId).getReportedCount());
+    }
+
     @Test
     void noVehicleIdNoVehiclePosition() {
         start(null, false);
         runAllTicks();
         verifyNoInteractions(duty);
         verify(api, never()).reportVehPosition(any(), anyDouble(), anyDouble(), any(), any());
+        verify(api, never()).reportVehPoint(any(), anyDouble(), anyDouble(), any());
         assertNull(service.getStatus(taskId).getVehPositionNote());
     }
 

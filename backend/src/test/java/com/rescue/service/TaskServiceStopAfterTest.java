@@ -139,7 +139,7 @@ class TaskServiceStopAfterTest {
         assertTrue(st.isStarted());
         assertFalse(st.isCompleted());
         verify(api, never()).technicianComplete(anyString(), any(), anyString());
-        verify(api, times(4)).reportLocation(anyDouble(), anyDouble(), anyString(), any());
+        assertEquals(4, st.getReportedCount());
     }
 
     @Test
@@ -179,7 +179,7 @@ class TaskServiceStopAfterTest {
         verify(api, times(1)).technicianArrive(anyString(), any(), anyString());
         verify(api).technicianStart(anyString(), any(), org.mockito.ArgumentMatchers.eq("tok-fresh"));
         verify(api).technicianComplete(anyString(), any(), org.mockito.ArgumentMatchers.eq("tok-fresh"));
-        verify(api, times(8)).reportLocation(anyDouble(), anyDouble(), anyString(), any());
+        assertEquals(8, st.getReportedCount());
     }
 
     @Test
