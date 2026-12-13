@@ -40,6 +40,10 @@ The frontend has no test runner or linter configured; `npm run build` (vue-tsc) 
 no database) and frontend `npm ci && npm run build` (Node 22). Pushing changes under `.github/workflows/` needs a GitHub
 token with the `workflow` scope (`gh auth refresh -h github.com -s workflow`).
 
+**Merging**: merge a PR only after both checks (`Backend tests`, `Frontend build`) pass on its latest commit — wait with
+`gh pr checks <PR#> --watch`. If one fails or has not run, fix it first; do not merge. GitHub does not enforce this: branch
+protection on a private repo needs GitHub Pro. Changes to `main` go through a PR, not a direct push.
+
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`); login JWTs last `JWT_EXPIRATION_MS` (default 30 days — it was 24 h and the 自然语言控制 page kept bouncing people back to `/welcome` with a 401)
 - Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
