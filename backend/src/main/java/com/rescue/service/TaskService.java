@@ -143,7 +143,7 @@ public class TaskService {
         this.kefu = kefu;
     }
 
-    /** 查技师上没上班；没有它就不报车辆位置 */
+    /** 查技师上没上班；没有它就只更新订单实时位置 */
     private VehicleDuty vehicleDuty;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -723,7 +723,9 @@ public class TaskService {
             } else {
                 // 路线是高德 GCJ-02；平台把逐点上报的坐标当 WGS-84、存的时候再转成 GCJ-02，不先转回去会偏几百米。车辆位置同样按 WGS-84 报
                 double[] wgs = com.rescue.util.CoordUtil.gcj02ToWgs84(lon, lat);
-                Map<String, Object> resp = externalApi.reportLocation(wgs[0], wgs[1], entity.getCaseId(), entity.getEsbToken());
+                // 开了自动技师流程的单完工会传整段轨迹，再逐点报会把其中一段顶成 1 个点（见 reportLocation）
+                Map<String, Object> resp = Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) ? null
+                        : externalApi.reportLocation(wgs[0], wgs[1], entity.getCaseId(), entity.getEsbToken());
                 reportVehPosition(ctx, wgs[0], wgs[1]);
                 log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
                     entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
@@ -900,13 +902,14 @@ public class TaskService {
     }
 
     /**
-     * App 通道同时报车辆当前位置，坐席监控地图才看得到车在动。没 vehId（或不是数字）跳过。
-     * 每次都先查技师上没上班：报文带着上班状态，中途下班了还接着报很可能把人改回「接单中」。
+     * App 通道报车辆当前位置，没 vehId（或不是数字）跳过。技师上班时走 App 接口，坐席监控地图和订单实时位置都更新；
+     * 其它情况（没上班、车没绑这位技师、查不到状态）走按车上报，只更新订单实时位置。
+     * 每次都先查技师上没上班：App 接口的报文带着上班状态，中途下班了还接着报很可能把人改回「接单中」。
      */
     private void reportVehPosition(TaskContext ctx, double wgsLon, double wgsLat) {
         RescueTask e = ctx.getEntity();
         String vehId = e.getVehId() == null ? "" : e.getVehId().trim();
-        if (vehicleDuty == null || !vehId.matches("\\d+") || e.getJisId() == null || e.getJisId().isBlank()) return;
+        if (!vehId.matches("\\d+")) return;
         if (!ctx.getVehPositionBusy().compareAndSet(false, true)) return;
         try {
             vehPositionPool.execute(() -> {
@@ -928,11 +931,20 @@ public class TaskService {
     }
 
     private String sendVehPosition(RescueTask e, String vehId, double wgsLon, double wgsLat) {
-        VehicleDuty.Vehicle veh = vehicleDuty.find(vehId, e.getJisId().trim());
-        if (veh == null) return "没报车辆位置：平台上车辆 " + vehId + " 没绑这位技师";
-        if (!veh.onDuty()) return "没报车辆位置：" + veh.jisName() + " 未上班，上班后自动开始报";
-        externalApi.reportVehPosition(veh, wgsLon, wgsLat, e.getAppVersion(), e.getEsbToken());
-        return "车辆位置已上报（" + veh.vehNo() + "）";
+        VehicleDuty.Vehicle veh = null;
+        String why;
+        try {
+            veh = vehicleDuty == null || e.getJisId() == null ? null : vehicleDuty.find(vehId, e.getJisId().trim());
+            why = veh == null ? "平台上车辆 " + vehId + " 没绑这位技师" : veh.jisName() + " 未上班，上班后地图自动更新";
+        } catch (RuntimeException ex) {
+            why = ex.getMessage();
+        }
+        if (veh != null && veh.onDuty()) {
+            externalApi.reportVehPosition(veh, wgsLon, wgsLat, e.getAppVersion(), e.getEsbToken());
+            return "车辆位置已上报（" + veh.vehNo() + "）";
+        }
+        externalApi.reportVehPoint(vehId, wgsLon, wgsLat, e.getEsbToken());
+        return "只更新订单实时位置，坐席地图不动：" + why;
     }
 
     record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}

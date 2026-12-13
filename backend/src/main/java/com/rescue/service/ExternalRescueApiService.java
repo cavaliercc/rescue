@@ -29,6 +29,9 @@ public class ExternalRescueApiService {
     /**
      * 逐点上报订单轨迹 {@code POST rms/addRescueProcessAppPosPoints}。坐标必须是 WGS-84：平台存的时候会再转一次 GCJ-02，
      * 直接传高德坐标在平台上偏几百米（2026-12-13 读回 2612102700010 等 8 单，最后一点偏 389~623 m，正好是多转了一次）。
+     * <p>
+     * 完工会传整段轨迹（{@link #uploadAppTrack}）的单不要用：平台只留最后一次逐点上报，它落在哪一段，那一段就只剩这 1 个点、
+     * 整段上传的点不显示（2026-12-13 用 2612132700008 / 009 对比实测）。
      */
     public Map<String, Object> reportLocation(double wgsLon, double wgsLat, String caseId, String esbToken) {
         Map<String, Object> point = new HashMap<>();
@@ -54,8 +57,8 @@ public class ExternalRescueApiService {
 
     /**
      * 技师 App 上报救援车辆当前位置 {@code POST app-gw/didisosApp/uploadAppCurPosition}，坐标是手机 GPS 原始的 WGS-84。
-     * 坐席监控地图（{@code oms/monitorCenter/agent} 的 {@code appPosition}）只认这个接口：{@code rms/addRescueAppPosPoints}
-     * 也回成功，但地图不动（2026-12-13 用 879 / 胡伟 对比实测）。
+     * 坐席监控地图（{@code oms/monitorCenter/agent} 的 {@code appPosition}）和订单实时位置
+     * （{@code rms/searchLiveRescueGpsFeign}）都会更新；{@link #reportVehPoint} 只更新后者（2026-12-13 用 879 / 胡伟 对比实测）。
      * <p>
      * 报文里带着技师的上班 / 在线状态（推断平台会照着改，没拿未上班的技师试过），所以只给已上班的技师报（{@link VehicleDuty}），{@code liveStatus} 照他现在的传。
      * 平台拒绝或调用失败会抛异常。
@@ -85,6 +88,25 @@ public class ExternalRescueApiService {
         body.put("mobileType", "iPhone18,3");
         body.put("position", position);
         return post("/api/app-gw/didisosApp/uploadAppCurPosition", body, esbToken);
+    }
+
+    /**
+     * 按车报当前位置 {@code POST rms/addRescueAppPosPoints}（swagger: addCaseAppVehCurPoint）。只更新订单实时位置，坐席监控地图不动；
+     * 报文里没有上班状态，所以技师没上班时用它。坐标 WGS-84。平台拒绝或调用失败会抛异常。
+     */
+    public Map<String, Object> reportVehPoint(String vehId, double wgsLon, double wgsLat, String esbToken) {
+        Map<String, Object> point = new java.util.LinkedHashMap<>();
+        point.put("lat", wgsLat);
+        point.put("lon", wgsLon);
+        point.put("type", "wgs84");
+        point.put("time", com.rescue.util.PlatformTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
+        point.put("ang", -1);
+        point.put("speed", -1);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("vehId", Integer.valueOf(vehId));
+        body.put("gpsContent", point);
+        return post("/api/rms/addRescueAppPosPoints", body, esbToken);
     }
 
     /**

@@ -108,6 +108,20 @@ class VehicleDutyTest {
     }
 
     @Test
+    void theByVehicleReportCarriesNoDutyState() {
+        server.expect(requestTo(BASE + "/api/rms/addRescueAppPosPoints"))
+                .andExpect(header("esb-token", "tech-token"))
+                .andExpect(jsonPath("$.vehId").value(879))
+                .andExpect(jsonPath("$.gpsContent.lon").value(118.803))
+                .andExpect(jsonPath("$.gpsContent.type").value("wgs84"))
+                .andExpect(jsonPath("$.workStatus").doesNotExist())
+                .andExpect(jsonPath("$.liveStatus").doesNotExist())
+                .andRespond(withSuccess("{\"retCode\":1}", MediaType.APPLICATION_JSON));
+        api.reportVehPoint("879", 118.803, 32.054, "tech-token");
+        server.verify();
+    }
+
+    @Test
     void aRejectedPositionIsNotSwallowed() {
         server.expect(requestTo(BASE + "/api/app-gw/didisosApp/uploadAppCurPosition"))
                 .andRespond(withSuccess("{\"retCode\":-996,\"retMsg\":\"请求头缺少esb-token\"}", MediaType.APPLICATION_JSON));

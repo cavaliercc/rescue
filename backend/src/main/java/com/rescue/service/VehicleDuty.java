@@ -54,7 +54,7 @@ public class VehicleDuty {
     /** {@code duty}：平台原话（未上班 / 上班中 / 接单中）；{@code live}：1 = 接单中，0 = 其它 */
     public record Vehicle(String vehId, String vehNo, String jisId, String jisName,
                           Integer companyId, String companyName, String duty, int live) {
-        /** 状态为空也当没上班：宁可不报 */
+        /** 状态为空也当没上班：宁可地图不动 */
         public boolean onDuty() {
             return duty != null && !duty.isBlank() && !OFF_DUTY.equals(duty);
         }
