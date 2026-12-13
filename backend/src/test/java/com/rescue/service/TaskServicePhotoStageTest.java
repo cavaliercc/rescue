@@ -131,6 +131,29 @@ class TaskServicePhotoStageTest {
         assertTrue(Math.abs(lon.getAllValues().get(0) - 118.700) > 0.003);
     }
 
+    /**
+     * 平台把逐点上报的坐标当 WGS-84 再转一次 GCJ-02（2026-12-13 读回轨迹实测）：直接发路线的 GCJ-02 会在平台地图上偏几百米。
+     * 没有 vehId 的单（不报车辆位置）也要转；本地记录仍是 GCJ-02，页面地图和完工轨迹都按它算。
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void perPointReportsAreWgs84AndLocalLogsStayGcj02() {
+        start(null, false);
+        runAllTicks();
+
+        org.mockito.ArgumentCaptor<Double> lon = org.mockito.ArgumentCaptor.forClass(Double.class);
+        org.mockito.ArgumentCaptor<Double> lat = org.mockito.ArgumentCaptor.forClass(Double.class);
+        verify(api, times(8)).reportLocation(lon.capture(), lat.capture(), eq("2612042700010"), eq("tok"));
+        for (int i = 0; i < 8; i++) {
+            double[] onPlatform = com.rescue.util.CoordUtil.wgs84ToGcj02(lon.getAllValues().get(i), lat.getAllValues().get(i));
+            assertEquals(118.700 + i * 0.001, onPlatform[0], 1e-6, "第 " + (i + 1) + " 个点经度");
+            assertEquals(32.00, onPlatform[1], 1e-6, "第 " + (i + 1) + " 个点纬度");
+        }
+        List<TaskService.ReportLog> logs = (List<TaskService.ReportLog>) service.getLogs(taskId, 1, 50).get("logs");
+        assertEquals(8, logs.size());
+        assertTrue(logs.stream().anyMatch(l -> "118.707".equals(l.getLon()) && "32.00".equals(l.getLat())));
+    }
+
     @Test
     void noVehicleIdNoVehiclePosition() {
         start(null, false);

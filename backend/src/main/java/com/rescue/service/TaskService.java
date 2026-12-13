@@ -694,8 +694,10 @@ public class TaskService {
                 log.info("任务 [{}] H5上报位置 [{}/{}] lon={} lat={}",
                         entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat());
             } else {
-                Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
-                reportVehPosition(entity, lon, lat);
+                // 路线是高德 GCJ-02；平台把逐点上报的坐标当 WGS-84、存的时候再转成 GCJ-02，不先转回去会偏几百米。车辆位置同样按 WGS-84 报
+                double[] wgs = com.rescue.util.CoordUtil.gcj02ToWgs84(lon, lat);
+                Map<String, Object> resp = externalApi.reportLocation(wgs[0], wgs[1], entity.getCaseId(), entity.getEsbToken());
+                reportVehPosition(entity, wgs[0], wgs[1]);
                 log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
                     entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
                 Object respCode = resp != null ? resp.get("code") : null;
@@ -872,11 +874,10 @@ public class TaskService {
     }
 
     /** App 同时按 vehId 报车辆当前位置（不报的话平台查不到车在哪）；没 vehId 或不是数字就跳过 */
-    private void reportVehPosition(RescueTask entity, double gcjLon, double gcjLat) {
+    private void reportVehPosition(RescueTask entity, double wgsLon, double wgsLat) {
         String vehId = entity.getVehId();
         if (vehId == null || !vehId.trim().matches("\\d+")) return;
-        double[] w = com.rescue.util.CoordUtil.gcj02ToWgs84(gcjLon, gcjLat);
-        externalApi.reportVehPosition(vehId, w[0], w[1], entity.getEsbToken());
+        externalApi.reportVehPosition(vehId, wgsLon, wgsLat, entity.getEsbToken());
     }
 
     record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}

@@ -123,6 +123,16 @@ These are passed as custom headers and forwarded by the backend to the external 
 **GPS upload notes**:
 - First point uploads after first `intervalSeconds` delay (not immediately on task start)
 - `uploadAppCurPosition` succeeds without esb-token (`retCode=1`)
+- **Per-point reports must be WGS-84.** The platform converts `rms/addRescueProcessAppPosPoints` points to GCJ-02 when it stores them.
+  Until 2026-12-13 we sent the route's GCJ-02 as is, so the stored point was shifted twice (389–623 m off). `TaskService` now converts
+  once per tick for both this call and the vehicle position; local logs stay GCJ-02.
+- **Read-back on 2026-12-13** (`POST oms/getCasePostrackList/{caseId}`, operator token; not fixed by the conversion, still open):
+  - App orders run on 12-07 and 12-10 (8 checked): 签收→到达 matches the upload exactly, but 到达→完成 has **one** point (the last per-point report)
+    instead of the 19–25 uploaded. 2612042700022/023 (12-04, before `3bf8ea7` switched the per-point `time` from UTC to Beijing) have all of them.
+    Likely the last per-point report now falls inside 到达→完成 and replaces the uploaded segment; not confirmed.
+  - KEFU orders (2612042700006/007/025/027): no track points at all.
+  - `GET oms/feign/queryRescueVehPosition/{vehId}`: 没有满足条件的数据 for 879/873/1187/872, three days after the last report.
+    The reports themselves returned `retCode=1`; query during a run before concluding anything.
 
 ### Vehicle current position (App / KEFU)
 
