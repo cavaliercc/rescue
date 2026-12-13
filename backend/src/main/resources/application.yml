@@ -80,6 +80,10 @@ external:
       # 每位技师要有自己固定的 appUUID / deviceToken（共用会互相挤下线）。值放 .env
       techs: ${EXTERNAL_RESCUE_APP_TECHS:}
 
+# 模拟（自动技师流程、App 通道）时技师没上班就自动上班，结束恢复成未上班；关掉则只更新订单实时位置，坐席地图不动
+task:
+  auto-on-duty: ${TASK_AUTO_ON_DUTY:true}
+
 # 自然语言控制（/api/agent）：OpenAI 兼容协议的 chat.completions，值放 .env，key 不进仓库
 agent:
   max-rounds: ${AGENT_MAX_ROUNDS:8}

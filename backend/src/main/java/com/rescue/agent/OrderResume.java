@@ -33,7 +33,7 @@ public class OrderResume {
     }
 
     public record Plan(String caseId, String statusName, TaskService.FlowSnapshot snap, String techKey, String techName,
-                       String stopAfter, int targetStep) {
+                       String stopAfter, int targetStep, boolean autoDuty) {
 
         public String title() {
             return "续跑订单 " + caseId;
@@ -55,6 +55,7 @@ public class OrderResume {
             lines.add(OrderSimulation.TECHS.contains(techKey)
                     ? "· 同一个模拟任务接着跑，技师用 " + techName + " 自己的 App 账号（执行时重新登录）"
                     : "· 同一个模拟任务接着跑，" + techName + " 没有 App 账号，技师步骤由客服账号代点");
+            if (autoDuty) lines.add("⚠ " + OrderSimulation.AUTO_DUTY_NOTE);
             if (targetStep < 4) lines.add("⚠ 停下后 " + techName + " 在平台上仍挂着这单，完成或取消前接不了别的单");
             return String.join("\n", lines);
         }
@@ -116,7 +117,8 @@ public class OrderResume {
         if (target <= snap.step()) {
             throw new IllegalArgumentException("这单已经走到「" + STEP_NAME[snap.step()] + "」，停止点要在它之后");
         }
-        return new Plan(id, statusName, snap, techKey, techName, stop, target);
+        return new Plan(id, statusName, snap, techKey, techName, stop, target,
+                OrderSimulation.TECHS.contains(techKey) && taskService.isAutoOnDuty());
     }
 
     public Map<String, Object> run(Plan plan) {

@@ -68,6 +68,8 @@ public class RescueTask {
     private Double reportMile;
     private Boolean reportSyncPlatform;
     private Boolean reportDone;
+    /** 这次模拟替技师自动上了班，结束时要恢复成未上班；恢复成功就清掉（服务重启后靠它接着恢复） */
+    private Boolean dutyRestore;
     private Long reportRecordId;
     /** 场景名 / 未命中原因等给前端看的一句话 */
     private String reportMessage;

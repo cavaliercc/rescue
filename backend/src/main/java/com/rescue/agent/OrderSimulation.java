@@ -47,6 +47,9 @@ public class OrderSimulation {
     private final ExternalAuthController auth;
     private final PreDispatchController preDispatch;
     private final RescueCaseService rescueCases;
+    /** 确认卡上的提醒，见 TaskService 的自动上下班 */
+    static final String AUTO_DUTY_NOTE = "技师没上班的话会自动上班（坐席地图才看得到车在动），模拟结束恢复成未上班；上班期间平台可能派真实订单给他";
+
     private final TaskService taskService;
     private final AmapService amap;
     private final int defaultRescueOrgId;
@@ -238,7 +241,7 @@ public class OrderSimulation {
                 lines.add("· 已调度给 " + tech.name() + "，不再派单/调度");
             }
             if (!tech.app() && !params.dispatchOnly()) {
-                lines.add("· " + tech.name() + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点（客服「调度介入」），GPS 和照片照常");
+                lines.add("· " + tech.name() + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点（客服「调度介入」），照片照常，不报位置");
             }
             if (params.dispatchOnly()) {
                 lines.add("· 只派单 / 调度，不启动 GPS 模拟，订单停在「已调度」，等技师签收");
@@ -390,6 +393,7 @@ public class OrderSimulation {
         if (techOrg != null && techOrg != defaultRescueOrgId) {
             warnings.add(tech.name() + " 是救援公司 " + techOrg + "（" + techOrgNames.getOrDefault(tech.key(), "") + "）的技师：派单到这家，用他自己的 App 账号签收");
         }
+        if (tech.app() && p.autoTechnicianFlow() && !p.dispatchOnly() && taskService.isAutoOnDuty()) warnings.add(AUTO_DUTY_NOTE);
         String vehId = defaultVehId;
         String vehNote = vehId.isEmpty() ? "不指定" : vehId + "（配置）";
         if (needDispatch && vehId.isEmpty()) {

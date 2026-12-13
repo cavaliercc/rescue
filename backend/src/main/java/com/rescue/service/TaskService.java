@@ -151,6 +151,29 @@ public class TaskService {
         this.vehicleDuty = vehicleDuty;
     }
 
+    /** 自动技师流程的单，技师没上班时自动上班、结束时恢复；关掉就只更新订单实时位置 */
+    @org.springframework.beans.factory.annotation.Value("${task.auto-on-duty:true}")
+    private boolean autoOnDuty = true;
+
+    void setAutoOnDuty(boolean on) {
+        this.autoOnDuty = on;
+    }
+
+    public boolean isAutoOnDuty() {
+        return autoOnDuty;
+    }
+
+    /** 同一位技师的上班 / 下班 / 报位置一次只做一件，免得下班之后又被一条晚到的位置改回「接单中」 */
+    private final Map<String, Object> dutyLocks = new ConcurrentHashMap<>();
+    /** 刚替谁下过班：平台和缓存要几秒才反映出来，这段时间查到的「接单中」不算数 */
+    private final Map<String, Long> clockedOffAt = new ConcurrentHashMap<>();
+    private static final long CLOCK_OFF_SETTLE_MS = 30_000;
+    private long[] clockOffRetryMs = {2_000, 10_000, 30_000};
+
+    void setClockOffRetryMs(long... ms) {
+        this.clockOffRetryMs = ms;
+    }
+
     /** 报车辆位置前要先查上班状态（约 1.5 秒），放后台跑，不拖慢逐点上报；单测里换成当场执行 */
     private java.util.concurrent.Executor vehPositionPool = java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
         Thread t = new Thread(r, "veh-position");
@@ -179,6 +202,8 @@ public class TaskService {
         private volatile Integer arriveReportedCount;
         private volatile String photoMessage;
         private volatile String vehPositionNote;
+        /** 这次运行已经替技师自动上过班：只上一次，之后他又变成未上班就是有人让他下班了，不再改回来 */
+        private volatile boolean autoClockedIn;
         /** 上一次车辆位置还没报完就跳过这一拍，避免平台慢的时候越积越多 */
         private final java.util.concurrent.atomic.AtomicBoolean vehPositionBusy = new java.util.concurrent.atomic.AtomicBoolean();
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
@@ -243,6 +268,7 @@ public class TaskService {
             jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS stop_after VARCHAR(16)");
             jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS link_group VARCHAR(64)");
             jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS link_note TEXT");
+            jdbc.execute("ALTER TABLE rescue_task ADD COLUMN IF NOT EXISTS duty_restore BOOLEAN");
         } catch (RuntimeException e) {
             log.warn("rescue_task.stop_after 加列失败: {}", e.getMessage());
         }
@@ -256,6 +282,24 @@ public class TaskService {
             } catch (Exception e) {
                 log.error("恢复任务失败, taskId: {}", task.getTaskId(), e);
             }
+        }
+        finishPendingClockOffs();
+    }
+
+    /** 上次停服务前自动上了班、还没恢复成未上班的（任务已结束 / 暂停）：接着恢复 */
+    void finishPendingClockOffs() {
+        try {
+            for (RescueTask e : taskMapper.selectList(new LambdaQueryWrapper<RescueTask>()
+                    .eq(RescueTask::getDutyRestore, true).ne(RescueTask::getStatus, "running"))) {
+                TaskContext ctx = new TaskContext();
+                ctx.setEntity(e);
+                ctx.setState(TaskState.stopped);
+                ctx.setPoints(objectMapper.readValue(e.getRoutePointsJson(), new TypeReference<List<RoutePoint>>() {}));
+                log.info("任务 [{}] 上次没来得及让 {} 下班，接着恢复", e.getTaskId(), e.getJisName());
+                restoreDuty(ctx);
+            }
+        } catch (Exception ex) {
+            log.error("恢复技师未上班状态失败: {}", ex.getMessage());
         }
     }
 
@@ -383,6 +427,8 @@ public class TaskService {
     public synchronized void resume(String taskId) {
         TaskContext ctx = getActiveTask(taskId);
         if (ctx.getState() != TaskState.paused) throw new IllegalStateException("任务未暂停");
+        // 暂停时已恢复成未上班的，继续跑就再上一次班
+        ctx.setAutoClockedIn(Boolean.TRUE.equals(ctx.getEntity().getDutyRestore()));
         ctx.setState(TaskState.running);
         updateTaskStatusInDb(ctx);
         scheduleNext(ctx);
@@ -662,6 +708,7 @@ public class TaskService {
     private void restoreTask(RescueTask task) throws Exception {
         TaskContext ctx = new TaskContext();
         ctx.setEntity(task);
+        ctx.setAutoClockedIn(Boolean.TRUE.equals(task.getDutyRestore()));
         ctx.setState(TaskState.running);
         ctx.setPoints(objectMapper.readValue(task.getRoutePointsJson(), new TypeReference<List<RoutePoint>>() {}));
         ctx.setLogs(new CopyOnWriteArrayList<>(objectMapper.readValue(task.getLogsJson(), new TypeReference<List<ReportLog>>() {})));
@@ -780,6 +827,7 @@ public class TaskService {
         entity.setStatus(ctx.getState().name());
         entity.setUpdatedAt(LocalDateTime.now());
         taskMapper.updateById(entity);
+        if (ctx.getState() != TaskState.running) restoreDuty(ctx);
     }
     
     private void updateTaskProgressInDb(TaskContext ctx) {
@@ -915,7 +963,9 @@ public class TaskService {
             vehPositionPool.execute(() -> {
                 String note;
                 try {
-                    note = sendVehPosition(e, vehId, wgsLon, wgsLat);
+                    synchronized (dutyLock(e)) {
+                        note = sendVehPosition(ctx, vehId, wgsLon, wgsLat);
+                    }
                 } catch (RuntimeException ex) {
                     note = "车辆位置没报上：" + ex.getMessage();
                 } finally {
@@ -930,7 +980,12 @@ public class TaskService {
         }
     }
 
-    private String sendVehPosition(RescueTask e, String vehId, double wgsLon, double wgsLat) {
+    private Object dutyLock(RescueTask e) {
+        return dutyLocks.computeIfAbsent(String.valueOf(e.getJisId()), k -> new Object());
+    }
+
+    private String sendVehPosition(TaskContext ctx, String vehId, double wgsLon, double wgsLat) {
+        RescueTask e = ctx.getEntity();
         VehicleDuty.Vehicle veh = null;
         String why;
         try {
@@ -939,12 +994,95 @@ public class TaskService {
         } catch (RuntimeException ex) {
             why = ex.getMessage();
         }
-        if (veh != null && veh.onDuty()) {
+        boolean running = ctx.getState() == TaskState.running;
+        boolean onDuty = veh != null && veh.onDuty()
+                && System.currentTimeMillis() - clockedOffAt.getOrDefault(veh.jisId(), 0L) > CLOCK_OFF_SETTLE_MS;
+        if (veh != null && !onDuty && running && autoOnDuty && !ctx.isAutoClockedIn()
+                && Boolean.TRUE.equals(e.getAutoTechnicianFlow())) {
+            // 先记下「结束时要下班」再上班：中间断了宁可多下一次班，也不能把人留在「接单中」
+            saveDutyRestore(e, true);
+            ctx.setAutoClockedIn(true);
+            clockedOffAt.remove(veh.jisId());
+            log.info("任务 [{}] {} 未上班，自动上班", e.getTaskId(), veh.jisName());
+            veh = veh.clockedIn();
+            onDuty = true;
+        }
+        // 自动上班的单结束后，晚到的位置不能再走 App 接口，会把人重新改成「接单中」
+        if (onDuty && (running || !ctx.isAutoClockedIn())) {
             externalApi.reportVehPosition(veh, wgsLon, wgsLat, e.getAppVersion(), e.getEsbToken());
-            return "车辆位置已上报（" + veh.vehNo() + "）";
+            return "车辆位置已上报（" + veh.vehNo() + "）" + (ctx.isAutoClockedIn() ? "，已自动上班，结束后恢复成未上班" : "");
         }
         externalApi.reportVehPoint(vehId, wgsLon, wgsLat, e.getEsbToken());
         return "只更新订单实时位置，坐席地图不动：" + why;
+    }
+
+    private void saveDutyRestore(RescueTask e, boolean restore) {
+        taskMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<RescueTask>()
+                .eq("task_id", e.getTaskId()).set("duty_restore", restore));
+        e.setDutyRestore(restore);
+    }
+
+    /** 任务结束 / 停止 / 暂停：自动上过班的恢复成未上班。没自动上班的什么都不做 */
+    private void restoreDuty(TaskContext ctx) {
+        if (!autoOnDuty && !Boolean.TRUE.equals(ctx.getEntity().getDutyRestore())) return;
+        // 有没有自动上过班要拿到锁再看：最后一次上报可能正在替他上班，这会儿还没记下来
+        if (isH5(ctx.getEntity()) || isKefu(ctx.getEntity()) || !Boolean.TRUE.equals(ctx.getEntity().getAutoTechnicianFlow())) return;
+        try {
+            vehPositionPool.execute(() -> {
+                for (int i = 0; ; i++) {
+                    try {
+                        synchronized (dutyLock(ctx.getEntity())) {
+                            clockOff(ctx);
+                        }
+                        return;
+                    } catch (RuntimeException ex) {
+                        String who = ctx.getEntity().getJisName();
+                        ctx.setVehPositionNote("自动下班失败，" + who + " 可能还是「接单中」，请手动下班：" + ex.getMessage());
+                        if (i >= clockOffRetryMs.length) {
+                            log.error("任务 [{}] 自动下班失败，{} 可能还是「接单中」（下次启动服务再试）: {}",
+                                    ctx.getEntity().getTaskId(), who, ex.getMessage());
+                            return;
+                        }
+                        log.warn("任务 [{}] 让 {} 下班失败，稍后重试: {}", ctx.getEntity().getTaskId(), who, ex.getMessage());
+                        try {
+                            Thread.sleep(clockOffRetryMs[i]);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            return;
+                        }
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            log.error("任务 [{}] 自动下班没排上: {}", ctx.getEntity().getTaskId(), ex.getMessage());
+        }
+    }
+
+    private void clockOff(TaskContext ctx) {
+        RescueTask e = ctx.getEntity();
+        if (!Boolean.TRUE.equals(e.getDutyRestore())) return;
+        TaskContext now = activeTasks.get(e.getTaskId());
+        if (now != null && now.getState() == TaskState.running) return; // 又接着跑了，等它结束
+        for (TaskContext o : activeTasks.values()) {
+            RescueTask oe = o.getEntity();
+            if (o.getState() != TaskState.running || isH5(oe) || isKefu(oe) || !Objects.equals(oe.getJisId(), e.getJisId())) continue;
+            // 同一位技师还有单在跑：下班交给那一单
+            saveDutyRestore(oe, true);
+            o.setAutoClockedIn(true);
+            saveDutyRestore(e, false);
+            log.info("任务 [{}] {} 还有 {} 在跑，等那单结束再下班", e.getTaskId(), e.getJisName(), oe.getCaseId());
+            return;
+        }
+        VehicleDuty.Vehicle veh = vehicleDuty == null ? null : vehicleDuty.find(e.getVehId().trim(), e.getJisId().trim());
+        if (veh == null) throw new IllegalStateException("平台上车辆 " + e.getVehId() + " 没绑这位技师");
+        int idx = Math.max(0, Math.min(ctx.getPoints().size(), e.getCurrentPointIndex() == null ? 0 : e.getCurrentPointIndex()) - 1);
+        RoutePoint p = ctx.getPoints().get(idx);
+        double[] wgs = com.rescue.util.CoordUtil.gcj02ToWgs84(Double.parseDouble(p.getLon()), Double.parseDouble(p.getLat()));
+        externalApi.clockOff(veh, wgs[0], wgs[1], e.getAppVersion(), e.getEsbToken());
+        clockedOffAt.put(veh.jisId(), System.currentTimeMillis());
+        saveDutyRestore(e, false);
+        ctx.setVehPositionNote(veh.jisName() + " 已恢复成未上班");
+        log.info("任务 [{}] 已让 {} 恢复成未上班", e.getTaskId(), veh.jisName());
     }
 
     record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}
