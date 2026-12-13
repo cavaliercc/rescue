@@ -190,7 +190,14 @@ public class OrderDispatch {
             throw new IllegalStateException("订单 " + id + " 已经派给 " + target.name() + " 了；要调度给技师请说是哪位");
         }
         String techJis = tech == null ? null : tech.jisId();
-        boolean simulatable = techJis != null && OrderSimulation.TECHS.stream().anyMatch(k -> sim.techOf(k).jisId().equals(techJis));
+        boolean simulatable = techJis != null && OrderSimulation.TECHS.stream().anyMatch(k -> {
+            try {
+                OrderSimulation.Tech t = sim.techOf(k);
+                return t != null && t.jisId().equals(techJis);
+            } catch (RuntimeException e) {
+                return false;
+            }
+        });
         return new Plan(id, statusName, assign ? current : null, target, assign, tech,
                 OrderSimulation.str(order.get("rescueCategory")), OrderSimulation.str(order.get("rescueCategoryName")), simulatable,
                 recallFrom);

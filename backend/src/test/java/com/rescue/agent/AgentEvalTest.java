@@ -340,6 +340,8 @@ class AgentEvalTest {
         tools.setCostAdjust(mock(OrderCostAdjust.class));
         tools.setBatchCancel(mock(OrderBatchCancel.class));
         tools.setH5(mock(OrderH5.class));
+        tools.setXpeng(mock(XpengOrders.class));
+        tools.setXpengRunner(mock(XpengCaseRunner.class));
         return new AgentToolRegistry(tools.all(), new ObjectMapper());
     }
 

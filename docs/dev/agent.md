@@ -20,8 +20,9 @@
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
-  `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
+  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order` `xpeng_check` `xpeng_run_status`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
+  `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）
+  `xpeng_create` `xpeng_update` `xpeng_cancel` `xpeng_urge` `xpeng_run_cases` `xpeng_run_stop`（见下面「小鹏多项目拆单」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
   把它登记成待确认操作（绑当前登录用户、内存、10 分钟过期），给模型的 tool 结果是 `status=awaiting_user_confirmation` + 说明，
@@ -37,6 +38,9 @@
   写工具预检通过就在这一轮里**直接执行**——仍然 `PendingActions.register` + `confirm`（操作记录照常），`Action.state` 回 done / failed
   带 `result` / `error`，tool 结果给模型的是 `status=executed` / `failed`；页面照手动确认的样子追加「【已执行】/【执行失败】」说明和进度卡。
   一轮最多自动执行 `MAX_AUTO_ACTIONS`=12 个，多出来的照常等确认；系统提示里另加一段，让模型只在用户明确要求时才调写工具。
+  **同一轮里工具 + 参数完全相同的写操作只自动执行第一次**（参数按 JSON 键排序归一化比），重复的那次不执行，只留一张标「【重复】」的
+  待确认卡，告诉模型 `duplicate_not_executed`。起因：2026-12-07「新建一单」模型一次回复里调了两遍 `xpeng_create`，免确认下两遍都执行，
+  每遍又拆成 2 张，多下了 2 张单。确实要两次一样的操作，点那张重复卡的确认即可。
   （原来是 3：「建 3 单并派单」是 4 个写操作，第 4 个变成确认卡没人看见、10 分钟后过期，2026-11-30 ~ 12-02 线上 9 次派单过期全是这个，
   其中 5 次用户事后又手动让它派了一遍。12 = 一次最多建 10 单 + 建单本身 + 余量。）
   预检拒绝的照样拒（技师被占、订单已结束…）。2026-11-30 用真实模型 + 假单号任务验证：开着「暂停任务」直接暂停，关着照常出确认卡。
@@ -49,6 +53,13 @@
   已调度给非 hu/chen 的单也照此跑。没点名技师、默认那位在平台上被别的单占着时，`RescueAgentTools.swapBusyTech` 自动换一位本地和平台都空着的
   （路线不重算，确认卡第一条 ⚠ 写明换人）。`resume_order` / `tech_busy` / `simulate_orders(techs)` 同样认这些技师；批量不点名时用 1057 所有绑了车、本系统手上没任务的技师（见下）。
   车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
+  **别的救援公司的 App 技师**（2026-12-07 接入）：`.env` 的 `EXTERNAL_RESCUE_APP_TECHS=账号,appUUID,deviceToken[,密码];…`
+  （现配 1035 菜鸟救援 达达 `dd@1035` / 黄万 `diaodu@1035`，1030 三盟 测试技师 `jishiceshi@1030` / ddd `dd@1030`）。
+  启动时并进 `OrderSimulation.TECHS`，key = 账号小写；密码不填用坐席默认密码 `EXTERNAL_RESCUE_PASSWORD`，登录时现取
+  `openApi/getPublicKey` 做 SM2 加密（App 登录认网页公钥加密的密码，实测）。所属公司取登录结果的 `user.acctOrg`。
+  点名他们（姓名 / 账号 / jisId）时 `check()` 把 `rescueOrgId` 换成他的公司：派单 / 改派到那家、调度给他、用他自己的 App 账号签收，
+  GPS 任务的公司名也用那家；`rescueOrgId` 填了别家直接拒。**不点名**时只从 1057 挑（`candidatesFor(orgId)`），批量轮转、自动换人同理，
+  别家技师只在点名时用。已调度给他们的单续跑 / 模拟会按 jisId 认回 App 技师。每位技师要有自己固定的设备标识，换了会挤掉在跑任务的会话。
   **平台自动派给别家的单先改派**：2026-11-30 起平台新单约 50 秒后自动派到 1030 三盟。订单还在「已派单」(10) 且 `caseToOrgId`
   不是要派的机构（默认 1057）时 `needAssign=true`，确认卡写「改派：从「三盟（1030）」改派给救援机构 1057」，执行时照样 `agentAssign`
   （对 10 的单有效，2611302700017 实测）；别家已签收（20）直接拒。查车按派给的那家。批量模拟走同一个预检，确认卡每单也会注明「先从…改派」。
@@ -160,6 +171,77 @@
   流程报错、GPS 上报失败、平台已完成（或模拟走完且开了传照片）还缺必拍照片。按 `stopAfter` 停在中途的不算问题，缺的照片只记在 details。
   本系统没模拟记录的单只核对平台。**「-缺照片」的语义只在 `OrderAudit` 里用过，还没对着真实平台核对过**，第一次实跑时确认。
   多单（`caseIds`，最多 10 单，如批量模拟后「核对一下这批」）：逐单核对，返回「共 N 单：正常 x 单，有问题 y 单…」+ 每单结论和问题（不带明细），查不了的单记「查询失败」不影响其它单。
+- **小鹏多项目拆单（广州）**（2026-12-06 起，`XpengOrders` + `service/XpengLink`）：测平台「小鹏一单多项目按项目拆成几张迪迪订单、
+  按项目派给不同救援公司、同一技师的同组单签收 / 到达联动」这个需求（测试用例 `docs/小鹏广州多项目拆单测试用例.xlsx`）。
+  - **小鹏 workId** = 订单详情里的 `workId`（小鹏工单号），不是救援任务号；同组订单用 `queryCaseIdListByKey/{workId}` 查得到
+    （2612032700003 实测）。只认来源 `external.xpeng.org-id`（默认 4098 小鹏汽车）。订单详情另有 `workSubId` / `multiRescueCount`，目前都是空 / 0。
+  - **`xpeng_create`**（写，需确认）：`POST {base-url}/api/order/appApi/insurer/xiaopeng`，报文 `{head:{cmd:"addRescue",seqno,flowintime,userid,token}, body}`，
+    body 照小鹏样例：`workId`（默认 `test_yyyyMMdd_HHmmss`）、`vehNo`、`vehIdentiNum`（随机 17 位）、`vehBrand`「小鹏」、`carKindCode`、`userName`、`userPhone`、
+    `rescueTypeList`（报案项目编号数组）、`isCarCover`、`rescueAddrLon/Lat`、`rescueAddress`（默认在广州撒点）。**没有目的地字段**，拖吊类模拟时随机终点。
+    head 的 token 只和 seqno 绑定（换 seqno 回「无效的key！」；flowintime 填当前时间也过，2026-12-07 实测），同一套 head 四个 cmd 都能用。
+    签名算法没拿到之前整套 head 走 `.env` 的 `XPENG_USERID` / `XPENG_SEQNO` / `XPENG_FLOWINTIME` / `XPENG_TOKEN`（照抄一份能用的样例）。
+    **这个接口 retCode=1 是失败**（「无效的key！」；3 =「xxx, 订单不存在！」；99 =「[workId] 不能为空！」这类校验），和 SOS 平台相反；
+    `XpengOrders.FAIL_CODES` 之外都按「已提交」处理。四个 cmd 成功都回 `retCode=0`（2026-12-07 起实测；
+    `addRescue` 的 retMsg 还带订单号列表，如 `result.success,[2612072700169, 2612072700170]`）。回 0 不等于真的生效（见下面首轮结果），
+    所以提交后一律按 workId 每 3 s 回查、最多 30 s，看平台生成了几张单，并核对拆单：广州按去重后的项目每项一张，非广州 1 张。
+    查不到单就按失败报，带上接口原话。2026-12-03 那张 `rescueTypeList:[1,3]` 的样例单只生成了 1 张拖车单（平台当时还没拆单）。
+  - **`xpeng_check`**（只读，小鹏 workId 或组里任一订单号）：每单的项目 / 状态 / 派给哪家 / 哪位技师 / 救援任务状态 + 本系统模拟时的联动记录；
+    结论：拆单（期望项目用 `expectCategories`，没给就用本系统下单时记在内存里的）、派单（同一家时注明）、
+    同一技师名下几张单的签收 / 到达是否一致（任务状态按 22 / 30 / 32 / >32 分级，有签收有没签收 =「签收没联动」，有到达有只签收 =「到达没联动」，开始不比）。
+    合并结算提交还没有可查的接口，只提示逐单 `query_cost`。
+  - **`xpeng_update`**（写，需确认）：`cmd: updateRescue`，body 同报案但项目拆成 `rescueType`（报案项目，没说就沿用这组最早那张）+
+    `appendRescueType`（**变更后完整的**附加项目，不是只写新增的），车辆 / 车主 / 地址取这组最早那张单的详情（车架号字段 `vehIdentiNo`）；
+    `carKindCode` 固定传小鹏的 `A`（平台详情里的 carKindCode 是平台编码，客车 = 1，不能回填）；不带 caseId（小鹏说可以去掉）。
+    **还要带 `rescueTypeList`**（报案项目 + 附加项目，同下单）：不带小鹏回「[99] rescueTypeList 不能为空」（2026-12-07 实测，接口文档里没有）。
+    **改救援地址**也走它：`address`（中文地址，高德 `geocode` 转经纬度，优先在原单城市里找；body 的 `rescueAddress` 用用户写的原文）。
+    只给地址、不传项目时项目照这组在途单原样报（`appendCategories` 不传 = 附加项目不变，传 `[]` = 去掉全部）；确认卡写新旧地址，
+    跨城市、组里各单地址本来就不一致时标 ⚠。提交后逐单回查 `rescueAddress`（最多等 30 s），列出没改过来的单。
+    确认卡按需求算预期：广州新增「新项目里这组还没有在途单的」那几个项目，原单不变；没再报的项目不自动取消、要客服人工取消
+    （`cancel_order` 取消那一张）；这组有过已取消的同项目单时按新建算并标 ⚠（评审意见 Q5 未定）。提交后回查：列新订单、原单状态变化，
+    原单被自动取消或新增张数 / 项目不符记 ✗。
+  - **`xpeng_cancel`**（写，需确认）：`cmd: cancelRescue`，body `{workId, cancelReason}`，原因默认 `"1"`（别的取值没拿到）。整张工单撤单，
+    提交后最多 30 s 回查这组每张单是否都已结束（36 / 38 / 40），没取消的记 ✗。这组单都已结束就预检拒绝。只取消组里一张用 `cancel_order`。
+  - **`xpeng_urge`**（写，需确认）：`cmd: insurerUrge`，body `{workId, liaisonContent}`（内容默认「请尽快安排救援」，≤ 200 字），不带 caseId。
+    催单在平台哪张单上、怎么展示还没核对，执行结果里提示去订单详情看。
+  - **同组并行模拟**：`simulate_order` 预检对「技师正在跑 / 平台上挂着同组另一张」不拒（本系统任务按 `TaskService.activeCaseIds`、平台占用按 `TechBusy`
+    的 Holding 排除同组单号），确认卡写「本单和它并行」；执行时**不重新登录技师**（同一设备再登录会挤掉那单的 token），用缓存身份的 token。
+    `simulate_orders` 按技师排队，测不了并行，系统提示词让模型逐单 `simulate_order`。
+  - **联动探测**：模拟任务带 `linkGroup`（`rescue_task.link_group`，启动时 `ADD COLUMN IF NOT EXISTS`；`/api/task/start` 也收），
+    签收 / 到达 / 开始前 `XpengLink.probe` 先查这单的救援任务：已到这一步（签收 ≥30、到达 ≥32、开始 >32）就**跳过不点**、记「平台已联动」
+    （开始本不该联动，记 ⚠）；没到但同组有同一技师已做过这一步的单 → 隔 2 s 再看一次，仍没有就记「✗ 联动没生效」并照常自己点，让流程跑完；
+    都没有就记「本单先签收 / 到达」。记录一步一行存 `rescue_task.link_note`，任务状态 `linkNote` 和 `xpeng_check` 都显示。查不了照常自己点。
+  - **测试用例执行器**（`XpengCaseRunner`，2026-12-07）：`xpeng_run_cases`（写，需确认；`cases` 不填 = 全部、「明确」= 不带待澄清的、
+    或编号 / 前缀如 `XP-05`）在后台逐条跑测试用例表里执行方式为「自动」的 40 条，**不经大模型**，直接调 `XpengOrders` / `OrderSimulation` /
+    `OrderClosing`。进度 / 结果 `xpeng_run_status`（`onlyProblems` 只看没过的），停 `xpeng_run_stop`（当前这条停在下一步并收尾）。
+    - 用例步骤是结构化 JSON `backend/src/main/resources/xpeng/cases.json`，由 `docs/gen_xpeng_split_cases.py` 的 `RUN` 和测试用例表一起生成
+      （**别手改 JSON**）。步骤：`create`（小鹏下单，`as` / `reuse` 管多张工单）、`update`、`xpCancel`、`urge`、`cancelOrder`（客服取消单张）、
+      `dispatch`（只派单调度）、`run`（技师跑到 `stop`，`wait:false` 不等）、`awaitTasks`、`sleep`；断言：`expectOrders`（张数 + 项目）、
+      `expectStatus`（订单状态 in / notIn）、`expectTask`（救援任务 dispatched / signed / arrived / started，`atLeast`）、`expectSame`（公共字段）、
+      `expectOrg`（派到哪家救援公司）、`expectLast`（上一步结果行）。`tech` 写 `hu` / `chen` 或别家 App 技师的账号（`dd@1035` …），
+      跨公司用例 XP-04-010 / XP-04-011 / XP-05-013 用 1035 达达、1030 测试技师。订单按项目名在当前工单里找（同项目几张时取没取消的）。
+      状态断言不写 `hold` 就最多轮询 30 s 等它满足；写 `hold` 是「等这么久再看一次」，用来验证**不应该变**（不联动）。
+    - 模拟压短：120 km/h、10 s 上报、只跑前 2 km、上传照片；一条用例几分钟，全量约 2 小时。用例串行。
+    - 结论：步骤出错 = 阻塞（后面的断言不跑）；断言没过 = 不通过；预期带【待澄清】的 12 条照跑、断言按用例表的假设记，结论一律「待判定」；其余通过。
+      每条最后附一份 `xpeng_check` 的核对行（拆单 / 派单 / 联动），当实际结果的证据。
+    - **收尾**：每条用例无论结果，先停本系统还在跑的任务，再把建的小鹏工单整单 `xpeng_cancel`；小鹏取消不通 / 没取消干净就逐张客服 `cancelOrder`，
+      取消不掉的写进实际结果。
+    - 结果落库 `xpeng_case_run`（启动时 `CREATE TABLE IF NOT EXISTS`；后端重启会中断批次，不续跑），跑完写
+      `{photo-dir}/xpeng-runs/<runId>.json`（宿主机 `./photo/xpeng-runs/`），弹「（后台跑完）」提醒。
+      回填测试用例表：`python3 docs/fill_xpeng_results.py photo/xpeng-runs/<runId>.json`（只写实际结果 / 是否通过 / 执行人 / 执行日期；
+      待判定留「未执行」）。
+    - 预检只看本系统里用到的技师有没有在跑的任务；平台上他们挂着别的执行中单本系统看不全，签收会被拒、用例阻塞。
+    - 单测 `XpengCaseRunnerTest`（含 cases.json 合法性：步骤 / 项目 / 技师 / 停止点都认识，43 条、31 条明确）。
+    - **2026-12-07 第一次真实平台全量**（批次 XPRUN_1207_1241_480b 55 分钟 + 修了工具 bug 后重跑 13 条 XPRUN_1207_1339_c0d0，
+      共下 106 张单、全部取消干净；结果已回填用例表）：自动 43 条 通过 20 / 不通过 11 / 阻塞 1 / 待判定 11。
+      平台侧的发现：签收 / 到达联动、调度时联动一次都没发生（XP-04-001/002、XP-05-001~006，同一技师名下另一张一直「已调度」）；
+      同一工单第二张单签收被拒「技师已经有执行中的任务」（XP-04-009，需求 Q12）；变更项目接口回成功但**没有生成新订单**（XP-02 全部）；
+      已有单到达 / 完成后小鹏整单取消，没派单的那张 30 秒内没被取消（XP-09-003/004，Q17）。
+      跑出来的工具 bug（已修）：变更项目缺 `rescueTypeList`；不指定城市时在广州市中心 10 km 撒点会落到佛山、平台按非广州不拆单
+      （现在逆地理不是这个地市就重撒）。
+  - 状态回传小鹏、合并结算提交的接口还没拿到，没做。评测用例 `xp-*`（12 条，含小鹏侧 / 平台侧工具的区分：变更 vs `update_rescue_category`、整单撤单 vs `cancel_order`）。
+  - 下单 / 变更 / 取消 / 催单都在真实平台上跑过（2026-12-07，见上面首轮结果），接口都回 `[0]`，实际效果：
+    下单在广州按项目拆单生效；变更项目没有生成新订单；整单取消对未派单、已调度的单整组生效，组里有单已到达 / 已完成时没派单的那张 30 秒内没取消；
+    催单在平台上落到哪张单、怎么展示还没核对。
 - **`tech_busy`**（`TechBusy` + `VehicleTasks`）：技师在平台上被哪几单占着。**先走快路**（2026-11-30 起，接口从 `ai-control/catalog`
   的 v3 接口清单里找到）：`GET oms/queryBindVehJis/{1057}`（车 ↔ 技师，缓存 10 分钟）→ `GET oms/monitorCenter/vehTaskList/{vehId}`
   （车上当前任务，4098 = 没有），坐席令牌，热的时候工具 1.3 s。快路查不到「调度时没带车」的单；技师没绑车 / 接口失败才退回下面的扫描，

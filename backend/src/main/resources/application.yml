@@ -26,6 +26,15 @@ app:
     expiration: ${JWT_EXPIRATION_MS:2592000000}
 
 external:
+  # 小鹏报案接口（appApi/insurer/xiaopeng，测「小鹏广州多项目拆单」）：head 的 token 和 seqno / flowintime 绑定，
+  # 签名算法没拿到之前整套 head 照抄一份能用的样例，值放 .env；测试环境不校验 flowintime 新旧（2026-12-06 实测）
+  xpeng:
+    org-id: ${XPENG_ORG_ID:4098}
+    path: ${XPENG_PATH:/api/order/appApi/insurer/xiaopeng}
+    userid: ${XPENG_USERID:xp-didi}
+    seqno: ${XPENG_SEQNO:}
+    flowintime: ${XPENG_FLOWINTIME:}
+    token: ${XPENG_TOKEN:}
   # 一体化事故订单发起（openApi/claim/allotOrder）只在内网，地址单独配
   claim:
     base-url: ${CLAIM_BASE_URL:http://10.9.131.107:9096}
@@ -67,6 +76,9 @@ external:
       client-name: ${EXTERNAL_RESCUE_APP_CLIENT_NAME:HONOR(KOZ-AL00)}
       device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
       os-version: ${EXTERNAL_RESCUE_APP_OS_VERSION:10}
+      # 其他 App 技师（别的救援公司的）：账号,appUUID,deviceToken[,密码明文];… 密码不填用坐席默认密码，登录时现取公钥加密。
+      # 每位技师要有自己固定的 appUUID / deviceToken（共用会互相挤下线）。值放 .env
+      techs: ${EXTERNAL_RESCUE_APP_TECHS:}
 
 # 自然语言控制（/api/agent）：OpenAI 兼容协议的 chat.completions，值放 .env，key 不进仓库
 agent:

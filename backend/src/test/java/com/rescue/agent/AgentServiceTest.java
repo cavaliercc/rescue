@@ -245,7 +245,7 @@ class AgentServiceTest {
     void writesBeyondTheAutoLimitWaitForConfirmation() {
         int max = AgentService.MAX_AUTO_ACTIONS;
         Map<String, Object>[] replies = new Map[max + 2];
-        for (int i = 0; i <= max; i++) replies[i] = toolCallAnswer("c" + i, "w", "{}");
+        for (int i = 0; i <= max; i++) replies[i] = toolCallAnswer("c" + i, "w", "{\"caseId\":\"" + i + "\"}");
         replies[max + 1] = textAnswer("好了");
         answers(replies);
         int[] runs = {0};
@@ -264,8 +264,9 @@ class AgentServiceTest {
     @Test
     void createThreeOrdersAndDispatchThemAllRunsInOneTurn() {
         // 线上 9 次派单过期都是「建 3 单并派单」：上限原来是 3，第 4 个写操作变成没人看见的确认卡
-        answers(toolCallAnswer("c1", "create_orders", "{}"), toolCallAnswer("d1", "dispatch_order", "{}"),
-                toolCallAnswer("d2", "dispatch_order", "{}"), toolCallAnswer("d3", "dispatch_order", "{}"), textAnswer("都派好了"));
+        answers(toolCallAnswer("c1", "create_orders", "{}"), toolCallAnswer("d1", "dispatch_order", "{\"caseId\":\"1\"}"),
+                toolCallAnswer("d2", "dispatch_order", "{\"caseId\":\"2\"}"), toolCallAnswer("d3", "dispatch_order", "{\"caseId\":\"3\"}"),
+                textAnswer("都派好了"));
         int[] runs = {0};
         AgentService svc = service(8,
                 new AgentTool("create_orders", "t", RescueAgentTools.schema(Map.of()), true,
@@ -277,6 +278,39 @@ class AgentServiceTest {
 
         assertEquals(4, runs[0]);
         assertTrue(reply.actions().stream().allMatch(a -> "done".equals(a.state())), reply.actions().toString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theSameWriteCalledTwiceInOneReplyRunsOnceEvenWithAutoConfirm() {
+        // 2026-12-07：「新建一单」模型一次回复里调了两遍 xpeng_create，免确认下两遍都执行，多下了 2 张单
+        Map<String, Object> twice = toolCallAnswer("c1", "xpeng_create", "{\"city\":\"广州\",\"categories\":[\"拖车\",\"换胎\"]}");
+        Map<String, Object> second = new LinkedHashMap<>(((List<Map<String, Object>>) twice.get("tool_calls")).get(0));
+        second.put("id", "c2");
+        second.put("function", Map.of("name", "xpeng_create", "arguments", "{ \"categories\": [\"拖车\",\"换胎\"], \"city\": \"广州\" }"));
+        twice.put("tool_calls", List.of(((List<Map<String, Object>>) twice.get("tool_calls")).get(0), second));
+        answers(twice, textAnswer("已下单"));
+        int[] runs = {0};
+        AgentService svc = service(8, new AgentTool("xpeng_create", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("小鹏报案 广州市 拖车 + 换胎", "s", () -> ++runs[0])));
+
+        AgentService.Reply reply = svc.chat(ask("新建一单"), "admin", true);
+
+        assertEquals(1, runs[0], "参数一样（键顺序、空白不同）的第二次不自动执行");
+        assertEquals(List.of("done", "pending"), reply.actions().stream().map(AgentService.Action::state).toList());
+        assertTrue(reply.actions().get(1).title().startsWith("【重复】"), reply.actions().get(1).title());
+        String toolContent = String.valueOf(seen.get(1).get(4).get("content"));
+        assertTrue(toolContent.contains("duplicate_not_executed"), toolContent);
+    }
+
+    @Test
+    void differentArgumentsAreNotDuplicates() {
+        answers(toolCallAnswer("c1", "w", "{\"caseId\":\"1\"}"), toolCallAnswer("c2", "w", "{\"caseId\":\"2\"}"), textAnswer("好"));
+        int[] runs = {0};
+        AgentService svc = service(8, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
+                args -> new PendingActions.Proposal("写", "s", () -> ++runs[0])));
+        svc.chat(ask("两单"), "admin", true);
+        assertEquals(2, runs[0]);
     }
 
     @Test

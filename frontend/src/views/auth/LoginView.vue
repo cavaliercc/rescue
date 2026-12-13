@@ -8,7 +8,7 @@
             <path d="M12 8v4M10 10h4" />
           </svg>
         </div>
-        <h1 class="login-h1">救援辅助系统</h1>
+        <h1 class="login-h1">辅助管理系统</h1>
         <p class="login-p">请登录您的操作员账号</p>
       </div>
 

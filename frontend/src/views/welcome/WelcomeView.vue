@@ -1,47 +1,26 @@
 <template>
   <div class="cover">
-    <div class="cover-scan" aria-hidden="true"></div>
-    <div class="cover-grid" aria-hidden="true"></div>
-    <div class="cover-glow" aria-hidden="true"></div>
-    <div class="cover-glow cover-glow--cyan" aria-hidden="true"></div>
-    <div class="cover-glow cover-glow--red" aria-hidden="true"></div>
+    <RescueNetCanvas :avoid="() => [brandRef, formRef]" />
+    <div class="cover-veil" aria-hidden="true"></div>
 
     <div class="cover-shell">
-      <section class="cover-brand">
+      <section ref="brandRef" class="cover-brand">
         <div class="brand-badge">
           <span class="rc-pulse"></span>
           OPS COMMAND · 救援指挥台
         </div>
-        <div class="emblem">
-          <span class="emblem-ring"></span>
-          <span class="emblem-ring emblem-ring--2"></span>
-          <img class="emblem-icon" src="/didisos-logo.png" alt="didisos" />
-        </div>
-        <h1 class="title">救援辅助<br />管理系统</h1>
+        <img class="emblem-icon" src="/favicon.svg" alt="" />
+        <h1 class="title">辅助<br />管理系统</h1>
         <p class="subtitle">RESCUE ASSIST PLATFORM</p>
         <ul class="cover-feats">
           <li><span class="feat-dot"></span> 实时接收 SOS 派单与调度</li>
           <li><span class="feat-dot"></span> 技师全流程签收 · 到达 · 完成</li>
           <li><span class="feat-dot"></span> GPS 轨迹模拟与多任务监控</li>
         </ul>
-        <div class="cover-metrics">
-          <div class="cover-metric">
-            <span class="cover-metric-val rc-mono">24/7</span>
-            <span class="cover-metric-lbl">值守</span>
-          </div>
-          <div class="cover-metric">
-            <span class="cover-metric-val rc-mono">GPS</span>
-            <span class="cover-metric-lbl">轨迹上报</span>
-          </div>
-          <div class="cover-metric">
-            <span class="cover-metric-val rc-mono">SOS</span>
-            <span class="cover-metric-lbl">平台对接</span>
-          </div>
-        </div>
       </section>
 
       <section class="cover-login">
-        <form class="login-card rc-hud" @submit.prevent="onLogin">
+        <form ref="formRef" class="login-card rc-hud" @submit.prevent="onLogin">
           <div class="login-head">
             <span class="rc-eyebrow" style="color: #7dd3fc; -webkit-text-fill-color: #7dd3fc">OPERATOR ACCESS</span>
             <h2 class="login-title">操作员登录</h2>
@@ -70,7 +49,7 @@
             />
           </label>
 
-          <button class="enter-btn" type="submit" :disabled="loading">
+          <button ref="enterRef" class="enter-btn" type="submit" :disabled="loading">
             <span v-if="loading">登录中…</span>
             <template v-else>进入系统 <span class="arrow">→</span></template>
           </button>
@@ -88,6 +67,8 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { login } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
+import RescueNetCanvas from '@/components/welcome/RescueNetCanvas.vue'
+import { loginTransition } from '@/utils/loginTransition'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -95,6 +76,9 @@ const auth = useAuthStore()
 const username = ref('')
 const password = ref('')
 const loading = ref(false)
+const brandRef = ref<HTMLElement | null>(null)
+const formRef = ref<HTMLElement | null>(null)
+const enterRef = ref<HTMLElement | null>(null)
 
 async function onLogin() {
   if (!username.value || !password.value) {
@@ -105,7 +89,9 @@ async function onLogin() {
   try {
     const res = await login({ username: username.value, password: password.value })
     auth.setAuth(res.data.token, res.data.username)
-    router.push('/dashboard')
+    // 盖屏动画播放时就开始拉仪表盘代码，盖满后不用再等；失败由随后的路由跳转处理
+    void Promise.all([import('@/layouts/MainLayout.vue'), import('@/views/dashboard/DashboardView.vue')]).catch(() => {})
+    await loginTransition(enterRef.value, () => router.push('/dashboard'))
   } catch {
     // 错误信息由 axios 响应拦截器统一弹出
   } finally {
@@ -123,75 +109,18 @@ async function onLogin() {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  /* 也是没有 WebGL 时的静态背景 */
   background:
-    radial-gradient(1000px 520px at 18% 10%, rgba(37, 99, 235, 0.28) 0%, transparent 55%),
-    radial-gradient(800px 480px at 88% 20%, rgba(34, 211, 238, 0.16) 0%, transparent 50%),
-    radial-gradient(700px 420px at 70% 95%, rgba(220, 38, 38, 0.12) 0%, transparent 55%),
-    linear-gradient(165deg, #05080f 0%, #0a1220 42%, #07101c 100%);
+    radial-gradient(1100px 620px at 50% 0%, rgba(37, 99, 235, 0.16) 0%, transparent 62%),
+    linear-gradient(180deg, #0a1424 0%, #070e1a 55%, #05090f 100%);
 }
 
-.cover-scan {
-  position: absolute;
+/* 压暗左侧文字底下的路网，保证可读 */
+.cover-veil {
+  position: fixed;
   inset: 0;
   pointer-events: none;
-  background: repeating-linear-gradient(
-    0deg,
-    transparent,
-    transparent 2px,
-    rgba(34, 211, 238, 0.015) 2px,
-    rgba(34, 211, 238, 0.015) 4px
-  );
-  opacity: 0.7;
-  z-index: 0;
-}
-
-.cover-grid {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(59, 130, 246, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(59, 130, 246, 0.08) 1px, transparent 1px);
-  background-size: 48px 48px;
-  mask-image: radial-gradient(circle at 28% 42%, #000 0%, transparent 78%);
-  -webkit-mask-image: radial-gradient(circle at 28% 42%, #000 0%, transparent 78%);
-  perspective: 600px;
-  transform: perspective(600px) rotateX(58deg) translateY(-8%) scale(1.35);
-  transform-origin: center top;
-  opacity: 0.55;
-}
-
-.cover-glow {
-  position: absolute;
-  top: -14%;
-  left: 26%;
-  transform: translateX(-50%);
-  width: 620px;
-  height: 620px;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.28) 0%, transparent 70%);
-  filter: blur(12px);
-  pointer-events: none;
-  animation: glow-breathe 8s ease-in-out infinite alternate;
-}
-.cover-glow--cyan {
-  top: 8%;
-  left: 78%;
-  width: 420px;
-  height: 420px;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.2) 0%, transparent 70%);
-  animation-delay: -3s;
-}
-.cover-glow--red {
-  top: auto;
-  bottom: -18%;
-  left: 62%;
-  width: 480px;
-  height: 480px;
-  background: radial-gradient(circle, rgba(220, 38, 38, 0.16) 0%, transparent 70%);
-  animation-delay: -5s;
-}
-@keyframes glow-breathe {
-  from { opacity: 0.7; transform: translateX(-50%) scale(1); }
-  to { opacity: 1; transform: translateX(-50%) scale(1.08); }
+  background: radial-gradient(ellipse 34% 56% at 20% 50%, rgba(7, 14, 26, 0.88) 0%, rgba(7, 14, 26, 0.66) 55%, transparent 100%);
 }
 
 .cover-shell {
@@ -225,40 +154,12 @@ async function onLogin() {
   box-shadow: 0 0 24px -8px rgba(34, 211, 238, 0.55);
 }
 
-.emblem {
-  position: relative;
-  width: 108px;
-  height: 108px;
-  margin: 0 0 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.emblem-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1px solid rgba(34, 211, 238, 0.35);
-  box-shadow: 0 0 20px rgba(34, 211, 238, 0.15);
-  animation: ring-spin 12s linear infinite;
-}
-.emblem-ring--2 {
-  inset: 10px;
-  border-color: rgba(59, 130, 246, 0.3);
-  border-style: dashed;
-  animation-direction: reverse;
-  animation-duration: 18s;
-}
-@keyframes ring-spin {
-  to { transform: rotate(360deg); }
-}
 .emblem-icon {
-  position: relative;
-  z-index: 2;
-  width: 58px;
-  height: 58px;
+  display: block;
+  width: 72px;
+  height: 72px;
+  margin: 0 0 22px;
   object-fit: contain;
-  filter: drop-shadow(0 0 18px rgba(249, 115, 22, 0.55));
 }
 
 .title {
@@ -285,7 +186,6 @@ async function onLogin() {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-bottom: 28px;
 }
 .cover-feats li {
   display: flex;
@@ -303,32 +203,6 @@ async function onLogin() {
   flex: none;
 }
 
-.cover-metrics {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.cover-metric {
-  min-width: 88px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(12, 18, 32, 0.45);
-  backdrop-filter: blur(10px);
-}
-.cover-metric-val {
-  display: block;
-  font-size: 16px;
-  font-weight: 700;
-  color: #e2e8f0;
-  margin-bottom: 4px;
-}
-.cover-metric-lbl {
-  font-size: 11px;
-  color: #64748b;
-  letter-spacing: 0.08em;
-}
-
 .cover-login { display: flex; justify-content: center; }
 .login-card {
   width: 100%;
@@ -338,15 +212,14 @@ async function onLogin() {
   gap: 16px;
   padding: 36px 32px;
   border-radius: 20px;
-  background: rgba(12, 18, 32, 0.62);
+  /* 不用毛玻璃：背景每帧都在动，模糊要跟着每帧重算 */
+  background: rgba(10, 17, 30, 0.94);
   border: 1px solid rgba(34, 211, 238, 0.18);
   box-shadow:
     0 30px 80px -30px rgba(0, 0, 0, 0.85),
     0 0 0 1px rgba(255, 255, 255, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 0 48px -20px rgba(37, 99, 235, 0.45);
-  backdrop-filter: blur(18px) saturate(1.25);
-  -webkit-backdrop-filter: blur(18px) saturate(1.25);
 }
 .login-head { margin-bottom: 4px; }
 .login-title {
@@ -435,7 +308,7 @@ async function onLogin() {
   .subtitle { letter-spacing: 0.16em; }
   .brand-badge { max-width: 100%; white-space: normal; text-align: left; }
   .cover-feats { align-items: flex-start; }
-  .cover-metrics { justify-content: center; }
+  .cover-veil { background: rgba(6, 12, 22, 0.62); }
   .login-card { padding: 24px 18px; }
   .field { font-size: 16px; }
   .cover-footer {
@@ -447,8 +320,6 @@ async function onLogin() {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cover-glow,
-  .emblem-ring,
   .cover-shell { animation: none; }
 }
 </style>

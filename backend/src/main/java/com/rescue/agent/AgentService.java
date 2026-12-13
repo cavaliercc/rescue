@@ -61,6 +61,14 @@ public class AgentService {
             Map.entry("tech_busy", "检查技师占用"),
             Map.entry("batch_status", "查询批量模拟进度"),
             Map.entry("create_orders", "生成建单预览"),
+            Map.entry("xpeng_create", "生成小鹏报案预览"),
+            Map.entry("xpeng_check", "核对小鹏拆单组"),
+            Map.entry("xpeng_update", "生成小鹏变更预览"),
+            Map.entry("xpeng_cancel", "生成小鹏取消预览"),
+            Map.entry("xpeng_urge", "生成小鹏催单预览"),
+            Map.entry("xpeng_run_cases", "准备自动跑小鹏用例"),
+            Map.entry("xpeng_run_status", "查小鹏用例执行结果"),
+            Map.entry("xpeng_run_stop", "准备停止小鹏用例批次"),
             Map.entry("reorder_case", "复制原单重下预览"),
             Map.entry("update_rescue_category", "预检修改服务项目"),
             Map.entry("update_address", "解析新地址并预检"),
@@ -97,7 +105,7 @@ public class AgentService {
             当前时间：%s。一律用简体中文回答，先给结论，言简意赅。
 
             核心常识：
-            - caseId 是 13 位订单号；workId 是救援任务号；TASK_xxx 是本系统模拟任务号。
+            - caseId 是 13 位订单号；workId 是救援任务号；TASK_xxx 是本系统模拟任务号。小鹏订单另有「小鹏 workId」（小鹏工单号，如 test_20261206_101500），一张小鹏工单可能拆成几张订单。
             - caseStatus（展示以 caseStatusName 为准）：0 未派单，10 已派单，20 供应商已签收，22 供应商已调度，25 救援中，36 已完成，38 空驶，40 已取消。
             - rescueType：0 事故，1 故障。常用 rescueCategory：1 拖车，2 换胎，3 搭电，4 困境救援，8 送油，10 加小轮。
             - 坐席/客服/供应商/技师令牌由后端自动管理，用户无需提供 token。
@@ -105,6 +113,13 @@ public class AgentService {
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
             - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论，多单用 caseIds 一次查）：check_order。
             - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
+            - 小鹏多项目拆单测试（广州）：用小鹏报案接口下单 → xpeng_create（categories 列报案项目，如 拖车 + 搭电；默认广州），不要用 create_orders（滴滴渠道不会拆单）；
+              核对一组（拆单 / 派单 / 同技师签收到达联动）→ xpeng_check（小鹏 workId 或组里任一订单号）。
+              同组的单派给同一技师测联动：逐单 dispatch_order / simulate_order，不要用 simulate_orders（批量会让同一技师排队，不会并行）；
+              同一技师可以并行跑同组的单，预检不会因「技师正在跑同组另一张」拒绝；平台已联动的签收 / 到达模拟时自动跳过，跑完用 xpeng_check 看结论。
+              小鹏侧的变更 / 取消 / 催单走小鹏接口：变更项目 → xpeng_update（appendCategories 是变更后完整的附加项目，用户说「加一个搭电」要把原有附加项目也带上，先 xpeng_check 看原来有哪些）；改救援地址也是 xpeng_update，填 address、不传项目；
+              整张工单撤单 → xpeng_cancel；催单 → xpeng_urge。只取消组里某一张（客服人工取消被去掉的项目）用 cancel_order；平台侧改单张订单项目用 update_rescue_category。
+              按测试用例表自动跑（XP-01-001 这类用例编号）→ xpeng_run_cases（cases 填编号 / 前缀，不填 = 全部）；进度和结果 → xpeng_run_status；停 → xpeng_run_stop。不要自己用 xpeng_create / simulate_order 一条条拼。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。
@@ -115,6 +130,7 @@ public class AgentService {
             - 走技师 H5（线下技师，用户说「H5 / 线下技师」）：两步——h5_prepare 派线下 + 生成链接 + 发短信验证码，等用户回验证码后 h5_start 启动。
               验证码只能用户给，绝不自己编；没给就提醒用户把收到的码发过来。
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
+              别的救援公司也有 App 技师：1035 菜鸟救援的 达达（dd@1035）、黄万（diaodu@1035），1030 三盟的 测试技师（jishiceshi@1030）、ddd（dd@1030）。点名他们时 simulate_order 的 tech 直接写姓名，会自动派到他那家公司，不要另填 rescueOrgId、也不要先 dispatch_order。
             - 撤回技师（到达前，订单留救援公司）：cancel_task；收回订单（回到未派单，到达后也可）：retract_order；技师空驶结束：empty_run；整单作废取消：cancel_order。批量清理测试单（「把今天建的测试单都取消」）：cancel_orders（默认找 AI助手今天建的单，一张确认卡）。
             - 提交真实报备：submit_report（同一单报多条只调一次：scenes 列场景，或 count 条数随机挑场景，一张确认卡）；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。
@@ -212,6 +228,9 @@ public class AgentService {
         List<Step> steps = new ArrayList<>();
         List<Action> actions = new ArrayList<>();
         int autoRun = 0;
+        // 这一轮已经发起过的写操作（工具 + 参数）：模型偶尔在一次回复里把同一个写工具调两遍（2026-12-07「新建一单」
+        // 连调两次 xpeng_create，免确认下两次都执行、多下了 2 张单），重复的那次不自动执行
+        java.util.Set<String> seenWrites = new java.util.HashSet<>();
         List<Map<String, Object>> toolDefs = tools.openAiTools();
         for (int round = 0; round < maxRounds; round++) {
             progress.onStage(round == 0 ? "thinking" : "summarizing", round + 1,
@@ -229,7 +248,22 @@ public class AgentService {
             for (CallOutcome o : outcomes) {
                 AgentToolRegistry.Result r = o.result();
                 Object payload = r.payload();
-                if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
+                boolean duplicate = r.ok() && r.data() instanceof PendingActions.Proposal
+                        && !seenWrites.add(o.name() + " " + canonicalArgs(o.args()));
+                if (duplicate) {
+                    allPendingProposals = false;
+                    PendingActions.Proposal first = (PendingActions.Proposal) r.data();
+                    PendingActions.Proposal flagged = new PendingActions.Proposal("【重复】" + first.title(),
+                            "⚠ 这一轮里已经有一个一模一样的操作，这个多半是重复的，没有自动执行；确实要再来一次才点确认，否则点取消\n"
+                                    + first.summary(), first.executor());
+                    PendingActions.Pending p = pendingActions.register(owner, o.name(), flagged, o.args());
+                    actions.add(new Action(p.id(), o.name(), flagged.title(), flagged.summary(), "pending", null, null));
+                    Map<String, Object> dup = new LinkedHashMap<>();
+                    dup.put("status", "duplicate_not_executed");
+                    dup.put("note", "这一轮已经发起过一模一样的 " + o.name() + "（参数相同），这次没有执行，只留了一张标「重复」的待确认卡。"
+                            + "不要再重复调用；回复里按第一次的结果说，不要说成做了两次");
+                    payload = dup;
+                } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
                     allPendingProposals = false;
                     autoRun++;
                     PendingActions.Pending p = pendingActions.register(owner, o.name(), proposal, o.args());
@@ -282,6 +316,18 @@ public class AgentService {
     }
 
     private record CallOutcome(String callId, String name, String args, AgentToolRegistry.Result result, long tookMs) {
+    }
+
+    /** 参数 JSON 归一化（键排序、去空白），判断两次调用是不是同一个操作；解析不了就用原文 */
+    String canonicalArgs(String args) {
+        if (args == null || args.isBlank()) return "{}";
+        try {
+            Object tree = mapper.readValue(args, Object.class);
+            return mapper.copy().configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+                    .writeValueAsString(tree);
+        } catch (Exception e) {
+            return args.trim();
+        }
     }
 
     private List<CallOutcome> executeCalls(List<Map<String, Object>> calls, boolean autoConfirm, ProgressListener progress) {

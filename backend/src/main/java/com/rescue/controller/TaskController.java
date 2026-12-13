@@ -40,6 +40,7 @@ public class TaskController {
         req.setAutoTechnicianFlow(body.get("autoTechnicianFlow") instanceof Boolean b ? b : Boolean.FALSE);
         req.setUploadPhotos(body.get("uploadPhotos") instanceof Boolean up ? up : Boolean.FALSE);
         req.setStopAfter(body.get("stopAfter") instanceof String sa ? sa : null);
+        req.setLinkGroup(body.get("linkGroup") instanceof String lg && !lg.isBlank() ? lg.trim() : null);
         req.setRescueType(body.get("rescueType") instanceof Number n ? n.intValue() : null);
         req.setRescueCategoryName((String) body.get("rescueCategoryName"));
         req.setReportEnabled(body.get("reportEnabled") instanceof Boolean b ? b : Boolean.FALSE);

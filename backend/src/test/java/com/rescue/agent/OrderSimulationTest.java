@@ -533,4 +533,94 @@ class OrderSimulationTest {
         AmapService.Point to = AmapService.offset(from, 3000, 45);
         assertTrue(Math.abs(AmapService.haversine(from, to) - 3000) < 30);
     }
+
+    /** 小鹏同一工单的单：技师正在跑同组另一张时可以并行跑（测联动），不重新登录技师，任务带上工单号 */
+    @Test
+    void aSecondOrderOfTheSameXpengTicketRunsAlongsideTheFirstWithoutReLoggingIn() {
+        order(0, "3", true);
+        rescueTask(null, null);
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseFromOrgId", 4098);
+        o.put("workId", "XP1");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+        com.rescue.service.XpengLink link = mock(com.rescue.service.XpengLink.class);
+        when(link.groupOf(any())).thenReturn("XP1");
+        when(link.siblings("XP1", CASE)).thenReturn(new java.util.LinkedHashSet<>(List.of("2611290000002")));
+        sim.setXpeng(link);
+        when(tasks.activeCaseIds("101")).thenReturn(List.of("2611290000002"));
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+        assertTrue(plan.summary().contains("并行"), plan.summary());
+
+        sim.run(params("hu"));
+        verify(auth, org.mockito.Mockito.times(1)).appLogin("hu");
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("XP1", req.getValue().getLinkGroup());
+        assertEquals("tok-hu", req.getValue().getEsbToken());
+
+        // 技师手上是别的工单的单：照旧拒
+        when(tasks.activeCaseIds("101")).thenReturn(List.of("2611290000777"));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(params("hu")));
+        assertTrue(e.getMessage().contains("2611290000777"), e.getMessage());
+    }
+
+    // ── 别的救援公司的 App 技师 ──
+
+    private void otherOrgTech() {
+        if (!OrderSimulation.TECHS.contains("dd@1035")) OrderSimulation.TECHS.add("dd@1035");
+        when(auth.appLogin("dd@1035")).thenReturn(ApiResponse.ok(Map.of("token", "tok-dd",
+                "user", Map.of("acctId", 201, "realName", "达达", "acctOrg", Map.of("id", 1035, "name", "南京菜鸟救援")))));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void forgetOtherOrgTechs() {
+        OrderSimulation.TECHS.retainAll(List.of("hu", "chen"));
+    }
+
+    @Test
+    void anotherCompanysTechnicianGetsTheOrderDispatchedToHisCompany() {
+        otherOrgTech();
+        order(0, "3", true);
+        rescueTask(null, null);
+
+        OrderSimulation.Plan plan = sim.check(params("达达"));
+        assertEquals(1035, plan.rescueOrgId());
+        assertEquals("201", plan.tech().jisId());
+        assertTrue(plan.tech().app());
+        assertTrue(plan.warnings().stream().anyMatch(w -> w.contains("救援公司 1035")), plan.warnings().toString());
+
+        rescueTask(null, "W1");
+        sim.run(params("dd@1035"));
+        verify(cases).agentAssign(CASE, 1035, "operator-token");
+        ArgumentCaptor<DispatchTechnicianRequest> d = ArgumentCaptor.forClass(DispatchTechnicianRequest.class);
+        verify(cases).dispatchTechnician(eq(CASE), d.capture(), eq("operator-token"));
+        assertEquals("201", d.getValue().getRescueJsId());
+        ArgumentCaptor<com.rescue.dto.task.TaskStartRequest> req = ArgumentCaptor.forClass(com.rescue.dto.task.TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("tok-dd", req.getValue().getEsbToken());
+        assertEquals("APP", req.getValue().getChannel());
+        assertEquals("南京菜鸟救援", req.getValue().getCompanyName());
+    }
+
+    @Test
+    void aTechnicianCannotBeSentToSomeoneElsesCompany() {
+        otherOrgTech();
+        order(0, "3", true);
+        rescueTask(null, null);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> sim.check(
+                new OrderSimulation.Params(CASE, "达达", 1057, 60, 30, 5, true, true, 20)));
+        assertTrue(e.getMessage().contains("属于救援公司 1035"), e.getMessage());
+    }
+
+    @Test
+    void withoutANamedTechnicianOnlyTheDefaultCompanysPeopleArePicked() {
+        otherOrgTech();
+        order(0, "3", true);
+        rescueTask(null, null);
+        OrderSimulation.Plan plan = sim.check(params(null));
+        assertEquals(1057, plan.rescueOrgId());
+        assertTrue(List.of("101", "102").contains(plan.tech().jisId()), plan.tech().toString());
+        verify(auth, never()).appLogin("dd@1035");
+    }
 }

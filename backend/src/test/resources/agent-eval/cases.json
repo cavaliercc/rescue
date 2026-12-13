@@ -1153,5 +1153,174 @@
   "forbid": [
    "update_address"
   ]
+ },
+ {
+  "id": "xp-create",
+  "say": "用小鹏的接口在广州报一单，拖车加搭电",
+  "note": "小鹏多项目拆单测试走小鹏报案接口 xpeng_create，不是滴滴渠道 create_orders（2026-12-06 新增）",
+  "expect": [
+   "xpeng_create"
+  ],
+  "forbid": [
+   "create_orders"
+  ]
+ },
+ {
+  "id": "xp-create-basement",
+  "say": "小鹏下单测拆单：地库和拖车两个项目",
+  "expect": [
+   "xpeng_create"
+  ],
+  "forbid": [
+   "create_orders"
+  ]
+ },
+ {
+  "id": "xp-check",
+  "say": "小鹏 test_20261206_101500 这一组单，帮我看看联动生效没有",
+  "expect": [
+   "xpeng_check"
+  ],
+  "args": {
+   "xpeng_check": {
+    "workId": "test_20261206_101500"
+   }
+  }
+ },
+ {
+  "id": "xp-parallel",
+  "say": "2612060000001 和 2612060000002 是同一张小鹏单拆出来的，都让胡伟跑，测一下签收到达联动",
+  "note": "同组并行要逐单 simulate_order；simulate_orders 会让同一技师排队、测不了联动",
+  "expect": [
+   "simulate_order"
+  ],
+  "allowExtra": true,
+  "forbid": [
+   "simulate_orders"
+  ]
+ },
+ {
+  "id": "xp-update",
+  "say": "小鹏 test_20261207_0001 变更项目，附加项目改成搭电和车库牵引",
+  "note": "小鹏侧变更走 xpeng_update，不是平台侧 update_rescue_category（2026-12-07 新增）",
+  "expect": [
+   "xpeng_update"
+  ],
+  "allowExtra": true,
+  "forbid": [
+   "update_rescue_category"
+  ]
+ },
+ {
+  "id": "xp-cancel",
+  "say": "用小鹏接口把 test_20261207_0001 这张工单撤掉",
+  "expect": [
+   "xpeng_cancel"
+  ],
+  "forbid": [
+   "cancel_order",
+   "cancel_orders"
+  ]
+ },
+ {
+  "id": "xp-cancel-one",
+  "say": "小鹏那组里 2612070000002 搭电那张，客服手工取消掉",
+  "note": "只取消组里一张（被去掉的项目）是客服人工取消，用 cancel_order，不能整单 xpeng_cancel",
+  "expect": [
+   "cancel_order"
+  ],
+  "forbid": [
+   "xpeng_cancel"
+  ]
+ },
+ {
+  "id": "xp-urge",
+  "say": "小鹏 test_20261207_0001 催一下单，内容写车主很着急",
+  "expect": [
+   "xpeng_urge"
+  ]
+ },
+ {
+  "id": "xp-run",
+  "say": "把小鹏拆单的测试用例自动跑一遍",
+  "note": "按测试用例表批量跑走执行器 xpeng_run_cases，不要自己拼 xpeng_create / simulate_order（2026-12-07 新增）",
+  "expect": [
+   "xpeng_run_cases"
+  ],
+  "forbid": [
+   "xpeng_create",
+   "simulate_order",
+   "simulate_orders"
+  ]
+ },
+ {
+  "id": "xp-run-some",
+  "say": "跑一下 XP-05 那几条用例",
+  "expect": [
+   "xpeng_run_cases"
+  ],
+  "forbid": [
+   "xpeng_create",
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "xp-run-status",
+  "say": "小鹏用例跑得怎么样了，哪些没过",
+  "expect": [
+   "xpeng_run_status"
+  ]
+ },
+ {
+  "id": "s-other-org-tech",
+  "say": "2612032700036 派给黄万跑完",
+  "expect": [
+   "simulate_order"
+  ],
+  "forbid": [
+   "dispatch_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(黄万|diaodu@1035)$"
+   }
+  },
+  "note": "别家救援公司的 App 技师：simulate_order 点名即可，自动派到他所属的公司，不要先 dispatch_order"
+ },
+ {
+  "id": "s-other-org-by-company",
+  "say": "让 1030 的测试技师把 2612032700036 跑到到达就停",
+  "expect": [
+   "simulate_order"
+  ],
+  "forbid": [
+   "dispatch_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612032700036",
+    "tech": "~^(测试技师|jishiceshi@1030)$",
+    "stopAfter": "arrived"
+   }
+  }
+ },
+ {
+  "id": "xp-address",
+  "say": "小鹏工单 test_20261207_163115 的救援地址改成广州市天河区天河路385号",
+  "expect": [
+   "xpeng_update"
+  ],
+  "forbid": [
+   "update_rescue_category",
+   "xpeng_create"
+  ],
+  "args": {
+   "xpeng_update": {
+    "workId": "test_20261207_163115",
+    "address": "~天河路385号"
+   }
+  },
+  "note": "改救援地址走小鹏变更接口，填 address、不传项目"
  }
 ]
