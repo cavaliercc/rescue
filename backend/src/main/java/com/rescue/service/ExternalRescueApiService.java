@@ -26,10 +26,14 @@ public class ExternalRescueApiService {
     @Value("${external.rescue.base-url:https://sos.jsecode.com}")
     private String baseUrl;
 
-    public Map<String, Object> reportLocation(double lon, double lat, String caseId, String esbToken) {
+    /**
+     * 逐点上报订单轨迹 {@code POST rms/addRescueProcessAppPosPoints}。坐标必须是 WGS-84：平台存的时候会再转一次 GCJ-02，
+     * 直接传高德坐标在平台上偏几百米（2026-12-13 读回 2612102700010 等 8 单，最后一点偏 389~623 m，正好是多转了一次）。
+     */
+    public Map<String, Object> reportLocation(double wgsLon, double wgsLat, String caseId, String esbToken) {
         Map<String, Object> point = new HashMap<>();
-        point.put("lat", String.valueOf(lat));
-        point.put("lon", String.valueOf(lon));
+        point.put("lat", String.valueOf(wgsLat));
+        point.put("lon", String.valueOf(wgsLon));
         point.put("speed", "-1");
         point.put("ang", "-1");
         // 平台按北京时间存，容器跑在 UTC
@@ -39,7 +43,7 @@ public class ExternalRescueApiService {
         Map<String, Object> body = new HashMap<>();
         body.put("gpsList", java.util.Collections.singletonList(point));
         body.put("caseId", caseId);
-        log.info("reportLocation caseId={} lon={} lat={}", caseId, lon, lat);
+        log.info("reportLocation caseId={} wgsLon={} wgsLat={}", caseId, wgsLon, wgsLat);
         try {
             return post("/api/rms/addRescueProcessAppPosPoints", body, esbToken);
         } catch (RuntimeException e) {
