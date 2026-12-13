@@ -53,29 +53,38 @@ public class ExternalRescueApiService {
     }
 
     /**
-     * 技师 App 上报救援车辆当前位置 {@code POST rms/addRescueAppPosPoints}（swagger: addCaseAppVehCurPoint，
-     * body AppPosPoint {vehId, gpsContent: Point}）。平台按 vehId 记车辆位置，{@code oms/feign/queryRescueVehPosition/{vehId}}
-     * 查得到；只报 {@link #reportLocation} 的话车辆在平台上没有位置。坐标是手机 GPS 原始的 WGS-84。
-     * 失败只记日志，返回 null。
+     * 技师 App 上报救援车辆当前位置 {@code POST app-gw/didisosApp/uploadAppCurPosition}，坐标是手机 GPS 原始的 WGS-84。
+     * 坐席监控地图（{@code oms/monitorCenter/agent} 的 {@code appPosition}）只认这个接口：{@code rms/addRescueAppPosPoints}
+     * 也回成功，但地图不动（2026-12-13 用 879 / 胡伟 对比实测）。
+     * <p>
+     * 报文里带着技师的上班 / 在线状态（推断平台会照着改，没拿未上班的技师试过），所以只给已上班的技师报（{@link VehicleDuty}），{@code liveStatus} 照他现在的传。
+     * 平台拒绝或调用失败会抛异常。
      */
-    public Map<String, Object> reportVehPosition(String vehId, double wgsLon, double wgsLat, String esbToken) {
-        Map<String, Object> point = new java.util.LinkedHashMap<>();
-        point.put("lat", wgsLat);
-        point.put("lon", wgsLon);
-        point.put("type", "wgs84");
-        point.put("time", com.rescue.util.PlatformTime.now()
+    public Map<String, Object> reportVehPosition(VehicleDuty.Vehicle veh, double wgsLon, double wgsLat,
+                                                 String appVersion, String esbToken) {
+        if (!veh.onDuty()) throw new IllegalArgumentException("技师未上班，不能报车辆位置");
+        Map<String, Object> position = new java.util.LinkedHashMap<>();
+        position.put("lon", wgsLon);
+        position.put("lat", wgsLat);
+        position.put("angle", -1);
+        position.put("speed", -1);
+        position.put("time", com.rescue.util.PlatformTime.now()
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        point.put("ang", -1);
-        point.put("speed", -1);
+        position.put("countyCode", "");
+        position.put("type", "wgs84");
         Map<String, Object> body = new java.util.LinkedHashMap<>();
-        body.put("vehId", Integer.valueOf(vehId.trim()));
-        body.put("gpsContent", point);
-        try {
-            return post("/api/rms/addRescueAppPosPoints", body, esbToken);
-        } catch (RuntimeException e) {
-            log.warn("reportVehPosition failed vehId={} (ignored): {}", vehId, e.getMessage());
-            return null;
-        }
+        body.put("jisId", veh.jisId());
+        body.put("jisName", veh.jisName());
+        body.put("vehId", veh.vehId());
+        body.put("vehNo", veh.vehNo());
+        body.put("companyName", veh.companyName());
+        body.put("companyId", veh.companyId());
+        body.put("appVersion", StringUtils.hasText(appVersion) ? appVersion : "3.9.10");
+        body.put("liveStatus", veh.live());
+        body.put("workStatus", 1);
+        body.put("mobileType", "iPhone18,3");
+        body.put("position", position);
+        return post("/api/app-gw/didisosApp/uploadAppCurPosition", body, esbToken);
     }
 
     /**

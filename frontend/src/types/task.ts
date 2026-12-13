@@ -76,6 +76,8 @@ export interface TaskStatus {
   /** 救援过程中分步传照片：是否开启 + 当前进度（「到场照片 3/3 张已传」等） */
   uploadPhotos?: boolean
   photoMessage?: string
+  /** 车辆位置有没有报到坐席监控地图、没报的原因（如技师未上班） */
+  vehPositionNote?: string | null
   /** 自动技师流程的停止点：signed / arrived / started；空 = 走到完成 */
   stopAfter?: string | null
   /** 最近一次技师步骤失败的原因（平台原话） */

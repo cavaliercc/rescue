@@ -495,6 +495,9 @@
               照片：{{ taskStatus.photoMessage || '等待到达后上传' }}
             </div>
           </div>
+          <div v-if="taskStatus.vehPositionNote" class="text-xs text-gray-500 dark:text-gray-400 mt-2">
+            {{ taskStatus.vehPositionNote }}
+          </div>
         </el-card>
 
         <!-- 上报日志 -->

@@ -70,6 +70,8 @@ public class TaskService {
         /** 救援过程中按步骤传照片：是否开启 + 当前进度说明（只在内存里，重启后为空） */
         private boolean uploadPhotos;
         private String photoMessage;
+        /** 车辆位置有没有报到坐席监控地图、没报是为什么（只在内存里；H5 / 没有车辆的单为空） */
+        private String vehPositionNote;
         /** 自动技师流程的停止点（signed / arrived / started），空 = 走到完成 */
         private String stopAfter;
         /** 最近一次技师步骤失败的原因（平台原话），没有失败为空 */
@@ -101,7 +103,8 @@ public class TaskService {
     }
 
     public static final String CHANNEL_H5 = "H5";
-    /** 技师没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号「调度介入」代点（{@link KefuIntervene}），其余与 APP 相同 */
+    /** 技师没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号「调度介入」代点（{@link KefuIntervene}）。
+     *  客服代点没有技师手机，平台上本来就没有车辆点和轨迹：不报任何位置，只走本地进度 */
     public static final String CHANNEL_KEFU = "KEFU";
 
     private final ExternalRescueApiService externalApi;
@@ -140,6 +143,25 @@ public class TaskService {
         this.kefu = kefu;
     }
 
+    /** 查技师上没上班；没有它就不报车辆位置 */
+    private VehicleDuty vehicleDuty;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setVehicleDuty(VehicleDuty vehicleDuty) {
+        this.vehicleDuty = vehicleDuty;
+    }
+
+    /** 报车辆位置前要先查上班状态（约 1.5 秒），放后台跑，不拖慢逐点上报；单测里换成当场执行 */
+    private java.util.concurrent.Executor vehPositionPool = java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+        Thread t = new Thread(r, "veh-position");
+        t.setDaemon(true);
+        return t;
+    });
+
+    void setVehPositionPool(java.util.concurrent.Executor pool) {
+        this.vehPositionPool = pool;
+    }
+
     @Data
     private static class TaskContext {
         private RescueTask entity;
@@ -156,6 +178,9 @@ public class TaskService {
         /** 点「到达」成功时已上报的点数：完工整段轨迹按它切成「签收→到达」「到达→完成」两段（只在内存，缺了按 25% 估） */
         private volatile Integer arriveReportedCount;
         private volatile String photoMessage;
+        private volatile String vehPositionNote;
+        /** 上一次车辆位置还没报完就跳过这一拍，避免平台慢的时候越积越多 */
+        private final java.util.concurrent.atomic.AtomicBoolean vehPositionBusy = new java.util.concurrent.atomic.AtomicBoolean();
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
         private volatile String flowError;
         /** 步骤钩子（AI助手「到达时报备」这类）的执行结果，只在内存 */
@@ -693,11 +718,13 @@ public class TaskService {
                 }
                 log.info("任务 [{}] H5上报位置 [{}/{}] lon={} lat={}",
                         entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat());
+            } else if (isKefu(entity)) {
+                msg = "客服执行，不上报位置";
             } else {
                 // 路线是高德 GCJ-02；平台把逐点上报的坐标当 WGS-84、存的时候再转成 GCJ-02，不先转回去会偏几百米。车辆位置同样按 WGS-84 报
                 double[] wgs = com.rescue.util.CoordUtil.gcj02ToWgs84(lon, lat);
                 Map<String, Object> resp = externalApi.reportLocation(wgs[0], wgs[1], entity.getCaseId(), entity.getEsbToken());
-                reportVehPosition(entity, wgs[0], wgs[1]);
+                reportVehPosition(ctx, wgs[0], wgs[1]);
                 log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
                     entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
                 Object respCode = resp != null ? resp.get("code") : null;
@@ -850,9 +877,8 @@ public class TaskService {
         if (tryWithRetry("jisComplete", ctx, action)) {
             e.setCompleted(true);
             updateTaskProgressInDb(ctx);
-            // 技师 App 点完成后会把整段定位轨迹一次性传上去。App 通道和客服代点（批量模拟里没 App 账号的技师，
-            // 逐点定位本来就按 App 接口报）都补传；H5 通道走技师 H5 页面，没有这一步
-            if (!isH5(e)) uploadAppTrack(ctx);
+            // 技师 App 点完成后会把整段定位轨迹一次性传上去；H5 通道走技师 H5 页面、客服代点没有手机，都没有这一步
+            if (!isH5(e) && !isKefu(e)) uploadAppTrack(ctx);
             fireReportIfDue(ctx, "completed");
         }
     }
@@ -873,11 +899,40 @@ public class TaskService {
         }
     }
 
-    /** App 同时按 vehId 报车辆当前位置（不报的话平台查不到车在哪）；没 vehId 或不是数字就跳过 */
-    private void reportVehPosition(RescueTask entity, double wgsLon, double wgsLat) {
-        String vehId = entity.getVehId();
-        if (vehId == null || !vehId.trim().matches("\\d+")) return;
-        externalApi.reportVehPosition(vehId, wgsLon, wgsLat, entity.getEsbToken());
+    /**
+     * App 通道同时报车辆当前位置，坐席监控地图才看得到车在动。没 vehId（或不是数字）跳过。
+     * 每次都先查技师上没上班：报文带着上班状态，中途下班了还接着报很可能把人改回「接单中」。
+     */
+    private void reportVehPosition(TaskContext ctx, double wgsLon, double wgsLat) {
+        RescueTask e = ctx.getEntity();
+        String vehId = e.getVehId() == null ? "" : e.getVehId().trim();
+        if (vehicleDuty == null || !vehId.matches("\\d+") || e.getJisId() == null || e.getJisId().isBlank()) return;
+        if (!ctx.getVehPositionBusy().compareAndSet(false, true)) return;
+        try {
+            vehPositionPool.execute(() -> {
+                String note;
+                try {
+                    note = sendVehPosition(e, vehId, wgsLon, wgsLat);
+                } catch (RuntimeException ex) {
+                    note = "车辆位置没报上：" + ex.getMessage();
+                } finally {
+                    ctx.getVehPositionBusy().set(false);
+                }
+                // 只在变化时记一条，不然每个点刷一行
+                if (!note.equals(ctx.getVehPositionNote())) log.info("任务 [{}] {}", e.getTaskId(), note);
+                ctx.setVehPositionNote(note);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
+            ctx.getVehPositionBusy().set(false);
+        }
+    }
+
+    private String sendVehPosition(RescueTask e, String vehId, double wgsLon, double wgsLat) {
+        VehicleDuty.Vehicle veh = vehicleDuty.find(vehId, e.getJisId().trim());
+        if (veh == null) return "没报车辆位置：平台上车辆 " + vehId + " 没绑这位技师";
+        if (!veh.onDuty()) return "没报车辆位置：" + veh.jisName() + " 未上班，上班后自动开始报";
+        externalApi.reportVehPosition(veh, wgsLon, wgsLat, e.getAppVersion(), e.getEsbToken());
+        return "车辆位置已上报（" + veh.vehNo() + "）";
     }
 
     record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}
@@ -1321,6 +1376,7 @@ public class TaskService {
         s.setCompleted(Boolean.TRUE.equals(entity.getCompleted()));
         s.setUploadPhotos(Boolean.TRUE.equals(entity.getUploadPhotos()));
         s.setPhotoMessage(ctx.getPhotoMessage());
+        s.setVehPositionNote(ctx.getVehPositionNote());
         s.setStopAfter(entity.getStopAfter());
         s.setFlowError(ctx.getFlowError());
         s.setStageNote(ctx.getStageNote());

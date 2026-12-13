@@ -46,7 +46,7 @@ fileFromClient=Android, aiCheckPoints=""` — field names from the platform OMS 
 shown on the platform as `fileFromClient=iOS(即拍即传)`). Then, like the App, `GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}`
 (skipped for 确认书 `3`; fileId parsed from the upload response). If the App upload is rejected/throws it **falls back to the H5 upload** below.
 **Whole-track upload after completion (since 2026-12-04)**: after a successful jisComplete on an App-channel task
-(App and KEFU — batch runs use KEFU for technicians without an App account, token empty → operator token; not H5), `TaskService.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
+(not H5, and not KEFU: 客服执行 has no technician phone, so no positions at all), `TaskService.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
 `POST oms/addRescueAppPosPoints` (JSON, technician token) like the real App does right after 完成: `caseId, taskId`(workId)`,
 kilomiles`(haversine over the reported route, km, 2 dp)`, posPointsSignToArrive, posPointsArriveToFinish`; each point
 `{lat, lon, type:"unknow", time, ang:-1, speed:-1}` in WGS-84 with Beijing time (report logs are server-local/UTC). The split is the
@@ -130,10 +130,28 @@ These are passed as custom headers and forwarded by the backend to the external 
   - App orders run on 12-07 and 12-10 (8 checked): 签收→到达 matches the upload exactly, but 到达→完成 has **one** point (the last per-point report)
     instead of the 19–25 uploaded. 2612042700022/023 (12-04, before `3bf8ea7` switched the per-point `time` from UTC to Beijing) have all of them.
     Likely the last per-point report now falls inside 到达→完成 and replaces the uploaded segment; not confirmed.
-  - KEFU orders (2612042700006/007/025/027): no track points at all.
-  - `GET oms/feign/queryRescueVehPosition/{vehId}`: 没有满足条件的数据 for 879/873/1187/872, three days after the last report.
-    The reports themselves returned `retCode=1`; query during a run before concluding anything.
+    Re-run on 2612132700005 / 2612132700007: coordinates now match (0 m off), 到达→完成 still shows one point. Adding `vehId` to the
+    per-point and whole-track bodies (007) changed nothing.
+- **KEFU (客服执行) orders have no track or vehicle points, and that is correct** — nobody is driving with the App. `TaskService` sends no
+  positions for them; the run only advances locally (log message 客服执行，不上报位置).
+- To read positions back: `GET rms/searchLiveRescueGpsFeign?caseId=` (latest per-case point) and `POST oms/monitorCenter/agent`
+  (`vehList[].appPosition`, the operator's map). `GET oms/feign/queryRescueVehPosition/{vehId}` answers 没有满足条件的数据 even while the real
+  phone is updating the map — do not use it.
 
-### Vehicle current position (App / KEFU)
+### Vehicle current position (App only)
 
-Each tick, besides `POST rms/addRescueProcessAppPosPoints` (per-case `gpsList`, `time` in Beijing time), non-H5 tasks with a numeric `vehId` also post the technician App's vehicle current point `POST rms/addRescueAppPosPoints` (swagger `addCaseAppVehCurPoint`, body `AppPosPoint {vehId, gpsContent: {lat, lon, type:"wgs84", time, ang:-1, speed:-1}}`), coordinates converted GCJ-02 → WGS-84 (`ExternalRescueApiService.reportVehPosition`). Without it the platform has no position for the vehicle: `GET oms/feign/queryRescueVehPosition/{vehId}` returned 没有满足条件的数据 for 879/873 after full simulations (2026-12-04). Failures are only logged.
+Besides the per-case point, each tick of an App-channel task with a numeric `vehId` posts the vehicle's position like the technician App:
+`POST app-gw/didisosApp/uploadAppCurPosition` (technician token): `jisId, jisName, vehId, vehNo, companyName, companyId` (the technician's rescue
+company, not the order's source)`, appVersion, liveStatus, workStatus, mobileType, position {lon, lat, angle:-1, speed:-1, time, countyCode:"", type:"wgs84"}`.
+Compared on 2026-12-13 with 胡伟 / 879: this moved the vehicle on the operator's map within 10 s; `rms/addRescueAppPosPoints`
+(used 12-04 – 12-13) also answers `retCode=1` but the map never moves.
+
+- **The body also carries the technician's duty state** (`workStatus` / `liveStatus`). Reporting for someone off duty would presumably turn them into 接单中 (inferred from the fields, not tried on purpose) and the platform could
+  send them real orders. So `VehicleDuty` reads the state before **every** report (3 s cache per company) and off-duty technicians are skipped;
+  the order still runs. Get the technician on duty in the App first.
+- State: `GET oms/monitorCenter/jis/jisInfo/{jisId}` → `companyId`, then `POST oms/monitorCenter/agent {agentCompanyId, supplierCompanyId}` → `vehList[]`
+  `jisOnDuty` (未上班 / 上班中 / 接单中), `jisLiveStatus` (1 only for 接单中). Only `supplierCompanyId` filters; other filters return all 7,500 vehicles.
+  We send `workStatus=1` and `liveStatus` = the current `jisLiveStatus`. Verified for 接单中 (1/1); 上班中 (1/0) is inferred, not tested.
+- Runs on its own threads (a tick is skipped while the previous one is in flight). The result or the reason for skipping is `vehPositionNote`
+  in the task status, shown on the task cards; in memory only.
+- A real phone logged in as the same technician keeps reporting every ~100 s, so the vehicle jumps between the two places.

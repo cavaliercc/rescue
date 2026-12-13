@@ -36,7 +36,7 @@ public class RescueAgentTools {
     private static final List<String> TASK_FIELDS = List.of(
             "taskId", "caseId", "state", "channel", "progress", "reportedCount", "totalPoints", "remainingTime",
             "lastReportTime", "lastReportSuccess", "lastReportMsg", "autoTechnicianFlow",
-            "signed", "arrived", "started", "completed", "uploadPhotos", "photoMessage",
+            "signed", "arrived", "started", "completed", "uploadPhotos", "photoMessage", "vehPositionNote",
             "reportEnabled", "reportMessage", "reportDone", "reportReply", "reportPlatformResult");
 
     private final ExternalOrderController orders;

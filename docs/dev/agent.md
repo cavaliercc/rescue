@@ -92,7 +92,7 @@
   系统提示词要求「跑 N 公里」一律用它，不要改用 `randomDestKm` / `update_address`。建单时的「里程 N 公里」是 `create_orders.mileageKm`（默认 5）。
 - **上报间隔 `intervalSeconds`**（三个模拟工具都有，5~120）：默认 **10 秒**（原来 30）；前端 单任务 / H5 模拟 / 多订单发起 页也默认 10 秒（H5 页把本地存的旧默认 30 换成 10，别的值保留）。
   路线按「车速 × 间隔」取点，60 km/h 时每 167 m 一个点：同一条路时长不变、点数是原来的 3 倍，平台上的轨迹更顺，
-  每点的 `rms/addRescueProcessAppPosPoints` + 按 vehId 的车辆位置上报也多 3 倍。
+  每点的 `rms/addRescueProcessAppPosPoints` + App 通道的车辆位置上报（技师上班时才报）也多 3 倍。客服通道不报任何位置。
 - **`resume_order`**（`OrderResume` + `TaskService.latestFlow` / `continueFlow`）：停在中途（停止点或某个 jis* 失败）的单接着走。
   **不新建任务**，而是让这单最近一次的模拟任务原地复活：同一个 taskId、日志接着记、`stop_after` 换成新的（默认走到完成）、
   状态改回 running 后走 `restoreTask` 重新调度——剩下的点照常上报，步骤照常按 25/50/100% 和照片闸门触发；
