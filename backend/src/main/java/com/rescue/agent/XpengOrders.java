@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 报案接口 {@code POST /api/order/appApi/insurer/xiaopeng}，报文 {@code {head:{cmd,seqno,flowintime,userid,token}, body}}。
  * head 的 token 和 seqno / flowintime 绑定（2026-12-06 实测：换 seqno 回「无效的key！」，原样用样例的 head 能过、测试环境不看时间），
  * 签名算法没拿到之前整套 head 走配置（{@code external.xpeng.*}）。<b>这个接口 retCode=1 是失败</b>（「无效的key！」），
- * 和 SOS 平台 1 = 成功相反；成功码还没见过，所以下单后一律按 workId 回查（{@code queryCaseIdListByKey}）看平台生成了几张单。
+ * 和 SOS 平台 1 = 成功相反；成功回 0（2026-12-07 起实测），但回 0 不等于真的生效（变更项目回 0 却没生成新订单），
+ * 所以下单后一律按 workId 回查（{@code queryCaseIdListByKey}）看平台生成了几张单。
  * 订单详情里的 {@code workId} 就是小鹏工单号（2612032700003 实测），按它查得到同组全部订单。
  */
 @Slf4j
@@ -239,7 +240,7 @@ public class XpengOrders {
 
     /**
      * 小鹏接口明确的失败码（2026-12-06 / 12-07 实测）：1 无效的key、3 订单不存在、99 参数校验（「[workId] 不能为空！」）。
-     * 成功码还没见过，所以除这几个外都按「已提交」处理，结果另靠回查平台订单确认。
+     * 四个 cmd 成功都回 0；除这几个失败码外都按「已提交」处理，结果另靠回查平台订单确认。
      */
     static final java.util.Set<String> FAIL_CODES = java.util.Set.of("1", "3", "99");
 
