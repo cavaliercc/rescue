@@ -252,7 +252,7 @@ public class OrderCreation {
                 throw new IllegalStateException("原订单 " + id + " 没有目的地，新项目「"
                         + OrderMock.CATEGORIES.get(category) + "」需要目的地但未配置高德 key（AMAP_SERVICE_KEY）");
             }
-            AmapService.Destination d = amap.pickDestination(new AmapService.Point(rescueLon, rescueLat), 10);
+            AmapService.Destination d = amap.pickDestination(new AmapService.Point(rescueLon, rescueLat), 5);
             destAddress = d.address();
             destCounty = d.adcode();
             destLon = d.point().lon();

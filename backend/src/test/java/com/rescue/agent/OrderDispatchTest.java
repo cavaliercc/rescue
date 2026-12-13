@@ -161,4 +161,39 @@ class OrderDispatchTest {
         assertThrows(IllegalStateException.class, () -> dispatch.plan(CASE, "1057", null), "已经派给它了又没说技师");
         verify(cases, never()).agentAssign(anyString(), anyInt(), anyString());
     }
+
+    private void orderOf(String caseId, int status, Integer toOrg) {
+        Map<String, Object> o = new HashMap<>();
+        o.put("caseId", caseId);
+        o.put("caseStatus", status);
+        o.put("caseStatusName", status == 0 ? "未派单" : "已派单，等待救援");
+        o.put("rescueCategory", "1");
+        o.put("rescueCategoryName", "拖车");
+        if (toOrg != null) {
+            o.put("caseToOrgId", toOrg);
+            o.put("caseToOrgName", "x");
+        }
+        when(orders.queryOrder(caseId)).thenReturn(ApiResponse.ok(o));
+    }
+
+    @Test
+    void severalOrdersGoOnOneCardSkippingThoseThatCannotBeDispatchedAndOneFailureDoesNotStopTheRest() {
+        orderOf("2612020000001", 0, null);
+        orderOf("2612020000002", 10, 1057); // 已派给 1057、又没说技师：预检拒 → 跳过
+        orderOf("2612020000003", 0, null);
+        OrderDispatch.Batch batch = dispatch.planMany(List.of("2612020000001", "2612020000002", "2612020000003"), "1057", null);
+        assertEquals("批量派单 2 单", batch.title());
+        assertTrue(batch.summary().contains("1. 2612020000001（未派单，拖车）：派给"), batch.summary());
+        assertTrue(batch.summary().contains("跳过 1 单") && batch.summary().contains("- 2612020000002："), batch.summary());
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("[-1] 供应商系统对接派单失败"))
+                .when(cases).agentAssign(eq("2612020000001"), anyInt(), anyString());
+        Map<String, Object> out = dispatch.runMany(batch);
+        verify(cases).agentAssign("2612020000003", 1057, "op");
+        assertEquals(1, out.get("ok"));
+        assertTrue(String.valueOf(out.get("done")).contains("1. 2612020000001：失败"), String.valueOf(out.get("done")));
+
+        assertThrows(IllegalArgumentException.class, () -> dispatch.planMany(java.util.Collections.nCopies(11, CASE), "1057", null));
+        assertThrows(IllegalStateException.class, () -> dispatch.planMany(List.of("2612020000002"), "1057", null), "一单都派不了");
+    }
 }

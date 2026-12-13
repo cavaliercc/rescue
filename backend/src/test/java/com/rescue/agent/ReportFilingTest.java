@@ -165,4 +165,61 @@ class ReportFilingTest {
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> filing.run(plan));
         assertTrue(e.getMessage().contains("订单已改派"));
     }
+
+    @Test
+    void severalNamedScenesGoOnOneCardAndAreSubmittedInOrder() {
+        ReportFiling.Batch batch = filing.planMany(scene(null), List.of("客户等不及", "架小轮", "预约救援"), 0);
+        assertEquals(List.of("客户等不及", "架小轮", "预约救援"), batch.plans().stream().map(p -> p.scene().sceneName()).toList());
+        assertEquals("报备 " + CASE + "：3 条", batch.title());
+        assertTrue(batch.summary().contains("3. 时效 / 预约救援（预约时间）：预约时间 "), batch.summary());
+        assertTrue(!batch.summary().contains("重复"), batch.summary());
+
+        when(reports.submitWithRecord(any())).thenReturn(new ProblemReportRecordService.SubmitResult("已提交", null));
+        Map<String, Object> out = filing.runMany(batch);
+        ArgumentCaptor<ProblemReportRecordService.Submission> sub = ArgumentCaptor.forClass(ProblemReportRecordService.Submission.class);
+        verify(reports, org.mockito.Mockito.times(3)).submitWithRecord(sub.capture());
+        assertEquals(List.of("客户等不及", "架小轮", "预约救援"),
+                sub.getAllValues().stream().map(ProblemReportRecordService.Submission::getSceneName).toList());
+        assertEquals(3, out.get("ok"));
+        assertTrue(String.valueOf(out.get("done")).contains("已完成 3 / 3 条"));
+    }
+
+    @Test
+    void aCountAloneDrawsRandomScenesThatCanBeReportedCyclingWhenThereAreTooFew() {
+        ReportFiling.Batch batch = filing.planMany(scene(null), List.of(), 7);
+        assertEquals(7, batch.plans().size());
+        List<String> names = batch.plans().stream().map(p -> p.scene().sceneName()).toList();
+        assertTrue(!names.contains("空壳场景"), "没有客户分支的场景不挑");
+        assertEquals(5, names.subList(0, 5).stream().distinct().count(), "一轮用完才重复：" + names);
+        assertTrue(batch.summary().contains("有场景重复"), batch.summary());
+
+        ReportFiling.Batch cancels = filing.planMany(new ReportFiling.Params(CASE, null, "订单", null, null, null, null, null), List.of(), 2);
+        assertTrue(cancels.plans().stream().allMatch(p -> p.scene().categoryName().startsWith("订单")), "按分类过滤");
+    }
+
+    @Test
+    void oneFailureDoesNotStopTheRestButAllFailingIsAnError() {
+        ReportFiling.Batch batch = filing.planMany(scene(null), List.of("客户等不及", "架小轮"), 0);
+        when(reports.submitWithRecord(any())).thenReturn(
+                new ProblemReportRecordService.SubmitResult("失败 [-1] 重复报备", null),
+                new ProblemReportRecordService.SubmitResult("已提交", null));
+        Map<String, Object> out = filing.runMany(batch);
+        assertEquals(1, out.get("ok"));
+        assertEquals(1, out.get("failed"));
+        assertTrue(String.valueOf(out.get("done")).contains("1. 客户等不及：失败 失败 [-1] 重复报备"), String.valueOf(out.get("done")));
+
+        when(reports.submitWithRecord(any())).thenReturn(new ProblemReportRecordService.SubmitResult("失败 [-1] 订单已改派", null));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> filing.runMany(batch));
+        assertTrue(e.getMessage().contains("2 条全部失败"), e.getMessage());
+    }
+
+    @Test
+    void aBatchIsCheckedLikeASingleReport() {
+        assertThrows(IllegalArgumentException.class, () -> filing.planMany(scene(null), List.of(), 11));
+        assertThrows(IllegalArgumentException.class, () -> filing.planMany(scene(null), List.of("不存在的场景"), 0));
+        org.mockito.Mockito.clearInvocations(reports);
+        order(1030);
+        assertThrows(IllegalStateException.class, () -> filing.planMany(scene(null), List.of(), 2));
+        verify(reports, never()).catalog(1069, 1);
+    }
 }

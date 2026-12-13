@@ -1310,7 +1310,7 @@ const sim = reactive({
   companyName: String(taskCfg.companyName ?? ''),
   estArrDur: Number(taskCfg.estArrDur ?? 20),
   speed: 60,
-  interval: 30,
+  interval: 10,
   randomDestKm: 5,
   gapMs: 1000,
   autoTechnicianFlow: true,

@@ -139,6 +139,11 @@ public class TaskService {
         private ReportLog lastLog;
         /** 最近一次分步传照片的后台任务；没传完之前不触发下一个技师动作 */
         private volatile Future<?> photoJob;
+        /** 第 1 步照片（到达前）/ 第 4 步起的照片（完成前）是否已发起上传，避免每一拍重复传 */
+        private volatile boolean arrivePhotosQueued;
+        private volatile boolean finishPhotosQueued;
+        /** 点「到达」成功时已上报的点数：完工整段轨迹按它切成「签收→到达」「到达→完成」两段（只在内存，缺了按 25% 估） */
+        private volatile Integer arriveReportedCount;
         private volatile String photoMessage;
         /** 最近一次技师步骤（jis*）重试后仍失败的原因，成功一步就清空；只在内存 */
         private volatile String flowError;
@@ -654,6 +659,7 @@ public class TaskService {
                         entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat());
             } else {
                 Map<String, Object> resp = externalApi.reportLocation(lon, lat, entity.getCaseId(), entity.getEsbToken());
+                reportVehPosition(entity, lon, lat);
                 log.info("任务 [{}] 上报位置 [{}/{}] lon={} lat={} resp={}",
                     entity.getTaskId(), idx + 1, ctx.getPoints().size(), point.getLon(), point.getLat(), resp);
                 Object respCode = resp != null ? resp.get("code") : null;
@@ -733,7 +739,6 @@ public class TaskService {
         if (tryWithRetry("jisSign", ctx, action)) {
             e.setSigned(true);
             updateTaskProgressInDb(ctx);
-            startStepPhotos(ctx, 1, 1, "签收照片");
             fireReportIfDue(ctx, "signed");
         }
     }
@@ -749,6 +754,7 @@ public class TaskService {
                 : techStep(ctx, "jisArrive", () -> externalApi.technicianArrive(e.getCaseId(), buildAutoActionRequest(ctx), e.getEsbToken()));
         if (tryWithRetry("jisArrive", ctx, action)) {
             e.setArrived(true);
+            ctx.setArriveReportedCount(e.getCurrentPointIndex());
             updateTaskProgressInDb(ctx);
             startStepPhotos(ctx, 2, 2, "到场照片");
             fireReportIfDue(ctx, "arrived");
@@ -767,7 +773,7 @@ public class TaskService {
         if (tryWithRetry("jisStart", ctx, action)) {
             e.setStarted(true);
             updateTaskProgressInDb(ctx);
-            startStepPhotos(ctx, 3, Integer.MAX_VALUE, "施救照片");
+            startStepPhotos(ctx, 3, 3, "施救照片");
             fireReportIfDue(ctx, "started");
         }
     }
@@ -784,8 +790,83 @@ public class TaskService {
         if (tryWithRetry("jisComplete", ctx, action)) {
             e.setCompleted(true);
             updateTaskProgressInDb(ctx);
+            // 技师 App 点完成后会把整段定位轨迹一次性传上去。App 通道和客服代点（批量模拟里没 App 账号的技师，
+            // 逐点定位本来就按 App 接口报）都补传；H5 通道走技师 H5 页面，没有这一步
+            if (!isH5(e)) uploadAppTrack(ctx);
             fireReportIfDue(ctx, "completed");
         }
+    }
+
+    /** 完工整段轨迹：已上报的点按到达切两段，转 WGS-84、时间转北京时间，里程按轨迹累加；失败只记日志 */
+    private void uploadAppTrack(TaskContext ctx) {
+        RescueTask e = ctx.getEntity();
+        try {
+            int total = ctx.getPoints().size();
+            int arrive = ctx.getArriveReportedCount() != null ? ctx.getArriveReportedCount()
+                    : (int) Math.ceil(0.25 * total - 1e-9);
+            AppTrack t = buildAppTrack(ctx.getLogs(), arrive, java.time.ZoneId.systemDefault());
+            externalApi.uploadAppTrack(e.getCaseId(), e.getWorkId(), t.kilomiles(), t.signToArrive(), t.arriveToFinish(), e.getEsbToken());
+            log.info("[auto] 完工轨迹已上传 caseId={} {} km，签收→到达 {} 点，到达→完成 {} 点",
+                    e.getCaseId(), t.kilomiles(), t.signToArrive().size(), t.arriveToFinish().size());
+        } catch (RuntimeException ex) {
+            log.warn("[auto] 完工轨迹上传失败 caseId={}（不影响订单）: {}", e.getCaseId(), ex.getMessage());
+        }
+    }
+
+    /** App 同时按 vehId 报车辆当前位置（不报的话平台查不到车在哪）；没 vehId 或不是数字就跳过 */
+    private void reportVehPosition(RescueTask entity, double gcjLon, double gcjLat) {
+        String vehId = entity.getVehId();
+        if (vehId == null || !vehId.trim().matches("\\d+")) return;
+        double[] w = com.rescue.util.CoordUtil.gcj02ToWgs84(gcjLon, gcjLat);
+        externalApi.reportVehPosition(vehId, w[0], w[1], entity.getEsbToken());
+    }
+
+    record AppTrack(List<Map<String, Object>> signToArrive, List<Map<String, Object>> arriveToFinish, double kilomiles) {}
+
+    /**
+     * 把上报记录转成 App 轨迹：seq ≤ arriveCount 归「签收→到达」，其余归「到达→完成」；同一 seq 只留最后一次（重启续跑会重报）。
+     * 记录里的坐标是高德 GCJ-02，转成 WGS-84（与真机一致）；时间是服务器本地时区（容器 UTC），转成北京时间。
+     */
+    static AppTrack buildAppTrack(List<ReportLog> logs, int arriveCount, java.time.ZoneId logZone) {
+        java.util.TreeMap<Integer, ReportLog> bySeq = new java.util.TreeMap<>();
+        if (logs != null) for (ReportLog l : logs) bySeq.put(l.getSeq(), l);
+        List<Map<String, Object>> a = new ArrayList<>(), b = new ArrayList<>();
+        double km = 0;
+        double[] prev = null;
+        for (ReportLog l : bySeq.values()) {
+            double[] w;
+            try {
+                w = com.rescue.util.CoordUtil.gcj02ToWgs84(Double.parseDouble(l.getLon()), Double.parseDouble(l.getLat()));
+            } catch (RuntimeException ex) {
+                continue;
+            }
+            if (prev != null) km += haversineKm(prev, w);
+            prev = w;
+            String time = l.getTimestamp();
+            try {
+                time = LocalDateTime.parse(l.getTimestamp(), FMT).atZone(logZone)
+                        .withZoneSameInstant(com.rescue.util.PlatformTime.ZONE).toLocalDateTime().format(FMT);
+            } catch (RuntimeException ignored) {
+                // 解析不了就原样
+            }
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("lat", w[1]);
+            p.put("lon", w[0]);
+            p.put("type", "unknow");
+            p.put("time", time);
+            p.put("ang", -1.0);
+            p.put("speed", -1.0);
+            (l.getSeq() <= arriveCount ? a : b).add(p);
+        }
+        return new AppTrack(a, b, Math.round(km * 100) / 100.0);
+    }
+
+    private static double haversineKm(double[] p, double[] q) {
+        double r = 6371.0088;
+        double dLat = Math.toRadians(q[1] - p[1]), dLon = Math.toRadians(q[0] - p[0]);
+        double h = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(p[1])) * Math.cos(Math.toRadians(q[1])) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * r * Math.asin(Math.sqrt(h));
     }
 
     /** 当前采样点的 [lon, lat]（double）；没有点时回退 [0,0] */
@@ -825,8 +906,10 @@ public class TaskService {
     private static final long END_WAIT_LIMIT_MS = 15 * 60 * 1000L;
 
     /**
-     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，
-     * 与技师 App 一致：到达后拍完第 2 步才能「开始」，开始后拍完第 3…N 步才能「救援完成」。
+     * 按进度推进技师动作。开了传照片时，上一步的照片没传完就先不点下一步，与技师 App（H5 app-signed.vue）一致：
+     * 拍完第 1 步（到达里程照 / 到达现场照…）才能「到达」，到达后拍完第 2 步才能「开始」，
+     * 开始后拍第 3 步（上板 / 施救），第 4 步起（目的地里程照 / 到达终点照 / 卸车 / 确认书…）拍完才能「救援完成」。
+     * 所以第 1 步在到达点（25%）传、传完再点到达；第 4 步起在路线终点传、传完再点完成——照片的位置和时间都对得上。
      */
     private void advanceTechnicianFlow(TaskContext ctx, double progress) {
         RescueTask entity = ctx.getEntity();
@@ -834,6 +917,11 @@ public class TaskService {
         if (!photosIdle(ctx)) return;
         int limit = stepIndex(entity.getStopAfter());
         if (limit >= 2 && progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
+            if (!ctx.isArrivePhotosQueued()) {
+                ctx.setArrivePhotosQueued(true);
+                startStepPhotos(ctx, 1, 1, "到达照片");
+                if (!photosIdle(ctx)) return;
+            }
             triggerArrive(ctx);
             if (!photosIdle(ctx)) return;
         }
@@ -842,6 +930,11 @@ public class TaskService {
             if (!photosIdle(ctx)) return;
         }
         if (limit >= 4 && progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
+            if (!ctx.isFinishPhotosQueued()) {
+                ctx.setFinishPhotosQueued(true);
+                startStepPhotos(ctx, 4, Integer.MAX_VALUE, "完工照片");
+                if (!photosIdle(ctx)) return;
+            }
             triggerComplete(ctx);
         }
     }
@@ -904,13 +997,15 @@ public class TaskService {
 
     private void startStepPhotos(TaskContext ctx, int minStep, int maxStep, String label) {
         RescueTask entity = ctx.getEntity();
-        // App / H5 都走同一套分步上传（caseFile/uploadImageAndDrawWatermark + from-where didisosJisH5，
-        // 上传用坐席 token）；需要开了开关且拿到了救援任务号(workId)
+        // App 通道走技师 App 的 caseFile/appUploadSingleImage（失败兜底 H5），H5 通道走 uploadImageAndDrawWatermark
+        // + from-where didisosJisH5；需要开了开关且拿到了救援任务号(workId)
         if (!Boolean.TRUE.equals(entity.getUploadPhotos()) || entity.getWorkId() == null) return;
         ctx.setPhotoMessage(label + "准备上传");
         ctx.setPhotoJob(caseFileService.uploadStepPhotosAsync(
                 new CaseFileService.StepUpload(entity.getCaseId(), entity.getWorkId(), entity.getEsbToken(),
-                        entity.getJisName(), minStep, maxStep, label, isH5(entity) ? entity.getH5Id() : null),
+                        entity.getJisName(), minStep, maxStep, label, isH5(entity) ? entity.getH5Id() : null,
+                        // 只有技师 App 通道带 operId 走 App 上传；客服代点（技师没 App 账号）仍按 H5 传
+                        isH5(entity) || isKefu(entity) ? null : entity.getJisId()),
                 () -> currentSpot(ctx),
                 ctx::setPhotoMessage));
     }

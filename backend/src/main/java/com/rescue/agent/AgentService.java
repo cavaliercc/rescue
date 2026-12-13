@@ -52,6 +52,7 @@ public class AgentService {
             Map.entry("find_orders_by_key", "按外部单号反查"),
             Map.entry("list_orders", "查询订单列表"),
             Map.entry("task_status", "查询模拟任务状态"),
+            Map.entry("check_order", "核对订单（状态 / GPS / 照片）"),
             Map.entry("task_logs", "查询 GPS 上报日志"),
             Map.entry("list_customers", "查询客户名录"),
             Map.entry("list_platform_report_scenes", "查询平台报备场景"),
@@ -69,6 +70,8 @@ public class AgentService {
             Map.entry("simulate_order", "规划路线并预检模拟"),
             Map.entry("simulate_orders", "预检批量模拟"),
             Map.entry("resume_order", "预检续跑任务"),
+            Map.entry("h5_prepare", "预检 H5 准备"),
+            Map.entry("h5_start", "规划路线并预检 H5 模拟"),
             Map.entry("dispatch_order", "预检派单调度"),
             Map.entry("cancel_task", "预检撤回技师"),
             Map.entry("empty_run", "预检技师空驶"),
@@ -100,17 +103,20 @@ public class AgentService {
             - 坐席/客服/供应商/技师令牌由后端自动管理，用户无需提供 token。
 
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
-            - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history。
+            - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论，多单用 caseIds 一次查）：check_order。
             - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
             - 按原单复制重下（补加附加服务项目）：reorder_case（先提醒用 submit_report 报备）；平台开放按钮时可 add_rescue_case 追加救援。
             - 修改服务项目（签收中 0/10/20 或技师未签收 22，无需退回）：update_rescue_category。
             - 修改救援地点（0/10/20/22）或拖车目的地：update_address（直接传中文地址，自动高德解析）。
             - 调度端/客服提前到达：arrive_order（人保系订单会自动先传一张现场照再到达，确认卡上会写）。
             - 转预约/改预约时间（故障单且渠道支持）：update_book_time；不支持时提示下单携带或 submit_report 报备转预约。
-            - 只派单/改派/调度不跑模拟：dispatch_order；跑一单完整模拟：simulate_order（可带 stopAfter 停止点、reportScene 过程中报备）；两单及以上批量：simulate_orders；停在中途续跑：resume_order。
+            - 只派单/改派/调度不跑模拟：dispatch_order（多单派给同一家一次调用：caseIds，一张确认卡）；跑一单完整模拟：simulate_order（可带 stopAfter 停止点、reportScene 过程中报备）；两单及以上批量：simulate_orders；停在中途续跑：resume_order。
+            - 模拟时说「跑 N 公里 / 只跑 N 公里 / 路线短点」：simulate_order / simulate_orders / h5_start 传 maxRouteKm=N（有无目的地都管用，不改平台目的地），不要改用 randomDestKm 或 update_address；建单时说的「里程 N 公里」是 create_orders 的 mileageKm。
+            - 走技师 H5（线下技师，用户说「H5 / 线下技师」）：两步——h5_prepare 派线下 + 生成链接 + 发短信验证码，等用户回验证码后 h5_start 启动。
+              验证码只能用户给，绝不自己编；没给就提醒用户把收到的码发过来。
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
             - 撤回技师（到达前，订单留救援公司）：cancel_task；收回订单（回到未派单，到达后也可）：retract_order；技师空驶结束：empty_run；整单作废取消：cancel_order。批量清理测试单（「把今天建的测试单都取消」）：cancel_orders（默认找 AI助手今天建的单，一张确认卡）。
-            - 提交真实报备：submit_report；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
+            - 提交真实报备：submit_report（同一单报多条只调一次：scenes 列场景，或 count 条数随机挑场景，一张确认卡）；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。
               用户说「走核算 / 结算这单 / 核算全流程」默认用它；只想把审核提交上去、不在乎角色时才用 audit_order。
               订单还在模拟或核算记录还没生成时它会在后台等着、就绪自动执行：用户说「建单、跑单、跑完结算」就 simulate_order 之后直接调 settle_order，不要让用户自己等。

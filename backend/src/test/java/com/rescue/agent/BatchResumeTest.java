@@ -83,6 +83,7 @@ class BatchResumeTest {
         params.put("uploadPhotos", true);
         params.put("stopAfter", null);
         params.put("settleStopAt", null);
+        params.put("maxRouteKm", 0.0);
         Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("id", "BATCH_x");
         m.put("owner", "admin");

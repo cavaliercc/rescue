@@ -357,6 +357,57 @@ class OrderSimulationTest {
         assertEquals(plan.route().points().size(), r.totalPoints());
     }
 
+    private static OrderSimulation.Params maxKm(double km) {
+        return new OrderSimulation.Params(CASE, "hu", null, 60, 30, 5, true, true, 20, null, km);
+    }
+
+    @Test
+    void maxRouteKmCutsAnOrderWithADestinationAndTheRunUsesTheCutRoute() {
+        order(0, "1", true);
+        when(orders.queryRescueTaskListByCaseId(CASE))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+        int fullPoints = sim.previewRoute(new AmapService.Point("118.7", "32.0"), new AmapService.Point("118.8", "32.0"),
+                "修理厂", 5, 0, 60, 30).points().size();
+
+        OrderSimulation.Plan plan = sim.plan(maxKm(3));
+
+        assertTrue(plan.route().truncated());
+        assertEquals(3.0, plan.route().km());
+        assertTrue(plan.summary().contains("驾车 3.0 km（全程 9.4 km，只跑前 3.0 km"), plan.summary());
+        assertTrue(plan.route().points().size() < fullPoints / 2, plan.route().points().size() + " vs " + fullPoints);
+        verify(amap, never()).pickDestination(any(), anyDouble());
+
+        OrderSimulation.Result r = sim.run(maxKm(3), plan.route());
+        assertEquals(plan.route().points().size(), r.totalPoints());
+        assertEquals(3.0, r.routeKm());
+    }
+
+    @Test
+    void maxRouteKmIsTheRandomDestinationTargetWhenTheOrderHasNone() {
+        order(0, "3", false);
+        rescueTask(null, null);
+        when(amap.pickDestination(any(), anyDouble())).thenReturn(new AmapService.Destination(
+                new AmapService.Point("118.800000", "32.000000"), 9.4, "随机路口", "320100"));
+
+        OrderSimulation.Plan plan = sim.plan(maxKm(2));
+
+        verify(amap).pickDestination(any(), eq(2.0));
+        assertEquals(2.0, plan.route().km(), "高德给的路线比 2 km 长也截到 2 km");
+    }
+
+    @Test
+    void withoutMaxRouteKmTheWholeRouteRuns() {
+        order(0, "1", true);
+        rescueTask(null, null);
+
+        OrderSimulation.Plan plan = sim.plan(params("hu"));
+
+        assertFalse(plan.route().truncated());
+        assertTrue(plan.summary().contains("驾车 9.4 km，"), plan.summary());
+    }
+
     @Test
     void aRouteFarShorterThanTheTargetIsFlaggedOnTheCard() {
         order(0, "3", false);

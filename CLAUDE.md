@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~210; most cover com.rescue.agent and TaskService)
+mvn test                              # Run all tests (~240; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -39,14 +39,17 @@ The frontend has no test runner or linter configured; `npm run build` (vue-tsc) 
 ### Environment
 - Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`); login JWTs last `JWT_EXPIRATION_MS` (default 30 days — it was 24 h and the 自然语言控制 page kept bouncing people back to `/welcome` with a 401)
 - Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
-- Frontend reads `VITE_API_BASE_URL` from `frontend/.env` (defaults to `http://localhost:8080`)
-- PostgreSQL database: `rescue` on port 5432
+- Frontend reads `VITE_API_BASE_URL` from `frontend/.env`; it is left **empty** on purpose, so `/api` stays same-origin (nginx reverse proxy in Docker, Vite `server.proxy` → `localhost:8080` in dev). `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` (JS API) and `VITE_AMAP_SERVICE_KEY` (REST, a different key type) live there too
+- AI助手 needs `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` (plus `AGENT_*` defaults) — passed through `docker-compose.yml` from the repo-root `.env`
+- Platform accounts (`EXTERNAL_RESCUE_LOGIN_NAME` / `_PASSWORD` for the operator, plus `_SUPPLIER_*`, `_CS_*` 客服, `_ADMIN_*`, `_COST_ACCOUNTS`), `CLAIM_BASE_URL` (intranet claim API) and `AMAP_SERVICE_KEY` (backend route planning, same key as `VITE_AMAP_SERVICE_KEY`) are also env-driven — the full list is the `backend.environment` block of `docker-compose.yml` / `application.yml`
+- Uploaded / auto-generated photos live in `./photo` (mounted to `/app/photo` in Docker)
+- PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin` (README's `admin123` / table DDL are from the original template and are otherwise out of date)
 
 ## Architecture
 
 ### Backend Layer Structure
 ```
-entity/      → MyBatis-Plus entities (RescueCase, RescueTask, User) with @TableName/@TableId (Lombok @Data)
+entity/      → MyBatis-Plus entities (RescueCase, RescueTask, User, Report{Category,Scene,Record}) with @TableName/@TableId (Lombok @Data)
 mapper/      → BaseMapper extensions; no XML needed for basic CRUD
 service/     → Business logic; TaskService runs many concurrent tasks, persisted to the rescue_task table
 dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
@@ -54,10 +57,13 @@ dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
 config/      → SecurityConfig, CorsConfig, MyBatisPlusConfig, RestTemplateConfig, TaskSchedulerConfig
 security/    → JwtUtil (JJWT, create/validate) + JwtAuthFilter (OncePerRequestFilter)
 util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password)
-controller/  → REST endpoints (see API Routes below)
+controller/  → REST endpoints (see API Routes below); ExternalCaller auto-fills the cached operator token for SOS proxies
+agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
+              one class per tool family (Order*/Batch*/Report*/Vehicle*), PendingActions (Proposal → confirm),
+              TechBusy (technician occupancy), JdbcActionLog (操作记录)
 ```
 
-**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. Note that `api/http.ts` does **not** attach the Bearer token by itself (the Auth Flow section below is aspirational); `api/agent.ts` adds it per request.
+**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. `api/http.ts` does **not** attach the Bearer token; `api/agent.ts` adds it per request.
 
 ### Frontend Layer Structure
 ```
@@ -66,10 +72,11 @@ src/stores/  → Pinia stores (auth.ts manages token + user state)
 src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welcome`; see Router note)
 src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
 src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
+              agent/AgentChatView.vue (/agent AI助手, 自然语言控制);
               dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
               task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
               order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue;
+              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue (/supplier-account);
               vehicle/SupplierVehicleView.vue (/vehicle-supplier), vehicle/PlatformVehicleView.vue (/vehicle-platform);
               report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
               report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
@@ -85,7 +92,7 @@ src/utils/   → amap.ts (AMap JS API loader, geocode/regeo/district/driving-rou
 **Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route — `LoginView.vue` still exists but is unrouted, so the axios 401 redirect to `/login` falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
-The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, unwraps `ApiResponse.data`, shows Element Plus error messages on failure, and redirects to `/login` on 401.
+`http.ts` has only a response interceptor: it rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`), adds no token, and does no 401 redirect.
 
 ### API Routes
 
@@ -126,6 +133,13 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 | GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
+| GET / POST | `/api/agent/actions` `/actions/{id}/confirm` `/actions/{id}/cancel` | **JWT** | 待确认操作（`Proposal`）列表、确认执行、取消 |
+| GET / POST | `/api/agent/batches/{id}` `/batches/{id}/stop` | **JWT** | 批量模拟进度、中止 |
+
+### Repo root clutter
+- `fix_*.js` / `patch_*.js` at the root are old one-off string-replace patch scripts (some hard-code `/root/.openclaw/workspace-coding/...`); they are already applied — never run them.
+- `design-system/rescue-console/MASTER.md` holds the UI design tokens / rules for the console pages.
+- Most other root files (xlsx, png, `h5/`, `ai-control/`, `Downloads/`) are the user's untracked material — leave them alone and `git add` by path only.
 
 ### 详细文档（`docs/dev/`）
 
@@ -136,6 +150,7 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | `docs/dev/external-api.md` | SOS 平台对接：`ExternalRetCode`、`realRescueCategory`、自动传照片 / 救援中分步上传、自动登录 / App 登录、手动令牌、**订单状态码表**、双令牌 |
 | `docs/dev/task-simulation.md` | `TaskService`（GPS 模拟、持久化与重启恢复、自动技师流程、APP / H5 / KEFU 通道）+ H5 模拟 |
 | `docs/dev/agent.md` | AI助手（自然语言控制）：配置、确认 / 免确认、全部工具（模拟 / 批量 / 续跑 / 派单 / 撤回 / 空驶 / 收回 / 取消 / 报备 / 审核 / 核算链 / 值班 / 异常 / 订单运营）、技师占用、流式进度、实测记录 |
+| `docs/dev/agent-smoke-test.md` | AI助手真实平台冒烟测试：发版后照着走的步骤（4 张测试单覆盖批量派单、多条报备、跑完核对、H5、续跑、批量取消） |
 | `docs/dev/orders.md` | 多订单发起（批量建单 + 批量模拟 + 轮转技师）、一体化事故订单、多任务预派单 |
 | `docs/dev/report.md` | 模拟报备规则引擎、同步到平台（`problemReport/record/add`）、报备用例批量、新增报备、平台报备配置 |
 | `docs/dev/vehicle.md` | 供应商车辆管理（`/api/oms/vehicle/manage/*` 代理、multipart 写接口） |
@@ -156,10 +171,10 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow
-1. `POST /api/auth/login` → returns JWT token
-2. Token stored in `localStorage` and Pinia `authStore`
-3. All subsequent requests attach token via axios request interceptor
-4. 401 response → `authStore.logout()` + redirect to `/login`
+1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT
+2. Token stored in `localStorage.token` and the Pinia `authStore`; the router guard only checks that it exists
+3. Only `api/agent.ts` sends it (`Authorization: Bearer …`); every other API module calls open routes without it
+4. A 401 from `/api/agent/**` throws `AgentAuthError` → `AgentChatView` runs `auth.logout()` + `router.push('/welcome')`
 
 ## Skill & Workflow Reference
 
@@ -184,9 +199,3 @@ The axios interceptor in `http.ts` attaches `Bearer` token from `localStorage`, 
 | 文档创建与编辑 | `lark-doc` |
 | 日历事件管理 | `lark-calendar` |
 | 其他飞书能力（审批、任务、表格等） | `lark-approval` / `lark-task` / `lark-sheets` |
-
-### 合规 & 安全
-| 场景 | 优先使用的 Skill |
-|------|----------------|
-| 医疗数据隐私（PHI/HIPAA） | `hipaa-compliance` |
-| DeFi / 链上金融安全 | `defi-amm-security` |

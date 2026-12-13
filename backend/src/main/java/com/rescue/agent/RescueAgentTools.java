@@ -56,6 +56,7 @@ public class RescueAgentTools {
     private final OrderDispatch dispatch;
     private final OrderOperations operations;
     private final OrderAudit audit;
+    private final OrderCheck check;
     private final OrderDuty duty;
     private final OrderRespond respond;
     private final ObjectMapper mapper;
@@ -97,6 +98,7 @@ public class RescueAgentTools {
         this.dispatch = dispatch;
         this.operations = operations;
         this.audit = audit;
+        this.check = new OrderCheck(orders, taskService, audit);
         this.duty = duty;
         this.respond = respond;
         this.mapper = mapper;
@@ -120,6 +122,14 @@ public class RescueAgentTools {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setBatchCancel(OrderBatchCancel batchCancel) {
         this.batchCancel = batchCancel;
+    }
+
+    /** H5 通道模拟；单测里可以不设（不设就不注册 h5_prepare / h5_start） */
+    private OrderH5 h5;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setH5(OrderH5 h5) {
+        this.h5 = h5;
     }
 
     public List<AgentTool> all() {
@@ -203,6 +213,24 @@ public class RescueAgentTools {
                     return out;
                 }));
 
+        list.add(new AgentTool("check_order",
+                "跑完自动核对（只读）：一次查完平台订单状态、本系统这单最近一次模拟（走到哪一步、GPS 点数和上报失败次数、技师流程报错）、"
+                        + "平台案件附件（有效照片张数、缺哪些必拍照片），给出 verdict（正常 / 有问题 / 还在跑）和 problems 清单。"
+                        + "按设定停在中途的不算问题。用户说「检查 / 核对一下这单」「跑得对不对」「照片传齐没」时用它，不要自己拼 query_order + task_status。"
+                        + "多单（如刚批量模拟的那批）一次调用：caseIds 列出全部单号，返回汇总 + 每单结论和问题。",
+                schema(Map.of(
+                        "caseId", str("订单号或外部单号（一单时用）"),
+                        "caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                                "description", "多单一起核对时的全部单号，最多 " + OrderCheck.MAX_BATCH + " 单"))), false,
+                args -> {
+                    List<String> ids = new ArrayList<>();
+                    for (String raw : stringList(args.get("caseIds"))) ids.add(resolveCaseId(raw));
+                    if (args.get("caseId") != null) ids.add(0, requireCaseId(args, "caseId"));
+                    ids = ids.stream().distinct().toList();
+                    if (ids.size() > 1) return check.checkMany(ids);
+                    return check.check(ids.isEmpty() ? requireCaseId(args, "caseId") : ids.get(0));
+                }));
+
         list.add(new AgentTool("task_logs",
                 "查某个模拟任务的 GPS 位置上报历史（分页，最新在前）。",
                 schema(Map.of(
@@ -253,10 +281,11 @@ public class RescueAgentTools {
         simProps.put("tech", str("技师：hu=胡伟、chen=陈123456（有 App 账号）；也可以写救援公司 1057 里别的技师姓名（如 技师王、岳京礼、张林林），"
                 + "他们没有 App 账号，签收 / 到达 / 开始 / 完成由客服账号代点。不填自动挑空闲的（先胡伟 / 陈，都被占就换别人）。订单已调度给某位技师时只能用他"));
         simProps.put("speedKmh", number("车速 km/h，默认 60（10~120）"));
-        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 30（5~120）"));
+        simProps.put("intervalSeconds", integer("GPS 上报间隔秒，默认 10（5~120）"));
         simProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         simProps.put("uploadPhotos", bool("救援过程中是否分步上传照片（需自动技师流程），默认 true"));
-        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5"));
+        simProps.put("randomDestKm", number("订单没有目的地（搭电/换胎等）时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
+        simProps.put("maxRouteKm", number("只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"));
         simProps.put("rescueOrgId", integer("订单未派单时派给哪家救援机构，默认 1057"));
         simProps.put("reportScene", str("跑的过程中自动报备：平台报备场景名或关键词（如「客户等不及」），不报就别传"));
         simProps.put("reportAt", enumOf("走到哪一步时报备，默认 arrived 到达", "signed", "arrived", "started", "completed"));
@@ -277,12 +306,13 @@ public class RescueAgentTools {
                             strArg(args, "tech", null),
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
                             clamp(numArg(args, "speedKmh", 60), 10, 120),
-                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
                             20,
-                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)),
+                            maxRouteKm(args));
                     // 技师占用要扫订单，和路线规划同时跑
                     java.util.concurrent.CompletableFuture<Void> scan = first.autoTechnicianFlow() && !first.dispatchOnly()
                             ? techBusy.prefetch(14) : java.util.concurrent.CompletableFuture.completedFuture(null);
@@ -358,17 +388,72 @@ public class RescueAgentTools {
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> resume.run(plan));
                 }));
 
+        if (h5 != null) {
+            list.add(new AgentTool("h5_prepare",
+                    "H5 模拟第一步（写操作，需用户确认）：让技师走「技师 H5 页面」那条路（线下技师，不是 App）。没派单先派给救援机构 → "
+                            + "改派成线下技师（executeFlag=3）→ 生成技师 H5 链接 → 给技师手机发短信验证码。签收要真实验证码，"
+                            + "所以发完码要等用户把收到的码告诉你，再调 h5_start。30 分钟内再调一次只重发验证码。"
+                            + "用户说「走 H5 / 用 H5 跑 / H5 模拟 / 线下技师」时用它，不要用 simulate_order。",
+                    schema(Map.of(
+                            "caseId", str("订单号或外部单号"),
+                            "phone", str("技师手机号（收验证码的），默认 18912979138"),
+                            "jisName", str("线下技师姓名，默认「H5测试技师」"),
+                            "rescueOrgId", integer("未派单时派给哪家救援机构，默认 1057")), "caseId"), true,
+                    args -> {
+                        OrderH5.PreparePlan plan = h5.planPrepare(requireCaseId(args, "caseId"), strArg(args, "phone", null),
+                                strArg(args, "jisName", null),
+                                args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> h5.runPrepare(plan));
+                    }));
+            list.add(new AgentTool("h5_start",
+                    "H5 模拟第二步（写操作，需用户确认）：用户把 h5_prepare 发出的短信验证码告诉你后调用。规划路线（没目的地就随机终点）→ "
+                            + "以 H5 通道启动模拟：校验验证码 → 签收 → GPS 上报 → 到达 / 开始 / 完成自动走，照片按 H5 清单分步传。"
+                            + "验证码错了 / 过期会报错并停掉任务，让用户 h5_prepare 重发。H5 任务不支持续跑（resume_order）。",
+                    schema(Map.of(
+                            "caseId", str("订单号或外部单号"),
+                            "verifyCode", str("用户收到的短信验证码（4~8 位数字）"),
+                            "speedKmh", integer("车速 km/h，默认 60（10~120）"),
+                            "intervalSeconds", integer("GPS 上报间隔秒，默认 10（5~120）"),
+                            "randomDestKm", number("订单没有目的地时随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"),
+                            "maxRouteKm", number("只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"),
+                            "uploadPhotos", bool("是否按 H5 清单分步传照片，默认 true"),
+                            "stopAfter", enumOf("走到哪一步就停，默认 completed 走完", "signed", "arrived", "started", "completed")),
+                            "caseId", "verifyCode"), true,
+                    args -> {
+                        OrderH5.StartPlan plan = h5.planStart(requireCaseId(args, "caseId"), strArg(args, "verifyCode", null),
+                                (int) clamp(intArg(args, "speedKmh", 60), 10, 120),
+                                (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
+                                clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
+                                maxRouteKm(args),
+                                boolArg(args, "uploadPhotos", true),
+                                OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> h5.runStart(plan));
+                    }));
+        }
+
         list.add(new AgentTool("dispatch_order",
                 "派单 / 改派给救援公司、调度给技师（写操作，需用户确认），不跑模拟：平台的「人工派单」+「供应商人工调度」。"
                         + "已派给别家（如平台自动派的）可以改派；技师按这家公司在线且绑了车的技师姓名匹配（不限本系统的胡伟 / 陈），车辆一起带上。"
-                        + "只说派单不说技师就只派单。已调度的单再给一位技师就是换技师（先撤回再调度，技师到达前才行）。",
+                        + "只说派单不说技师就只派单。已调度的单再给一位技师就是换技师（先撤回再调度，技师到达前才行）。"
+                        + "多单派给同一家公司（如刚建的几单）一次调用、一张确认卡：caseIds 列出全部单号，不要逐单分多次调用。",
                 schema(Map.of(
-                        "caseId", str("订单号或外部单号"),
+                        "caseId", str("订单号或外部单号（一单时用）"),
+                        "caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                                "description", "多单一起派时的全部单号，最多 " + OrderDispatch.MAX_BATCH + " 单"),
                         "company", str("救援公司编号或名称（如 1057、鑫驰）；不传：未派单的派给本系统默认公司，已派单的保持原公司"),
-                        "technician", str("技师姓名（如 胡伟、技师王），不传就只派单")), "caseId"), true,
+                        "technician", str("技师姓名（如 胡伟、技师王），不传就只派单"))), true,
                 args -> {
-                    OrderDispatch.Plan plan = dispatch.plan(requireCaseId(args, "caseId"), strArg(args, "company", null),
-                            strArg(args, "technician", null));
+                    List<String> ids = new ArrayList<>();
+                    for (String raw : stringList(args.get("caseIds"))) ids.add(resolveCaseId(raw));
+                    if (args.get("caseId") != null) ids.add(0, requireCaseId(args, "caseId"));
+                    ids = ids.stream().distinct().toList();
+                    String company = strArg(args, "company", null);
+                    String technician = strArg(args, "technician", null);
+                    if (ids.size() > 1) {
+                        OrderDispatch.Batch batch = dispatch.planMany(ids, company, technician);
+                        return new PendingActions.Proposal(batch.title(), batch.summary(), () -> dispatch.runMany(batch));
+                    }
+                    OrderDispatch.Plan plan = dispatch.plan(ids.isEmpty() ? requireCaseId(args, "caseId") : ids.get(0), company, technician);
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> dispatch.run(plan));
                 }));
 
@@ -506,10 +591,11 @@ public class RescueAgentTools {
                 "description", "用哪几位技师：hu 胡伟、chen 陈（App 账号），也可以写 1057 别的技师姓名（技师王 / 岳京礼 / 张林林…，"
                         + "步骤由客服账号代点）。不填 = 1057 所有绑了车、本系统手上没任务的技师一起分（hu / chen 之外的由客服代点）"));
         batchProps.put("speedKmh", number("GPS 模拟车速 km/h，默认 60"));
-        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 30"));
+        batchProps.put("intervalSeconds", integer("上报间隔秒，默认 10（5~120）"));
         batchProps.put("autoTechnicianFlow", bool("是否自动走 签收→到达→开始→完成，默认 true"));
         batchProps.put("uploadPhotos", bool("救援过程中是否分步上传照片，默认 true"));
-        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5"));
+        batchProps.put("randomDestKm", number("没有目的地的单随机终点的驾车里程 km，默认 5；用户指定公里数用 maxRouteKm"));
+        batchProps.put("maxRouteKm", number("每单" + "只跑前 N km（用户说「跑 3 公里 / 只跑 N 公里 / 路线短一点」时填）：有目的地的单轨迹在 N km 处截断、技师流程压在这段里走完，平台上的目的地不改；没目的地的单直接按 N km 找随机终点。不填 = 跑全程"));
         batchProps.put("rescueOrgId", integer("未派单的单派给哪家救援机构，默认 1057"));
         batchProps.put("stopAfter", enumOf("每单走到哪一步就停，取值同 simulate_order；停在中途时每位技师只能分到一单",
                 "dispatched", "signed", "arrived", "started", "completed"));
@@ -528,13 +614,14 @@ public class RescueAgentTools {
                     BatchSimulation.Params params = new BatchSimulation.Params(ids, techs,
                             args.get("rescueOrgId") == null ? null : intArg(args, "rescueOrgId", 1057),
                             clamp(numArg(args, "speedKmh", 60), 10, 120),
-                            (int) clamp(intArg(args, "intervalSeconds", 30), 5, 120),
+                            (int) clamp(intArg(args, "intervalSeconds", 10), 5, 120),
                             clamp(numArg(args, "randomDestKm", 5), 0.5, 50),
                             boolArg(args, "autoTechnicianFlow", true),
                             boolArg(args, "uploadPhotos", true),
                             OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)),
                             boolArg(args, "settle", false) || args.get("settleStopAt") != null
-                                    ? OrderSettlement.normalizeStop(strArg(args, "settleStopAt", null)) : null);
+                                    ? OrderSettlement.normalizeStop(strArg(args, "settleStopAt", null)) : null,
+                            maxRouteKm(args));
                     BatchSimulation.Plan plan = batches.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(),
                             () -> batches.start(plan, AgentController.currentUser()));
@@ -590,28 +677,43 @@ public class RescueAgentTools {
         Map<String, Object> reportProps = new LinkedHashMap<>();
         reportProps.put("caseId", str("订单号或外部单号"));
         reportProps.put("scene", str("报备场景：平台场景全名或关键词（如「客户等不及」「架小轮」）；匹配到多个会返回候选"));
-        reportProps.put("category", str("分类名（可选，场景重名时用来区分，如「订单取消」）"));
+        reportProps.put("scenes", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "一次报多条时的多个场景（全名或关键词），每个至少报一次；只报一条用 scene"));
+        reportProps.put("count", integer("报几条，1~" + ReportFiling.MAX_BATCH + "；没给场景时从这单适用的场景里随机挑这么多条"
+                + "（场景不够时轮流重复），给了 scenes 时比它多才轮流补"));
+        reportProps.put("category", str("分类名（可选，场景重名时用来区分，如「订单取消」；随机挑时只在这个分类里挑）"));
         reportProps.put("remark", str("报备内容 / 描述（文本说明、补贴类用），不传就自动写一句"));
         reportProps.put("bookTime", str("预约时间类场景的时间，格式 yyyy-MM-dd HH:mm；不传随机 1~24 小时后"));
         reportProps.put("amount", number("补贴类场景的金额（元），不传随机 50~300"));
         reportProps.put("mile", number("补贴类场景的预估里程 km，不传随机"));
         reportProps.put("subType", str("补贴子类型编号或名称（如「路桥费承担」），不传随机"));
         list.add(new AgentTool("submit_report",
-                "给订单提交一条真实的问题报备到平台（写操作，需用户确认）。场景按订单来源客户 + 服务类型取平台配置，"
+                "给订单提交真实的问题报备到平台（写操作，需用户确认）。场景按订单来源客户 + 服务类型取平台配置，"
                         + "录入值按场景的录入类型（文本说明 / 预约时间 / 补贴 / 无录入）定；没给的值随机，全部写在确认说明里。"
-                        + "订单必须已派给救援公司 1057（报备账号所属）。",
-                schema(reportProps, "caseId", "scene"), true,
+                        + "订单必须已派给救援公司 1057（报备账号所属）。"
+                        + "一条：给 scene。多条（同一单）一次调用、一张确认卡：scenes 列多个场景，或给 count 条数让它随机挑场景"
+                        + "（「随机报 3 条」）；不要为多条报备分多次调用。",
+                schema(reportProps, "caseId"), true,
                 args -> {
-                    ReportFiling.Plan plan = reportFiling.plan(new ReportFiling.Params(
+                    List<String> names = new ArrayList<>(stringList(args.get("scenes")));
+                    String one = strArg(args, "scene", null);
+                    if (one != null && !names.contains(one)) names.add(0, one);
+                    int count = intArg(args, "count", 0);
+                    ReportFiling.Params params = new ReportFiling.Params(
                             requireCaseId(args, "caseId"),
-                            strArg(args, "scene", null),
+                            names.size() == 1 ? names.get(0) : null,
                             strArg(args, "category", null),
                             strArg(args, "remark", null),
                             strArg(args, "bookTime", null),
                             args.get("amount") == null ? null : numArg(args, "amount", 0),
                             args.get("mile") == null ? null : numArg(args, "mile", 0),
-                            strArg(args, "subType", null)));
-                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> reportFiling.run(plan));
+                            strArg(args, "subType", null));
+                    if (names.size() == 1 && count <= 1 || names.isEmpty() && count <= 0) {
+                        ReportFiling.Plan plan = reportFiling.plan(params);
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> reportFiling.run(plan));
+                    }
+                    ReportFiling.Batch batch = reportFiling.planMany(params, names, count);
+                    return new PendingActions.Proposal(batch.title(), batch.summary(), () -> reportFiling.runMany(batch));
                 }));
 
         Map<String, Object> createProps = new LinkedHashMap<>();
@@ -622,7 +724,7 @@ public class RescueAgentTools {
         createProps.put("rescueType", integer("0 事故，1 故障，默认 1"));
         createProps.put("caseFromOrgId", integer("订单来源机构（客户）编号，不说就用默认来源"));
         createProps.put("withDestination", bool("是否带目的地；不传按项目决定（拖车/吊车/牵引类带，搭电/换胎等不带）"));
-        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 15"));
+        createProps.put("mileageKm", number("带目的地时救援点到目的地的驾车里程 km，默认 5（模拟时就跑这一段）"));
         createProps.put("spreadKm", number("救援地址在地市中心多少 km 内随机，默认 10"));
         createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
         createProps.put("bookRescueTime", str("可选：预约救援时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss（必须晚于当前时间，下单时携带）"));
@@ -642,7 +744,7 @@ public class RescueAgentTools {
                             category,
                             args.get("caseFromOrgId") == null ? null : intArg(args, "caseFromOrgId", 0),
                             args.get("withDestination") == null ? null : boolArg(args, "withDestination", true),
-                            clamp(numArg(args, "mileageKm", 15), 1, 100),
+                            clamp(numArg(args, "mileageKm", 5), 1, 100),
                             clamp(numArg(args, "spreadKm", 10), 1, 30),
                             strArg(args, "malfunctionDesc", null),
                             strArg(args, "bookRescueTime", null),
@@ -1074,6 +1176,12 @@ public class RescueAgentTools {
 
     static double clamp(double v, double min, double max) {
         return Math.max(min, Math.min(max, v));
+    }
+
+    /** 模拟只跑前 N km：不填 / ≤ 0 = 全程（0），否则夹在 0.5~100 */
+    static double maxRouteKm(Map<String, Object> args) {
+        double v = numArg(args, "maxRouteKm", 0);
+        return v <= 0 ? 0 : clamp(v, 0.5, 100);
     }
 
     /** controller 的 ApiResponse 拆壳：非 200 抛异常，消息就是平台/后端给的中文原因 */

@@ -20,7 +20,7 @@
 - **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
+  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
   `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
@@ -74,6 +74,14 @@
   不传 / `completed` 走完全程。存在 `rescue_task.stop_after`（`TaskService.init` 启动时 `ALTER TABLE … ADD COLUMN IF NOT EXISTS`，
   老库不用手工迁移；`/api/task/start` 也收 `stopAfter`），重启恢复照样生效。⚠️ 停在中途后**技师在平台上一直挂着这单**
   （一人同时只能一个执行中任务），所以批量带中途停止点时每位技师只能分一单；之后用 `resume_order` 续跑。
+- **只跑前 N 公里 `maxRouteKm`**（`simulate_order` / `simulate_orders` / `h5_start` 参数，0.5~100，不传 = 全程）：
+  有目的地的单在 `previewRoute` 里先 `AmapService.truncate` 把高德路线截到前 N km 再重采样，技师流程（签收 0% / 到达 25% / 开始 50% / 完成走完）
+  按点数比例压在这段里走完，完工轨迹里程按实际上报点算；**平台上的目的地不改**，确认卡写「驾车 3.0 km（全程 16.0 km，只跑前 3.0 km，轨迹停在半路…）」。
+  没目的地的单直接拿 N 当随机终点里程（覆盖 `randomDestKm`），路线比 N 长也照样截。批量存进 `agent_batch` 快照，老快照没有这个键按 0。
+  系统提示词要求「跑 N 公里」一律用它，不要改用 `randomDestKm` / `update_address`。建单时的「里程 N 公里」是 `create_orders.mileageKm`（默认 5）。
+- **上报间隔 `intervalSeconds`**（三个模拟工具都有，5~120）：默认 **10 秒**（原来 30）；前端 单任务 / H5 模拟 / 多订单发起 页也默认 10 秒（H5 页把本地存的旧默认 30 换成 10，别的值保留）。
+  路线按「车速 × 间隔」取点，60 km/h 时每 167 m 一个点：同一条路时长不变、点数是原来的 3 倍，平台上的轨迹更顺，
+  每点的 `rms/addRescueProcessAppPosPoints` + 按 vehId 的车辆位置上报也多 3 倍。
 - **`resume_order`**（`OrderResume` + `TaskService.latestFlow` / `continueFlow`）：停在中途（停止点或某个 jis* 失败）的单接着走。
   **不新建任务**，而是让这单最近一次的模拟任务原地复活：同一个 taskId、日志接着记、`stop_after` 换成新的（默认走到完成）、
   状态改回 running 后走 `restoreTask` 重新调度——剩下的点照常上报，步骤照常按 25/50/100% 和照片闸门触发；
@@ -84,6 +92,22 @@
   **已实跑验证**（2026-11-30，临时后端 + grok-4.7 + 真实平台，全程经对话 + 确认接口）：建单 2611302700008（南京搭电）→
   「派给胡伟，执行到已到达」（自动匹配车 879，4.5 km / 10 点）→ 签收、到达、到场照 3/3 后在第 4 点收尾，**平台 25 救援中** →
   「接着跑完」→ 同一任务从第 5 点接着报，开始 + 施救照 5/5 + 完成，平台 36 已完成。
+- **`h5_prepare` / `h5_start`**（`OrderH5`，2026-12-05 起）：让技师走「技师 H5 页面」（线下技师，不是 App），即 `/task-h5` 页面那条路的
+  服务端版，通道契约见 `task-simulation.md`「H5 模拟」。签收要**真实短信验证码**，所以拆两张确认卡，中间等用户把收到的码发回来：
+  - `h5_prepare`（caseId，可选 `phone` 默认 18912979138、`jisName` 默认「H5测试技师」、`rescueOrgId` 默认 1057）：按需派单 →
+    `offlineDispatch` 首调 / 改调成线下技师（`executeFlag=3`，已调度的单带原 `taskId` 改调）→ `genH5Link` 拿 h5Id →
+    取救援任务号（传照片用，取不到就不传照片）→ `sendVerifyCode` 拿 sno。h5Id / workId / sno 存在**内存**会话里（按 caseId，30 分钟，
+    重启即丢）；30 分钟内同一手机号再调只重发验证码。
+  - `h5_start`（caseId + `verifyCode` 4~8 位数字，可选 `speedKmh` / `intervalSeconds` / `randomDestKm` / `maxRouteKm` / `uploadPhotos` / `stopAfter`，
+    默认值与上下限同 `simulate_order`）：规划路线 → `TaskService` 走 `CHANNEL_H5` 启动（启动时 校验验证码 → 绑设备号 → jisSign），
+    之后到达 / 开始 / 完成按 25/50/100% 自动走，照片按 H5 清单分步传。签收没成（验证码错 / 过期）就停掉任务报平台原因，**会话保留**，
+    `h5_prepare` 重发后再试；成功后会话清掉。`stopAfter` 不能是 `dispatched`。
+  - 订单检查、派单 / 收回、等救援任务、组装启动请求、签收检查、「已启动 / 约 N 分钟」提示都调 `OrderSimulation` 的同一套
+    （`startable` / `assign` / `awaitRescueTask` / `baseRequest` / `launch` / `startedNotes`），所以和 `simulate_order` 一样：只做 0~22 的单、
+    本系统有运行中任务拒、别家已签收 / 已调度的先收回再派、`realRescueCategory` 一律订单原项目。
+  - **不支持续跑**（`resume_order` 拒 H5 通道）：停在中途后只能去 H5 页面手动点，或收回后重新准备。
+  - 系统提示词写明：用户说「H5 / 线下技师」走这两步、不用 `simulate_order`；**验证码只能用户给，绝不自己编**。评测用例 `h-*`（6 条）。
+  - 还**没在真实平台上走过**（只有 `OrderH5Test` 的 mock 和评测），第一次实跑后在这里补记录。
 - **`dispatch_order`**（`OrderDispatch`）：派单 / 改派给救援公司 + 调度给技师，不跑模拟，一张确认卡。平台「人工派单」`rms/agentAssign`
   + 「供应商人工调度」`rms/supplierDispatch`，坐席令牌，`realRescueCategory` 一律订单原项目。公司可给编号或名称（`rescueCompanyList` 模糊查，
   多家就列候选）；不给时未派单的派给 1057、已派单的保持原公司。**平台建单后常自动派给别家**（2611302700016 被自动派到 1030 三盟），
@@ -95,6 +119,9 @@
   「[-1] 对接供应商系统接口派单失败…<对方地址> 404…」加一大段原始响应；`ExternalRescueApiService.explainSupplierSystem`
   把它换成一句话（对方地址 + 状态码 + 换一家派），原文只进日志。所有派单入口（AI助手 / 订单页）都走这一处。
   2026-12-03 再派 2114 已经成功（对方系统自动签收到 20），所以这条只在单测里覆盖。
+  **批量派单**（2026-12-06 起，`planMany` / `runMany`）：`caseIds` 多单派给同一家公司（/ 同一位技师）一张确认卡，逐单预检，没过的列在「跳过」里；
+  确认后逐单执行（每单照样 `run` 重新预检），单个失败不影响其它，全失败才算失败，一次最多 10 单。起因：操作记录里「建 N 单 → 逐单派单」最常见，
+  N 张卡来不及点，9 张过期（2026-12-02 成都 5 单）。多项逐个执行的循环在 `EachRun`，多条报备也用它。评测用例 `s-dispatch-many`。
 - **`cancel_task` / `empty_run`**（`OrderClosing`）：不想跑完的单把技师放出来。语义照平台前端 v3.0，都用坐席令牌：
   - **取消救援任务** = `rescue-info.vue` 任务行「取消任务」**`POST rms/taskCancel {caseId, taskId}`**：任务变 40、技师撤回，
     **订单回到 20 供应商已签收**，之后能重新派技师 / 重新模拟（2611302700011 实测）。**到达后不行**：平台回
@@ -126,6 +153,13 @@
     38 空驶 / 40 已取消 / 44 已结束（旧单上看到，含义未细究）。**取当前任务要跳过 40 / 44**：撤回后再派，列表里同时有旧的已取消任务和新任务，
     拿旧的签收平台回「[10002] 任务已取消，请刷新列表」——`OrderSimulation.firstRescueTask` 已跳过，且这次调度过就一律重新取任务号。
   - 两者执行前重新预检（任务号变了就拒）、成功后停掉本系统这单还在跑的模拟任务并回查平台状态；平台拒绝就抛、不停本地任务。
+- **`check_order`**（`OrderCheck`，只读，2026-12-06 起）：跑完自动核对，一次查完 平台订单状态 + 本系统这单最近一次模拟
+  （`TaskService.latestFlow`：走到哪步、GPS 点数；`getStatus` 的 `flowError` / `photoMessage`；`getLogs` 数上报失败次数）+ 平台案件附件
+  （`OrderAudit.pictures` = `GET oms/getCasePictures/v2/{caseId}`，管理员令牌：有效照片张数 + `fileTypeDesc` 带「-缺照片」的必拍类型），
+  给出 `verdict`（正常 / 有问题 / 还在跑）+ `problems` + `details`。算问题的：本系统完成但平台不是 36、自动流程没走到设定停止点就停了、
+  流程报错、GPS 上报失败、平台已完成（或模拟走完且开了传照片）还缺必拍照片。按 `stopAfter` 停在中途的不算问题，缺的照片只记在 details。
+  本系统没模拟记录的单只核对平台。**「-缺照片」的语义只在 `OrderAudit` 里用过，还没对着真实平台核对过**，第一次实跑时确认。
+  多单（`caseIds`，最多 10 单，如批量模拟后「核对一下这批」）：逐单核对，返回「共 N 单：正常 x 单，有问题 y 单…」+ 每单结论和问题（不带明细），查不了的单记「查询失败」不影响其它单。
 - **`tech_busy`**（`TechBusy` + `VehicleTasks`）：技师在平台上被哪几单占着。**先走快路**（2026-11-30 起，接口从 `ai-control/catalog`
   的 v3 接口清单里找到）：`GET oms/queryBindVehJis/{1057}`（车 ↔ 技师，缓存 10 分钟）→ `GET oms/monitorCenter/vehTaskList/{vehId}`
   （车上当前任务，4098 = 没有），坐席令牌，热的时候工具 1.3 s。快路查不到「调度时没带车」的单；技师没绑车 / 接口失败才退回下面的扫描，
@@ -182,6 +216,10 @@
   -1 报备描述 → remark；0 → `bookTime`（只收 `yyyy-MM-dd HH:mm[:ss]`，过去的时间拒，没给随机 1~24h 后整 / 半点）；
   >0 补贴 → 金额 / 里程 / 子类型（编号或名称），没给随机；-2 无录入。所有值写在确认卡上，`run()` 原样提交，平台回「失败…」就抛。
   2026-11-30 真实模型预览验证：客户等不及 / 架小轮（无录入）/ 报一条预约时间 → 列出转预约下两个场景 → 选定出卡；未派单的单被拒。
+  **一次报多条**（2026-12-06 起，`planMany` / `runMany`）：`scenes` 列多个场景（每个至少一次，`count` 更多才轮流补），或只给 `count`
+  从这单适用的场景（有客户分支，可用 `category` 过滤）里随机挑——每轮洗牌取完再洗下一轮，同「新增报备」页。一张确认卡逐条列出场景和值，
+  场景重复会提示「平台可能不落库」；确认后逐条提交，单条失败记原因接着报，全失败才算执行失败。一次最多 10 条。录入值共用，没给的每条各自随机。
+  订单检查（已派给 1057、未结束）只做一次。评测用例 `o-report-multi` / `o-report-random`。
 - **操作记录**（`ActionLog` / `JdbcActionLog`，表 `agent_action_log`，启动时 `CREATE TABLE IF NOT EXISTS`，老库不用迁移）：
   `PendingActions` 在生成待确认时记 pending，确认后记 done（结果：带 `done` 步骤的存文字，其余存 JSON）/ failed（错误），
   取消记 cancelled，过期记 expired（purge 或过期后再点时写库；查询时 pending 超过 10 分钟也按 expired 显示，截止时间在 Java 里算）。

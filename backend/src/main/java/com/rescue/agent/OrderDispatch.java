@@ -88,6 +88,58 @@ public class OrderDispatch {
             }
             return String.join("\n", lines);
         }
+
+        /** 批量确认卡上的一行 */
+        String brief() {
+            return caseId + "（" + statusName + "，" + categoryName + "）："
+                    + (recallFrom == null ? "" : "先撤回 " + recallFrom + "，")
+                    + (!assign ? "已在 " + to.name() : (from == null ? "派给 " : "从 " + from.name() + " 改派给 ") + to.name() + "（" + to.id() + "）")
+                    + (tech == null ? "" : "，调度 " + tech.name());
+        }
+    }
+
+    /** 一次最多派几单 */
+    static final int MAX_BATCH = 10;
+
+    /** 多单派给同一家公司（/ 同一位技师）：预检没过的单列在 skipped（「单号：原因」），不进确认 */
+    public record Batch(List<Plan> plans, List<String> skipped) {
+        public String title() {
+            return "批量派单 " + plans.size() + " 单";
+        }
+
+        public String summary() {
+            List<String> lines = new ArrayList<>();
+            lines.add("· 共 " + plans.size() + " 单，逐单派，某单失败不影响其它单：");
+            for (int i = 0; i < plans.size(); i++) lines.add("  " + (i + 1) + ". " + plans.get(i).brief());
+            if (plans.size() > 1 && plans.get(0).tech() != null) {
+                lines.add("· ⚠ 同一位技师调度到多单：平台规定一位技师同时只能有一个执行中任务，之后只能一单一单跑");
+            }
+            if (!skipped.isEmpty()) {
+                lines.add("· 跳过 " + skipped.size() + " 单：");
+                for (String s : skipped) lines.add("  - " + s);
+            }
+            lines.add("· 只派单调度、不启动模拟");
+            return String.join("\n", lines);
+        }
+    }
+
+    public Batch planMany(List<String> caseIds, String company, String technician) {
+        if (caseIds.size() > MAX_BATCH) throw new IllegalArgumentException("一次最多派 " + MAX_BATCH + " 单，收到 " + caseIds.size() + " 单");
+        List<Plan> plans = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (String id : caseIds) {
+            try {
+                plans.add(plan(id, company, technician));
+            } catch (RuntimeException e) {
+                skipped.add(id + "：" + e.getMessage());
+            }
+        }
+        if (plans.isEmpty()) throw new IllegalStateException("没有能派的单：\n" + String.join("\n", skipped));
+        return new Batch(plans, skipped);
+    }
+
+    public Map<String, Object> runMany(Batch batch) {
+        return EachRun.run(batch.plans(), "单", Plan::caseId, this::run);
     }
 
     // ── 预览 ────────────────────────────────────────────────────

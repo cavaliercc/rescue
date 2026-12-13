@@ -352,5 +352,6 @@ class BatchSimulationTest {
         Map<String, Object> m = new java.util.LinkedHashMap<>(Map.of("id", "BATCH_old", "owner", "admin",
                 "createdAt", "2026-12-01 10:00:00", "stopRequested", false, "params", pm, "items", List.of()));
         assertEquals(null, BatchSimulation.fromSnapshot(m).params.settleStopAt());
+        assertEquals(0, BatchSimulation.fromSnapshot(m).params.maxRouteKm(), "老快照没有 maxRouteKm = 全程");
     }
 }

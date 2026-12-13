@@ -21,19 +21,42 @@ the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently tu
 `caseFromOrgId` **and `rescueCategory`** off `queryOrderByCaseId` (after dispatch that field already holds the
 project actually dispatched, see `realRescueCategory` above) and passes the category to `getRescueSampleImage`
 — measured on 2026-08-26: 拖车 `1` → 7 required (`2,202,4,101,108,102,3`), 换胎 `2` → 6 (`…,104,105,…`),
-搭电 `3` → 8 (`…,501,10301,10302,502,…`). `companyId=2200` and `rescueResult=36` are still fixed in the URL.
+搭电 `3` → 8 (`…,501,10301,10302,502,…`) — those are the **default** lists. Since 2026-12-04 `companyId` is the order's own
+org (`caseToOrgId` when order `rescueType=2`, else `caseFromOrgId`, same as platform v3 `fill-photo-modal`); orgs with their own
+config get it (1016 江苏人保 拖车 → 12 required: `131,13101,202,2,501,400,101,10100,132,108,102,3`), others fall back to the
+default list (what the old hard-coded `2200` returned). `rescueResult=36` stays fixed — measured to have no effect on the list.
 A project whose config has no `requiredFlag=1` entry returns 「没有必传照片，无需上传」 instead of throwing.
 For each required sample-image type it picks a **random** file from `external.rescue.photo-dir` (default `/app/photo`) and uploads it to `oms/caseFile/uploadImage`, sleeping 3 s between images to stay under the platform's rate limit — so one case takes ~30-40 s. That dir is a bind mount → host `./photo/` (see `docker-compose.yml`), so adding/removing images takes effect immediately without rebuild/restart. Caveat: it uses `listFiles()` with **no extension filter** — keep only real images in `photo/` (a stray `.DS_Store`/dir could be randomly selected and fail the upload). The default path only resolves inside Docker; running natively, override `external.rescue.photo-dir`.
 
 The manual `POST /api/external/caseFile/autoUpload` (单任务模拟's 自动上传照片 button) still uses the old `caseFile/uploadImage` all-at-once path.
 
 **救援中分步上传**（`uploadPhotos=true` + 自动技师流程，`CaseFileService.uploadStepPhotosAsync`）follows the technician App
-(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep` — step 2 = 到场照 (现场照/人车合影/行驶证), step 3…N =
-施救/完工照 (背车上下车/门头照/确认书, 搭电照…). jisSign → step 1, jisArrive → step 2, jisStart → steps ≥3, and
-`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done** (App: 拍完才能点开始/救援完成).
+(H5 `app-signed.vue`): each config entry has `stepIdx/totalStep`, and the App gates each action on the previous step's
+required photos — step 1 before 到达, step 2 before 开始, steps 3…N before 救援完成. Since 2026-12-04 the simulation matches
+that (it used to upload step 1 right after jisSign at the origin, and steps ≥3 all at jisStart): at 25 % progress it uploads
+**step 1** (e.g. 1016 到达里程照/到达现场照) at that point, then jisArrive → **step 2** (现场/人车合影/车架号…) → at 50 % jisStart →
+**step 3** (上板/施救) → at the route end **steps ≥4** (目的地里程照/到达终点照/卸车/确认书) → jisComplete.
+`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done**; `arrivePhotosQueued` /
+`finishPhotosQueued` (in memory) stop re-uploading on later ticks. `fileTime` uses `PlatformTime` (Beijing; the container is UTC).
 If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
-Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
-(`gpsType=gcj02`), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
+**Upload endpoint (since 2026-12-04)**: App-channel tasks (not H5 / not KEFU, `StepUpload.jisId` set) upload like the real App via
+`POST oms/caseFile/appUploadSingleImage` (multipart, **no `from-where` header**): `imgFile, caseFromOrgId, caseId, taskId, fileLon,
+fileLat, gpsType=wgs84, fileTime, fileInfo`(= app-login `client-name`)`, fileType, operId`(= technician acctId = jisId)`, thirdImgType,
+fileFromClient=Android, aiCheckPoints=""` — field names from the platform OMS swagger, matched 1:1 to a real iOS log (2612042700008,
+shown on the platform as `fileFromClient=iOS(即拍即传)`). Then, like the App, `GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}`
+(skipped for 确认书 `3`; fileId parsed from the upload response). If the App upload is rejected/throws it **falls back to the H5 upload** below.
+**Whole-track upload after completion (since 2026-12-04)**: after a successful jisComplete on an App-channel task
+(App and KEFU — batch runs use KEFU for technicians without an App account, token empty → operator token; not H5), `TaskService.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
+`POST oms/addRescueAppPosPoints` (JSON, technician token) like the real App does right after 完成: `caseId, taskId`(workId)`,
+kilomiles`(haversine over the reported route, km, 2 dp)`, posPointsSignToArrive, posPointsArriveToFinish`; each point
+`{lat, lon, type:"unknow", time, ang:-1, speed:-1}` in WGS-84 with Beijing time (report logs are server-local/UTC). The split is the
+reported-point count when jisArrive succeeded (in memory; falls back to 25 %). Failure is only logged.
+The real App's request was truncated in our log, so `posPoints / gpsList / mileType / pathPoints / handleTime` are not sent.
+
+H5 / KEFU tasks keep the H5 upload: Upload goes to H5's `oms/caseFile/uploadImageAndDrawWatermark` with the technician App token, the current GPS point
+converted from the route's GCJ-02 to **WGS-84 (`gpsType=wgs84`, like the real App) with ≤3 m random drift**
+(`CaseFileService.toPhotoWgs84` + `util/CoordUtil`; the platform's `getAddressByLonLat` resolves wgs84 to the same address as the
+GCJ point, verified 2026-12-04), `getAddressByLonLat` address and `fileTime`; it **requires header `from-where: didisosJisH5`**.
 Progress is exposed as `photoMessage` in task status (in memory only). Verified 2026-10-29 on 2610292700008 (拖车, 3+4 photos,
 ended 36 已完成); uploading step-2 photos at 供应商已调度 did not change the case status. Note the test platform returns the
 image pixel-identical — no watermark is actually drawn, so `photo/` assets keep their original watermark.
@@ -100,3 +123,7 @@ These are passed as custom headers and forwarded by the backend to the external 
 **GPS upload notes**:
 - First point uploads after first `intervalSeconds` delay (not immediately on task start)
 - `uploadAppCurPosition` succeeds without esb-token (`retCode=1`)
+
+### Vehicle current position (App / KEFU)
+
+Each tick, besides `POST rms/addRescueProcessAppPosPoints` (per-case `gpsList`, `time` in Beijing time), non-H5 tasks with a numeric `vehId` also post the technician App's vehicle current point `POST rms/addRescueAppPosPoints` (swagger `addCaseAppVehCurPoint`, body `AppPosPoint {vehId, gpsContent: {lat, lon, type:"wgs84", time, ang:-1, speed:-1}}`), coordinates converted GCJ-02 → WGS-84 (`ExternalRescueApiService.reportVehPosition`). Without it the platform has no position for the vehicle: `GET oms/feign/queryRescueVehPosition/{vehId}` returned 没有满足条件的数据 for 879/873 after full simulations (2026-12-04). Failures are only logged.

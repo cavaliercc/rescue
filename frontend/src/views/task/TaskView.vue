@@ -207,9 +207,9 @@
           <!-- 上报频率 -->
           <el-form-item label="上报频率" prop="interval">
             <el-radio-group v-model="form.interval" :disabled="!isIdle">
-              <el-radio-button :label="10">10秒（短途）</el-radio-button>
+              <el-radio-button :label="10">10秒（默认）</el-radio-button>
               <el-radio-button :label="20">20秒</el-radio-button>
-              <el-radio-button :label="30">30秒（默认）</el-radio-button>
+              <el-radio-button :label="30">30秒</el-radio-button>
             </el-radio-group>
           </el-form-item>
 
@@ -822,7 +822,7 @@ const form = reactive({
   destCoord: null as { lon: string; lat: string } | null,
   speedPreset: '60',
   speed: 60,
-  interval: 30,
+  interval: 10,
   caseId: savedConfig.caseId ?? '',
   taskId: savedConfig.taskId ?? '',
   jisId: savedConfig.jisId ?? '',

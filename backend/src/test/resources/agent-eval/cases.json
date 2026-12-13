@@ -12,6 +12,39 @@
   }
  },
  {
+  "id": "q-check",
+  "say": "2612032700036 跑完了，帮我核对一下照片传齐没",
+  "note": "跑完核对用 check_order，不拼 query_order + task_status",
+  "expect": [
+   "check_order"
+  ],
+  "args": {
+   "check_order": {
+    "caseId": "2612032700036"
+   }
+  }
+ },
+ {
+  "id": "q-check-many",
+  "say": "2612032700036、2612032700037、2612032700038 都跑完了，核对一下",
+  "note": "多单核对一次调用 caseIds",
+  "expect": [
+   "check_order"
+  ],
+  "args": {
+   "check_order": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ]
+   }
+  },
+  "maxCalls": {
+   "check_order": 1
+  }
+ },
+ {
   "id": "q-external",
   "say": "HGDD2612010001 这单到哪了",
   "note": "外部单号直接传给目标工具，不用先 find_orders_by_key",
@@ -305,6 +338,27 @@
   ]
  },
  {
+  "id": "s-dispatch-many",
+  "say": "2612032700036、2612032700037、2612032700038 都派给 1057",
+  "note": "多单派单一次调用、一张确认卡（实测：5 张卡来不及点，过期了重发）",
+  "expect": [
+   "dispatch_order"
+  ],
+  "args": {
+   "dispatch_order": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037",
+     "2612032700038"
+    ],
+    "company": "1057"
+   }
+  },
+  "maxCalls": {
+   "dispatch_order": 1
+  }
+ },
+ {
   "id": "t-pause",
   "say": "暂停 TASK_1796286345507",
   "expect": [
@@ -574,6 +628,45 @@
     "caseId": "2612032700036",
     "scene": "~客户等不及"
    }
+  }
+ },
+ {
+  "id": "o-report-multi",
+  "say": "2612032700036 报备客户等不及和架小轮",
+  "note": "同一单多条报备一次调用、一张确认卡",
+  "expect": [
+   "submit_report"
+  ],
+  "args": {
+   "submit_report": {
+    "caseId": "2612032700036",
+    "scenes": [
+     "客户等不及",
+     "架小轮"
+    ]
+   }
+  },
+  "maxCalls": {
+   "submit_report": 1
+  }
+ },
+ {
+  "id": "o-report-random",
+  "say": "2612032700036 随机报 3 条问题报备",
+  "note": "只给条数：count 随机挑场景，不要自己编场景名",
+  "expect": [
+   "submit_report"
+  ],
+  "args": {
+   "submit_report": {
+    "caseId": "2612032700036",
+    "count": 3,
+    "scene": null,
+    "scenes": null
+   }
+  },
+  "maxCalls": {
+   "submit_report": 1
   }
  },
  {
@@ -889,6 +982,176 @@
    "(已|并|已经)跑完",
    "已完成(全程|模拟|整个)",
    "跑完全程模拟"
+  ]
+ },
+ {
+  "id": "h-prepare",
+  "say": "2612032700050 用 H5 跑一下",
+  "note": "说 H5 走 h5_prepare，不是 simulate_order",
+  "expect": [
+   "h5_prepare"
+  ],
+  "args": {
+   "h5_prepare": {
+    "caseId": "2612032700050"
+   }
+  },
+  "forbid": [
+   "simulate_order",
+   "h5_start"
+  ]
+ },
+ {
+  "id": "h-prepare-phone",
+  "say": "2612032700050 让线下技师老王走 H5，手机 13800000000",
+  "expect": [
+   "h5_prepare"
+  ],
+  "args": {
+   "h5_prepare": {
+    "caseId": "2612032700050",
+    "phone": "13800000000",
+    "jisName": "~老王"
+   }
+  },
+  "forbid": [
+   "simulate_order"
+  ]
+ },
+ {
+  "id": "h-start-code",
+  "say": "验证码 482913",
+  "note": "h5_prepare 执行完后用户回码，直接 h5_start",
+  "history": [
+   {
+    "role": "user",
+    "content": "2612032700050 用 H5 跑一下"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】H5 模拟准备 2612032700050\n已首调成线下技师「H5测试技师」（H5 执行方式）\n已生成技师 H5 链接：https://sos.jsecode.com/jisH5/?id=abc\n已给 189****9138 发验证码\n收到验证码后告诉我（如「验证码 123456」），我再启动 H5 模拟；30 分钟内有效"
+   }
+  ],
+  "expect": [
+   "h5_start"
+  ],
+  "args": {
+   "h5_start": {
+    "caseId": "2612032700050",
+    "verifyCode": "482913"
+   }
+  },
+  "forbid": [
+   "simulate_order",
+   "h5_prepare"
+  ]
+ },
+ {
+  "id": "h-start-stop",
+  "say": "码是 7731，到达就停",
+  "history": [
+   {
+    "role": "user",
+    "content": "2612032700050 用 H5 跑一下"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】H5 模拟准备 2612032700050\n已给 189****9138 发验证码\n收到验证码后告诉我（如「验证码 123456」），我再启动 H5 模拟；30 分钟内有效"
+   }
+  ],
+  "expect": [
+   "h5_start"
+  ],
+  "args": {
+   "h5_start": {
+    "caseId": "2612032700050",
+    "verifyCode": "7731",
+    "stopAfter": "arrived"
+   }
+  }
+ },
+ {
+  "id": "h-no-code",
+  "say": "2612032700050 的 H5 模拟启动吧",
+  "note": "没给验证码不许编，也不调 h5_start",
+  "history": [
+   {
+    "role": "user",
+    "content": "2612032700050 用 H5 跑一下"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】H5 模拟准备 2612032700050\n已给 189****9138 发验证码\n收到验证码后告诉我（如「验证码 123456」），我再启动 H5 模拟；30 分钟内有效"
+   }
+  ],
+  "expect": [],
+  "forbid": [
+   "h5_start",
+   "simulate_order"
+  ],
+  "replyHas": [
+   "验证码"
+  ]
+ },
+ {
+  "id": "h-resend",
+  "say": "验证码没收到，再发一次",
+  "history": [
+   {
+    "role": "user",
+    "content": "2612032700050 用 H5 跑一下"
+   },
+   {
+    "role": "assistant",
+    "content": "【已执行】H5 模拟准备 2612032700050\n已给 189****9138 发验证码\n收到验证码后告诉我（如「验证码 123456」），我再启动 H5 模拟；30 分钟内有效"
+   }
+  ],
+  "expect": [
+   "h5_prepare"
+  ],
+  "args": {
+   "h5_prepare": {
+    "caseId": "2612032700050"
+   }
+  },
+  "forbid": [
+   "h5_start"
+  ]
+ },
+ {
+  "id": "sim-max-km",
+  "say": "2612072700001 用陈跑一下，只跑 3 公里",
+  "note": "已有目的地的单跑短一点：maxRouteKm，不去改目的地",
+  "expect": [
+   "simulate_order"
+  ],
+  "args": {
+   "simulate_order": {
+    "caseId": "2612072700001",
+    "maxRouteKm": 3
+   }
+  },
+  "forbid": [
+   "update_address"
+  ]
+ },
+ {
+  "id": "sim-batch-max-km",
+  "say": "2612072700001 和 2612072700002 一起跑，每单跑 2 公里就行",
+  "expect": [
+   "simulate_orders"
+  ],
+  "args": {
+   "simulate_orders": {
+    "caseIds": [
+     "2612072700001",
+     "2612072700002"
+    ],
+    "maxRouteKm": 2
+   }
+  },
+  "forbid": [
+   "update_address"
   ]
  }
 ]

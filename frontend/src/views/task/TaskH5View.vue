@@ -46,12 +46,13 @@ const form = reactive({
   vehNo: saved.vehNo ?? '',
   estArrDur: saved.estArrDur ?? 20,
   speed: saved.speed ?? 60,
-  interval: saved.interval ?? 30,
+  // 默认 10 秒（原来 30）：没标 iv10 的老配置里的 30 是旧默认，不是自己选的，一并换成 10
+  interval: saved.iv10 ? (saved.interval ?? 10) : saved.interval == null || saved.interval === 30 ? 10 : saved.interval,
   randomDestKm: saved.randomDestKm ?? 5,
   uploadPhotos: saved.uploadPhotos ?? true,
 })
 function persist() {
-  localStorage.setItem(STORAGE, JSON.stringify({ ...form }))
+  localStorage.setItem(STORAGE, JSON.stringify({ ...form, iv10: true }))
 }
 
 // ── 订单 ───────────────────────────────────────────────────────────────
