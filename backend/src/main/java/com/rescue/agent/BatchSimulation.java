@@ -144,7 +144,7 @@ public class BatchSimulation {
             List<String> kefu = items.stream().filter(it -> !OrderSimulation.TECHS.contains(it.techKey()))
                     .map(PlannedItem::techName).distinct().toList();
             if (!kefu.isEmpty()) {
-                lines.add("· " + String.join("、", kefu) + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点，GPS 和照片照常");
+                lines.add("· " + String.join("、", kefu) + " 没有 App 账号：签收 / 到达 / 开始 / 完成由客服账号代点，照片照常，不报位置");
             }
             lines.add("· 每单：未派单先派单，未调度先调度（救援项目保持原项目），没有目的地随机约 "
                     + (params.maxRouteKm() > 0 ? params.maxRouteKm() : params.randomDestKm()) + " km 的终点"
@@ -314,7 +314,7 @@ public class BatchSimulation {
             String key = load.entrySet().stream().min(Map.Entry.comparingByValue()).orElseThrow().getKey();
             load.merge(key, 1, Integer::sum);
             items.add(new PlannedItem(c.params().caseId(), key, sim.techOf(key).name(), false, noteOf(c)));
-            warnings.addAll(c.warnings().stream().map(w -> c.params().caseId() + "：" + w).toList());
+            warnings.addAll(c.warnings().stream().filter(w -> !OrderSimulation.AUTO_DUTY_NOTE.equals(w)).map(w -> c.params().caseId() + "：" + w).toList());
         }
         // 按用户给的顺序展示 / 排队
         items.sort((a, b) -> Integer.compare(ids.indexOf(a.caseId()), ids.indexOf(b.caseId())));
@@ -322,6 +322,10 @@ public class BatchSimulation {
             if (!taskService.activeTaskIds(null, sim.techOf(key).jisId()).isEmpty() && load.getOrDefault(key, 0) > 0) {
                 warnings.add(sim.techOf(key).name() + " 手上还有任务在跑，他的第一单会等那个任务跑完再启动");
             }
+        }
+        if (p.autoTechnicianFlow() && !"dispatched".equals(p.stopAfter()) && taskService.isAutoOnDuty()
+                && items.stream().anyMatch(it -> OrderSimulation.TECHS.contains(it.techKey()))) {
+            warnings.add(OrderSimulation.AUTO_DUTY_NOTE);
         }
         // 停在中途（签收 / 到达 / 开始）时技师在平台上一直挂着这单，他的下一单 jisSign 必然失败；只派单不占技师
         if (p.stopAfter() != null && !"dispatched".equals(p.stopAfter())) {

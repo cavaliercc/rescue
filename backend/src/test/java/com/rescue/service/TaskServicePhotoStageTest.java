@@ -146,6 +146,7 @@ class TaskServicePhotoStageTest {
     /** App 接口的报文带着上班状态，没上班不能用；换成按车上报，订单实时位置照样更新 */
     @Test
     void offDutyTechnicianStillUpdatesTheLivePositionOfTheOrder() {
+        service.setAutoOnDuty(false);
         when(duty.find("879", "101")).thenReturn(vehicle("未上班", 0));
         start(null, false, "879");
         runAllTicks();
@@ -160,6 +161,7 @@ class TaskServicePhotoStageTest {
 
     @Test
     void goingOffDutyMidwaySwitchesToTheReportWithoutDutyState() {
+        service.setAutoOnDuty(false);
         when(duty.find("879", "101")).thenReturn(vehicle("接单中", 1), vehicle("接单中", 1), vehicle("未上班", 0));
         start(null, false, "879");
         runAllTicks();
@@ -195,6 +197,7 @@ class TaskServicePhotoStageTest {
     /** 平台慢的时候：上一次没报完就跳过这一拍，不排队 */
     @Test
     void aSlowVehicleReportIsNotQueuedUp() {
+        service.setAutoOnDuty(false);
         Deque<Runnable> pending = new ArrayDeque<>();
         service.setVehPositionPool(pending::add);
         start(null, false, "879");

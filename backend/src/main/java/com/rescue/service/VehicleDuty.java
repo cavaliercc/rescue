@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 坐席监控地图上某辆车现在绑的技师、上没上班。报车辆位置（{@link ExternalRescueApiService#reportVehPosition}）之前都要查：
- * 那个接口的报文带着上班 / 在线状态，给没上班的技师报很可能把人改成「接单中」，平台就可能给他派真实订单。
+ * 平台会照那个接口报文里的上班 / 在线状态改技师，给没上班的技师报会把人改成「接单中」，平台就可能给他派真实订单。
  * <ul>
  *   <li>技师属于哪家公司：{@code GET oms/monitorCenter/jis/jisInfo/{jisId}} 的 {@code data.companyId}；</li>
  *   <li>这家公司的车：{@code POST oms/monitorCenter/agent {agentCompanyId, supplierCompanyId}}，坐席令牌。
@@ -57,6 +57,11 @@ public class VehicleDuty {
         /** 状态为空也当没上班：宁可地图不动 */
         public boolean onDuty() {
             return duty != null && !duty.isBlank() && !OFF_DUTY.equals(duty);
+        }
+
+        /** 替技师上班：拿它去报位置，平台上就变成「接单中」 */
+        public Vehicle clockedIn() {
+            return new Vehicle(vehId, vehNo, jisId, jisName, companyId, companyName, "接单中", 1);
         }
     }
 

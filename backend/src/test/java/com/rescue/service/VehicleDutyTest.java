@@ -108,6 +108,20 @@ class VehicleDutyTest {
     }
 
     @Test
+    void clockingOffSendsBothStatesAsZeroAndClockingInBothAsOne() {
+        VehicleDuty.Vehicle off = new VehicleDuty.Vehicle("879", "苏A88888", "J1", "胡伟", 1057, "123", "未上班", 0);
+        for (int state : new int[]{1, 0}) {
+            server.expect(requestTo(BASE + "/api/app-gw/didisosApp/uploadAppCurPosition"))
+                    .andExpect(jsonPath("$.workStatus").value(state))
+                    .andExpect(jsonPath("$.liveStatus").value(state))
+                    .andRespond(withSuccess("{\"retCode\":1}", MediaType.APPLICATION_JSON));
+        }
+        api.reportVehPosition(off.clockedIn(), 118.8, 32.0, null, "t");
+        api.clockOff(off, 118.8, 32.0, null, "t");
+        server.verify();
+    }
+
+    @Test
     void theByVehicleReportCarriesNoDutyState() {
         server.expect(requestTo(BASE + "/api/rms/addRescueAppPosPoints"))
                 .andExpect(header("esb-token", "tech-token"))

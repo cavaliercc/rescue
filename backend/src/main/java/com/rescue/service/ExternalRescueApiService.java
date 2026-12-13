@@ -60,12 +60,24 @@ public class ExternalRescueApiService {
      * 坐席监控地图（{@code oms/monitorCenter/agent} 的 {@code appPosition}）和订单实时位置
      * （{@code rms/searchLiveRescueGpsFeign}）都会更新；{@link #reportVehPoint} 只更新后者（2026-12-13 用 879 / 胡伟 对比实测）。
      * <p>
-     * 报文里带着技师的上班 / 在线状态（推断平台会照着改，没拿未上班的技师试过），所以只给已上班的技师报（{@link VehicleDuty}），{@code liveStatus} 照他现在的传。
+     * 报文里的上班 / 在线状态平台会照着改：给未上班的技师报 {@code workStatus=1, liveStatus=1} 就变成「接单中」。
+     * 所以这里只收已上班的，要替人上班先用 {@link VehicleDuty.Vehicle#clockedIn()} 说清楚（{@link VehicleDuty}），{@code liveStatus} 照他现在的传。
      * 平台拒绝或调用失败会抛异常。
      */
     public Map<String, Object> reportVehPosition(VehicleDuty.Vehicle veh, double wgsLon, double wgsLat,
                                                  String appVersion, String esbToken) {
         if (!veh.onDuty()) throw new IllegalArgumentException("技师未上班，不能报车辆位置");
+        return uploadCurPosition(veh, 1, veh.live(), wgsLon, wgsLat, appVersion, esbToken);
+    }
+
+    /** 同一个接口把技师改成「未上班」，位置一起报（2026-12-13 用胡伟实测，上班 / 下班都在 8 秒内生效） */
+    public Map<String, Object> clockOff(VehicleDuty.Vehicle veh, double wgsLon, double wgsLat,
+                                        String appVersion, String esbToken) {
+        return uploadCurPosition(veh, 0, 0, wgsLon, wgsLat, appVersion, esbToken);
+    }
+
+    private Map<String, Object> uploadCurPosition(VehicleDuty.Vehicle veh, int workStatus, int liveStatus,
+                                                  double wgsLon, double wgsLat, String appVersion, String esbToken) {
         Map<String, Object> position = new java.util.LinkedHashMap<>();
         position.put("lon", wgsLon);
         position.put("lat", wgsLat);
@@ -83,8 +95,8 @@ public class ExternalRescueApiService {
         body.put("companyName", veh.companyName());
         body.put("companyId", veh.companyId());
         body.put("appVersion", StringUtils.hasText(appVersion) ? appVersion : "3.9.10");
-        body.put("liveStatus", veh.live());
-        body.put("workStatus", 1);
+        body.put("liveStatus", liveStatus);
+        body.put("workStatus", workStatus);
         body.put("mobileType", "iPhone18,3");
         body.put("position", position);
         return post("/api/app-gw/didisosApp/uploadAppCurPosition", body, esbToken);

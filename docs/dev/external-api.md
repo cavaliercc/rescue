@@ -144,18 +144,27 @@ Each tick of an App-channel task with a numeric `vehId` posts the vehicle's posi
 
 | Interface | Operator's map | Order's live position | Used when |
 |---|---|---|---|
-| `app-gw/didisosApp/uploadAppCurPosition` (the App's) | yes, within 10 s | yes | technician on duty |
+| `app-gw/didisosApp/uploadAppCurPosition` (the App's) | yes, within 10 s | yes | technician on duty (or clocked in automatically) |
 | `rms/addRescueAppPosPoints` `{vehId, gpsContent}` | no (still answers `retCode=1`) | yes | off duty, vehicle not bound to the technician, or state unknown |
 
 The App one: `POST app-gw/didisosApp/uploadAppCurPosition` (technician token): `jisId, jisName, vehId, vehNo, companyName, companyId` (the technician's rescue
 company, not the order's source)`, appVersion, liveStatus, workStatus, mobileType, position {lon, lat, angle:-1, speed:-1, time, countyCode:"", type:"wgs84"}`.
 
-- **The body also carries the technician's duty state** (`workStatus` / `liveStatus`). Reporting for someone off duty would presumably turn them into 接单中 (inferred from the fields, not tried on purpose) and the platform could
-  send them real orders. So `VehicleDuty` reads the state before **every** report (3 s cache per company) and off-duty technicians get
-  the other interface, whose body has no duty state. To see the vehicle move on the map, get the technician on duty first.
+- **The App interface also sets the technician's duty state** from `workStatus` / `liveStatus`: 1/1 → 接单中, 0/0 → 未上班, both within 8 s
+  (2026-12-13, 胡伟). There is no separate clock-in interface in the platform's swagger. Tapping 上班 / 下班 on a phone whose location is off does not
+  reach the platform. While someone is 接单中 the platform may send them real orders.
+- **Automatic clock-in** (`task.auto-on-duty` / `TASK_AUTO_ON_DUTY`, default on; only `autoTechnicianFlow` + App channel + a vehicle bound to the technician):
+  the first position report of a run clocks an off-duty technician in; the end of the run (completed, stopped, stop point, paused) clocks them off.
+  Technicians who were already on duty are left alone. What keeps them from being left on duty:
+  - `rescue_task.duty_restore` is saved **before** clocking in and cleared after clocking off. Failed clock-offs are retried 3 times, then reported in
+    `vehPositionNote`; `finishPendingClockOffs` tries again at the next start of the backend.
+  - Reports, clock-in and clock-off of one technician share a lock, and a late report of a finished run never uses the App interface.
+  - If another order of the same technician is still running, the clock-off is handed over to it.
+  - For 30 s after a clock-off, 接单中 read from the platform is treated as stale. A technician clocked off by hand mid-run is not clocked in again.
+- `VehicleDuty` reads the state before **every** report (3 s cache per company); without automatic clock-in an off-duty technician gets the other interface.
 - State: `GET oms/monitorCenter/jis/jisInfo/{jisId}` → `companyId`, then `POST oms/monitorCenter/agent {agentCompanyId, supplierCompanyId}` → `vehList[]`
   `jisOnDuty` (未上班 / 上班中 / 接单中), `jisLiveStatus` (1 only for 接单中). Only `supplierCompanyId` filters; other filters return all 7,500 vehicles.
-  We send `workStatus=1` and `liveStatus` = the current `jisLiveStatus`. Verified for 接单中 (1/1); 上班中 (1/0) is inferred, not tested.
+  For someone already on duty we send `workStatus=1` and the current `jisLiveStatus`; 上班中 (1/0) is inferred, not tested.
 - Runs on its own threads (a tick is skipped while the previous one is in flight). The result, or why the map is not updated, is `vehPositionNote`
   in the task status, shown on the task cards; in memory only.
 - A real phone logged in as the same technician keeps reporting every ~100 s, so the vehicle jumps between the two places.
