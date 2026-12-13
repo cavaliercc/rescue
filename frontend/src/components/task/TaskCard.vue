@@ -49,6 +49,7 @@
         {{ task.photoMessage || '分步传照' }}
       </span>
     </div>
+    <div v-if="task.vehPositionNote" class="tcard-veh" :title="task.vehPositionNote">{{ task.vehPositionNote }}</div>
 
     <!-- 进度条（剪影纹理：运行流光 / 暂停斜纹 / 异常警戒） -->
     <div class="tcard-progress">
@@ -252,6 +253,8 @@ function formatTime(seconds: number): string {
   font-size: 11px; color: var(--rc-cyan); background: var(--rc-cyan-soft);
   max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+.tcard-veh { font-size: 12px; color: var(--rc-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tcard-progress { display: flex; flex-direction: column; gap: 7px; }
 .tcard-progress-row { display: flex; align-items: baseline; justify-content: space-between; }
