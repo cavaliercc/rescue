@@ -1,5 +1,6 @@
 package com.rescue.service;
 
+import com.rescue.util.CoordUtil;
 import com.rescue.util.ExternalRetCode;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
 import com.rescue.dto.rescue.TechnicianActionRequest;
@@ -240,8 +241,16 @@ public class ExternalRescueApiService {
         body.put("handleOrgId", req.getHandleOrgId());
         body.put("handleUserName", req.getHandleUserName());
         body.put("handleMethod", req.getHandleMethod());
-        body.put("rescueRealAddressLat", req.getRescueRealAddressLat());
-        body.put("rescueRealAddressLon", req.getRescueRealAddressLon());
+        // 进来的是高德坐标（模拟路线点 / 单任务页的当前位置，GCJ-02）；技师 App 报的是手机 GPS 原始坐标，
+        // 和逐点轨迹、照片一样按 WGS-84 发，不然平台再转一次 GCJ-02 会偏几百米
+        Double lon = req.getRescueRealAddressLon(), lat = req.getRescueRealAddressLat();
+        if (lon != null && lat != null) {
+            double[] wgs = CoordUtil.gcj02ToWgs84(lon, lat);
+            lon = wgs[0];
+            lat = wgs[1];
+        }
+        body.put("rescueRealAddressLat", lat);
+        body.put("rescueRealAddressLon", lon);
         body.put("rescueReason", req.getRescueReason());
         body.put("rescueType", req.getRescueType());
         body.put("rescueVehId", req.getRescueVehId());

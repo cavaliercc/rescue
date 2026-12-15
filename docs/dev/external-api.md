@@ -126,6 +126,10 @@ These are passed as custom headers and forwarded by the backend to the external 
 - **Per-point reports must be WGS-84.** The platform converts `rms/addRescueProcessAppPosPoints` points to GCJ-02 when it stores them.
   Until 2026-12-13 we sent the route's GCJ-02 as is, so the stored point was shifted twice (389–623 m off). `TaskService` now converts
   once per tick for both this call and the vehicle position; local logs stay GCJ-02.
+- **Technician steps (`rms/jis/jisSign|jisArrive|jisStart|jisComplete`) send `rescueRealAddressLon/Lat` in WGS-84 too.**
+  `TechnicianActionRequest` carries GCJ-02 (the current route point, or the `/task-single` page position);
+  `ExternalRescueApiService.buildTechBody` converts it, so the auto flow and the manual buttons both send WGS-84 (since 2026-12-14).
+  The H5 channel (`openApi/H5/jis*`) is unchanged: it sends GCJ-02 with `gpsType=gcj02`. 客服介入 (`rms/jis*`) passes the order's own coordinates through unchanged.
 - **No per-point reports on orders that upload the whole track.** The platform keeps only the last per-point report, and the segment it falls in
   shows that single point instead of the uploaded ones (`POST oms/getCasePostrackList/{caseId}`, ready ~40 s after completion). Compared on
   2026-12-13: 2612132700008 (reported all the way) 签收→到达 10 / 到达→完成 **1** of 24; 2612132700009 (stopped reporting at arrival)
