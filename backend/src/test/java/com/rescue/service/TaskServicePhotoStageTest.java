@@ -107,6 +107,28 @@ class TaskServicePhotoStageTest {
         seq.verify(api).technicianComplete(anyString(), any(), any());
     }
 
+    /** 四步交给 ExternalRescueApiService 的是当前路线点原值（GCJ-02），由它统一转 WGS-84，这里不能先转一次 */
+    @Test
+    void technicianStepsCarryTheCurrentRoutePointUnconverted() {
+        start(null, false);
+        runAllTicks();
+
+        org.mockito.ArgumentCaptor<com.rescue.dto.rescue.TechnicianActionRequest> sign =
+                org.mockito.ArgumentCaptor.forClass(com.rescue.dto.rescue.TechnicianActionRequest.class);
+        org.mockito.ArgumentCaptor<com.rescue.dto.rescue.TechnicianActionRequest> arrive =
+                org.mockito.ArgumentCaptor.forClass(com.rescue.dto.rescue.TechnicianActionRequest.class);
+        org.mockito.ArgumentCaptor<com.rescue.dto.rescue.TechnicianActionRequest> complete =
+                org.mockito.ArgumentCaptor.forClass(com.rescue.dto.rescue.TechnicianActionRequest.class);
+        verify(api).technicianSign(anyString(), sign.capture(), any());
+        verify(api).technicianArrive(anyString(), arrive.capture(), any());
+        verify(api).technicianComplete(anyString(), complete.capture(), any());
+        // 8 个点：签收在第 1 个点，第 2 个点到达，终点完成
+        assertEquals(118.700, sign.getValue().getRescueRealAddressLon(), 1e-9);
+        assertEquals(118.701, arrive.getValue().getRescueRealAddressLon(), 1e-9);
+        assertEquals(118.707, complete.getValue().getRescueRealAddressLon(), 1e-9);
+        assertEquals(32.00, complete.getValue().getRescueRealAddressLat(), 1e-9);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void afterCompletingTheWholeTrackIsUploadedLikeTheApp() {

@@ -13,6 +13,7 @@ public class TechnicianActionRequest {
     private String handleUserName;
     private String handleMethod;
 
+    /** 高德坐标（GCJ-02）；发给平台前在 {@code ExternalRescueApiService} 里转成 WGS-84 */
     private Double rescueRealAddressLat;
     private Double rescueRealAddressLon;
 
