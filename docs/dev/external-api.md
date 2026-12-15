@@ -128,8 +128,18 @@ These are passed as custom headers and forwarded by the backend to the external 
   once per tick for both this call and the vehicle position; local logs stay GCJ-02.
 - **Technician steps (`rms/jis/jisSign|jisArrive|jisStart|jisComplete`) send `rescueRealAddressLon/Lat` in WGS-84 too.**
   `TechnicianActionRequest` carries GCJ-02 (the current route point, or the `/task-single` page position);
-  `ExternalRescueApiService.buildTechBody` converts it, so the auto flow and the manual buttons both send WGS-84 (since 2026-12-14).
+  `ExternalRescueApiService.buildTechBody` converts it, so the auto flow and the manual buttons both send WGS-84 (PR #41, deployed 2026-12-15).
   The H5 channel (`openApi/H5/jis*`) is unchanged: it sends GCJ-02 with `gpsType=gcj02`. 客服介入 (`rms/jis*`) passes the order's own coordinates through unchanged.
+  - Where to read it back: `queryRescueTaskListByCaseId` (`GET /api/external/rms/task-list/{caseId}`) →
+    `jisSignPosition` / `jisArrivePosition` = `{"appPos":{lon, lat, addr, "type":"gcj02"}}`. The platform converts what we send
+    to GCJ-02 when it stores it, the same as per-point reports. Start / complete have no stored position.
+  - Verified 2026-12-15 (App channel, 胡伟, Nanjing, route points from `rescue_task.logs_json`):
+    | Order | Code | Sign `appPos` vs route point | Arrive `appPos` vs route point |
+    |---|---|---|---|
+    | 2612152700001 | before #41 (GCJ-02 sent as is) | — | **538 m** off = the route point converted to GCJ-02 a second time (0 m from that) |
+    | 2612152700004 | after #41 (WGS-84) | **0 m** (start point) | **0 m** (point 11); a double conversion would have been 535 m |
+  - Not explained yet: 2612152700001's `jisArrivePosition` also had `sencePhotoPos` (`type:"wgs84"`, the arrival photo), 2612152700004's did not,
+    although its photos were complete (`check_order` 正常, 8 valid photos). The photo code did not change in #41.
 - **No per-point reports on orders that upload the whole track.** The platform keeps only the last per-point report, and the segment it falls in
   shows that single point instead of the uploaded ones (`POST oms/getCasePostrackList/{caseId}`, ready ~40 s after completion). Compared on
   2026-12-13: 2612132700008 (reported all the way) 签收→到达 10 / 到达→完成 **1** of 24; 2612132700009 (stopped reporting at arrival)
