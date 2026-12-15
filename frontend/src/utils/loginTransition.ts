@@ -1,16 +1,17 @@
 import { createProgram } from '@/utils/webgl'
 
 /**
- * 登录转场：一层深色「墨迹」从登录按钮扩散盖满屏幕，此时切换页面，再从同一点溶开露出新页面。
+ * 登录转场：一层深色「墨迹」带着一圈光从登录按钮扩散盖满屏幕，此时切换页面，再整体淡出露出新页面。
+ * 只扩散一次：揭开阶段不再从按钮处溶开，否则会出现第二圈光，看起来像炸了两次。
  * 画布挂在 body 上，不随封面组件卸载。没有 WebGL 或系统要求减少动态效果时直接切换。
  */
-const COVER_S = 0.26
-const REVEAL_S = 0.34
+const COVER_S = 0.7
+const FADE_S = 0.5
 
 const VERT = 'attribute vec2 aPos; void main(){ gl_Position = vec4(aPos, 0., 1.); }'
 const FRAG = `
 precision highp float;
-uniform vec2 uOrigin; uniform float uReach, uCover, uReveal;
+uniform vec2 uOrigin; uniform float uReach, uCover, uFade;
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p){
   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
@@ -21,12 +22,11 @@ void main(){
   float n = noise(p / 110.) * .65 + noise(p / 38.) * .35 - .5;
   float d = length(p - uOrigin) / uReach + n * .12;
   // 半径取 -.12 .. 1.12，保证两端分别是「完全没有」和「完全盖满」
-  float a = uCover * 1.24 - .12, b = uReveal * 1.24 - .12;
-  float body = smoothstep(a, a - .02, d) * smoothstep(b - .02, b, d);
-  float glow = exp(-pow((d - a) * 95., 2.)) * step(uCover, .999) + exp(-pow((d - b) * 95., 2.)) * step(.001, uReveal);
-  glow = min(1., glow) * .8;
+  float a = uCover * 1.24 - .12;
+  float body = smoothstep(a, a - .02, d);
+  float glow = exp(-pow((d - a) * 95., 2.)) * step(uCover, .999) * .8;
   vec3 col = vec3(.02, .05, .085) * body * (1. - glow) + vec3(.2, .8, .92) * glow;
-  gl_FragColor = vec4(col, max(body, glow));
+  gl_FragColor = vec4(col, max(body, glow)) * uFade;
 }`
 
 export async function loginTransition(from: HTMLElement | null, navigate: () => Promise<unknown>): Promise<void> {
@@ -36,12 +36,12 @@ export async function loginTransition(from: HTMLElement | null, navigate: () => 
     return
   }
   try {
-    await layer.run(COVER_S, (k) => layer.draw(k, 0))
+    await layer.run(COVER_S, (k) => layer.draw(k, 1))
     await navigate()
     // 等新页面画完第一帧再溶开，避免把挂载的卡顿算进动画
     await nextFrame()
     await nextFrame()
-    await layer.run(REVEAL_S, (k) => layer.draw(1, k))
+    await layer.run(FADE_S, (k) => layer.draw(1, 1 - k))
   } finally {
     layer.destroy()
   }
@@ -92,13 +92,13 @@ function createLayer(from: HTMLElement) {
   gl.uniform2f(u('uOrigin'), ox, oy)
   gl.uniform1f(u('uReach'), reach)
   const uCover = u('uCover')
-  const uReveal = u('uReveal')
+  const uFade = u('uFade')
   document.body.appendChild(canvas)
 
   return {
-    draw(cover: number, reveal: number) {
+    draw(cover: number, fade: number) {
       gl.uniform1f(uCover, cover)
-      gl.uniform1f(uReveal, reveal)
+      gl.uniform1f(uFade, fade)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
     async run(seconds: number, paint: (k: number) => void) {

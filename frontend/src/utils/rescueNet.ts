@@ -13,7 +13,8 @@ export const TILT = 0.38
 
 const CELL = 0.2
 const TRAIL = 0.5
-const SPEED = 0.3
+/** 车辆行驶速度（平面单位 / 秒），封面轨迹的快慢就看这个 */
+const SPEED = 0.18
 const WAIT_S = 1.1
 const REST_S = 1.6
 
