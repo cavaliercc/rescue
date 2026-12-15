@@ -130,6 +130,20 @@ These are passed as custom headers and forwarded by the backend to the external 
   `TechnicianActionRequest` carries GCJ-02 (the current route point, or the `/task-single` page position);
   `ExternalRescueApiService.buildTechBody` converts it, so the auto flow and the manual buttons both send WGS-84 (PR #41, deployed 2026-12-15).
   The H5 channel (`openApi/H5/jis*`) is unchanged: it sends GCJ-02 with `gpsType=gcj02`. 客服介入 (`rms/jis*`) passes the order's own coordinates through unchanged.
+  - **H5 is right as it is, do not convert it.** The platform honours `gpsType=gcj02` and stores the point as is. The App `rms/jis/*` body
+    has no type field, so there the platform assumes WGS-84 and converts, which is what #41 fixed. Checked 2026-12-15 on the H5 orders
+    already in `rescue_task` (run 2026-11-03 / 11-05, H5 code untouched since):
+    | Order | Sign `appPos` vs route start | Arrive `appPos` vs nearest route point | A double conversion would be |
+    |---|---|---|---|
+    | 2611052700013 | 0 m | 0 m (point 4) | 541 m |
+    | 2611052700006 | 0 m | 0 m (point 6) | 335–465 m |
+    | 2611052700011 | 0 m | 0 m (point 6) | 542 m |
+    | 2611032700004 | 0 m | 0 m (point 6) | 490–542 m |
+    | 2611032700003 | — | 0 m (point 6) | 490 m |
+
+    Arrive is matched to the nearest route point, not by time: those November `logs_json` timestamps do not line up with the platform's
+    arrive time, so "which point was reported at arrival" cannot be read off. No new H5 order was run for this, because sign needs an SMS code
+    on a real phone (`h5_prepare` default 18912979138). Run one if the platform may have changed since November.
   - Where to read it back: `queryRescueTaskListByCaseId` (`GET /api/external/rms/task-list/{caseId}`) →
     `jisSignPosition` / `jisArrivePosition` = `{"appPos":{lon, lat, addr, "type":"gcj02"}}`. The platform converts what we send
     to GCJ-02 when it stores it, the same as per-point reports. Start / complete have no stored position.
