@@ -138,8 +138,21 @@ These are passed as custom headers and forwarded by the backend to the external 
     |---|---|---|---|
     | 2612152700001 | before #41 (GCJ-02 sent as is) | — | **538 m** off = the route point converted to GCJ-02 a second time (0 m from that) |
     | 2612152700004 | after #41 (WGS-84) | **0 m** (start point) | **0 m** (point 11); a double conversion would have been 535 m |
-  - Not explained yet: 2612152700001's `jisArrivePosition` also had `sencePhotoPos` (`type:"wgs84"`, the arrival photo), 2612152700004's did not,
-    although its photos were complete (`check_order` 正常, 8 valid photos). The photo code did not change in #41.
+  - **`jisArrivePosition.sencePhotoPos` is a mismatch flag, so it is missing when things are right.** It is not in the platform
+    frontend source, so this rule comes from the data. All 38 App-channel orders in `rescue_task` (2026-12-04 … 12-15) fit it:
+    once the technician **completes**, the platform takes the **last photo of the arrival group** (type 2 + 400, or 2 + 202 + 4)
+    and measures how far it is from the arrival `appPos`. If it is more than **~500 m** away, the platform stores that photo's
+    position, as we uploaded it (`type:"wgs84"`), in `sencePhotoPos`.
+    | Orders | Last arrival-group photo vs arrive `appPos` | `sencePhotoPos` |
+    |---|---|---|
+    | 26 completed, before #41 | 513–793 m (the arrive position was converted twice) | yes (= that photo, 0 m after GCJ conversion) |
+    | 2612072700136, completed, before #41 (Guangzhou) | 453 m | no |
+    | 10 never completed (stopped at arrival, or 2612072700064 stopped after start and was cancelled, photos 929 m off) | — | no |
+    | 2612152700004, completed, after #41 | 169 m (the first two photos 2–3 m) | no |
+
+    So the threshold is between 453 and 513 m, probably 500 m. The check happens at completion, not at start (see 064).
+    After #41 a normal App-channel run should never get `sencePhotoPos`. If one does, its arrival and photos are 500 m+ apart again.
+    To recheck, compare `getCasePictures/v2/{caseId}` (`fileType`, `uploadTime`, `fileLon/Lat`) with the task list (`jisArriveTime`, `jisStartTime`, `jisArrivePosition`).
 - **No per-point reports on orders that upload the whole track.** The platform keeps only the last per-point report, and the segment it falls in
   shows that single point instead of the uploaded ones (`POST oms/getCasePostrackList/{caseId}`, ready ~40 s after completion). Compared on
   2026-12-13: 2612132700008 (reported all the way) 签收→到达 10 / 到达→完成 **1** of 24; 2612132700009 (stopped reporting at arrival)
