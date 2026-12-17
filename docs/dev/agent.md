@@ -21,7 +21,7 @@
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
   `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order` `xpeng_check` `xpeng_run_status`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
-  `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」）
+  `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」） `urge_order`（见下面「客户催单」）
   `xpeng_create` `xpeng_update` `xpeng_cancel` `xpeng_urge` `xpeng_run_cases` `xpeng_run_stop`（见下面「小鹏多项目拆单」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
 - **确认机制**（`PendingActions`）：写工具的 handler 只做预检并返回 `Proposal(title, summary, executor)`；`AgentService`
@@ -242,6 +242,14 @@
   - 下单 / 变更 / 取消 / 催单都在真实平台上跑过（2026-12-07，见上面首轮结果），接口都回 `[0]`，实际效果：
     下单在广州按项目拆单生效；变更项目没有生成新订单；整单取消对未派单、已调度的单整组生效，组里有单已到达 / 已完成时没派单的那张 30 秒内没取消；
     催单在平台上落到哪张单、怎么展示还没核对。
+- **客户催单 `urge_order`**（`OrderUrge`，2026-12-17 起，写，需确认）：以订单来源客户（保险公司）的身份催单，
+  `POST /api/order/appApi/insurer/insurerUrge`，body `{caseId, liaisonContent, appId, appSecret}`，**不带 esb-token**。
+  - appId / appSecret 是平台「客户管理」里每家客户公司的接口凭证（如 1016 江苏人保 = `P0040194@1016` / `1016@app321test`），
+    不写配置：预检按订单 `caseFromOrgId` 用**管理员账号**（admin@1000）现查 `GET /api/oms/company/{orgId}` 的 `detail.appId / appSecret`
+    （坐席账号查回 `[10] 无权做此操作`，2026-12-17 实测）。这家没配凭证就在预检里拒。确认卡只显示 appId，不显示 secret。
+  - 预检：订单 36 / 38 / 40 拒；内容默认「请尽快安排救援」，≤ 200 字。小鹏工单催单仍走 `xpeng_urge`；坐席响应客户催单异常是 `respond_order`。
+  - 不存在的 caseId 平台回 `[99] 系统错误！`（不是「查无订单」），所以预检先查单。
+
 - **`tech_busy`**（`TechBusy` + `VehicleTasks`）：技师在平台上被哪几单占着。**先走快路**（2026-11-30 起，接口从 `ai-control/catalog`
   的 v3 接口清单里找到）：`GET oms/queryBindVehJis/{1057}`（车 ↔ 技师，缓存 10 分钟）→ `GET oms/monitorCenter/vehTaskList/{vehId}`
   （车上当前任务，4098 = 没有），坐席令牌，热的时候工具 1.3 s。快路查不到「调度时没带车」的单；技师没绑车 / 接口失败才退回下面的扫描，

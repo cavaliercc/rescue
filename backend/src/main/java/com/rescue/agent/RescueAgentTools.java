@@ -124,6 +124,14 @@ public class RescueAgentTools {
         this.batchCancel = batchCancel;
     }
 
+    /** 客户催单；单测里可以不设（不设就不注册 urge_order） */
+    private OrderUrge urge;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setUrge(OrderUrge urge) {
+        this.urge = urge;
+    }
+
     /** 小鹏多项目拆单测试；单测里可以不设（不设就不注册 xpeng_create / xpeng_check） */
     private XpengOrders xpeng;
 
@@ -901,6 +909,20 @@ public class RescueAgentTools {
                     OrderCreation.Plan plan = creation.plan(params);
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
                 }));
+
+        if (urge != null) {
+            list.add(new AgentTool("urge_order",
+                    "客户催单（写操作，需用户确认）：用保险公司催单接口（appApi/insurer/insurerUrge）以订单来源机构的身份催一张平台订单，"
+                            + "催单内容（liaisonContent）会推给坐席。用户说「催单 / 催一下这单 / 模拟客户催单」时用它；"
+                            + "小鹏工单的催单用 xpeng_urge；坐席响应客户催单异常用 respond_order。",
+                    schema(Map.of(
+                            "caseId", str("订单号或外部单号"),
+                            "content", str("催单内容，默认「" + OrderUrge.DEFAULT_CONTENT + "」，最长 200 字")), "caseId"), true,
+                    args -> {
+                        OrderUrge.Plan plan = urge.plan(requireCaseId(args, "caseId"), strArg(args, "content", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> urge.run(plan));
+                    }));
+        }
 
         Map<String, Object> catProps = new LinkedHashMap<>();
         catProps.put("caseId", str("订单号"));

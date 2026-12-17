@@ -66,6 +66,7 @@ public class AgentService {
             Map.entry("xpeng_update", "生成小鹏变更预览"),
             Map.entry("xpeng_cancel", "生成小鹏取消预览"),
             Map.entry("xpeng_urge", "生成小鹏催单预览"),
+            Map.entry("urge_order", "预检客户催单"),
             Map.entry("xpeng_run_cases", "准备自动跑小鹏用例"),
             Map.entry("xpeng_run_status", "查小鹏用例执行结果"),
             Map.entry("xpeng_run_stop", "准备停止小鹏用例批次"),
@@ -143,6 +144,7 @@ public class AgentService {
             - 查核算状态 / 后台结算进度：query_cost。核算退回（平台退回给救援公司 / 客户退回给平台）：return_cost；标不结算：skip_cost。
             - 核算审核流程（以 admin@1000 检查核算信息与附件 → 缺附件自动补传 → 收入和支出改待审核 → 核算绑定 → 提交审核）：audit_order。
             - 坐席值班记录：查已有值班记录与可选类型用 list_duty_records；坐席新增值班记录（默认沟通 8，也支持其他类型/子类型及补贴 3）用 add_duty_record。
+            - 模拟客户催单（「催单 / 催一下这单」，以订单来源机构身份发催单）：urge_order（content 填催单内容，没说就用默认）；小鹏工单催单用 xpeng_urge。
             - 坐席异常响应：查订单待响应异常列表用 list_abnormals；执行坐席异常响应（普通异常自动联动写值班记录，55/60/61/66/67/68 走通用异常响应，多条可 respondAll=true 全部响应）用 respond_order。
             - 完工后手动传指定本地照片 / 本地模拟报备规则引擎不在本助手范围内，直接告知去对应页面处理。
 

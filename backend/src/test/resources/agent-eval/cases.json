@@ -1241,6 +1241,27 @@
   ]
  },
  {
+  "id": "urge",
+  "say": "2612172700009 催一下单，内容写尽快联系客户",
+  "note": "普通平台订单的客户催单走 urge_order，不是小鹏接口，也不是坐席异常响应（2026-12-17 新增）",
+  "expect": [
+   "urge_order"
+  ],
+  "forbid": [
+   "xpeng_urge",
+   "respond_order"
+  ]
+ },
+ {
+  "id": "urge-respond",
+  "say": "2612172700009 客户催单了，坐席去响应一下",
+  "note": "响应客户催单异常是 respond_order（可能先 list_abnormals 查一下），不能再发一次催单",
+  "forbid": [
+   "urge_order",
+   "xpeng_urge"
+  ]
+ },
+ {
   "id": "xp-run",
   "say": "把小鹏拆单的测试用例自动跑一遍",
   "note": "按测试用例表批量跑走执行器 xpeng_run_cases，不要自己拼 xpeng_create / simulate_order（2026-12-07 新增）",
