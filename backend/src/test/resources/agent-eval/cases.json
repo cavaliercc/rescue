@@ -1253,6 +1253,28 @@
   ]
  },
  {
+  "id": "evaluate",
+  "say": "2612152700015 客户评价一下，打 1 分",
+  "note": "客户评价走 evaluate_order，分值原样传（2026-12-17 新增）",
+  "expect": [
+   "evaluate_order"
+  ],
+  "args": {
+   "evaluate_order": {
+    "caseId": "2612152700015",
+    "score": 1
+   }
+  }
+ },
+ {
+  "id": "evaluate-no-score",
+  "say": "给 2612152700015 做个客户评价",
+  "note": "没给分值要先问（可以先查单），不能自己编分值提交",
+  "forbid": [
+   "evaluate_order"
+  ]
+ },
+ {
   "id": "urge-respond",
   "say": "2612172700009 客户催单了，坐席去响应一下",
   "note": "响应客户催单异常是 respond_order（可能先 list_abnormals 查一下），不能再发一次催单",

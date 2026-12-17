@@ -124,12 +124,12 @@ public class RescueAgentTools {
         this.batchCancel = batchCancel;
     }
 
-    /** 客户催单；单测里可以不设（不设就不注册 urge_order） */
-    private OrderUrge urge;
+    /** 客户侧接口（催单 / 评价）；单测里可以不设（不设就不注册 urge_order / evaluate_order） */
+    private OrderInsurer insurer;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setUrge(OrderUrge urge) {
-        this.urge = urge;
+    void setInsurer(OrderInsurer insurer) {
+        this.insurer = insurer;
     }
 
     /** 小鹏多项目拆单测试；单测里可以不设（不设就不注册 xpeng_create / xpeng_check） */
@@ -910,17 +910,28 @@ public class RescueAgentTools {
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
                 }));
 
-        if (urge != null) {
+        if (insurer != null) {
             list.add(new AgentTool("urge_order",
                     "客户催单（写操作，需用户确认）：用保险公司催单接口（appApi/insurer/insurerUrge）以订单来源机构的身份催一张平台订单，"
                             + "催单内容（liaisonContent）会推给坐席。用户说「催单 / 催一下这单 / 模拟客户催单」时用它；"
                             + "小鹏工单的催单用 xpeng_urge；坐席响应客户催单异常用 respond_order。",
                     schema(Map.of(
                             "caseId", str("订单号或外部单号"),
-                            "content", str("催单内容，默认「" + OrderUrge.DEFAULT_CONTENT + "」，最长 200 字")), "caseId"), true,
+                            "content", str("催单内容，默认「" + OrderInsurer.DEFAULT_CONTENT + "」，最长 200 字")), "caseId"), true,
                     args -> {
-                        OrderUrge.Plan plan = urge.plan(requireCaseId(args, "caseId"), strArg(args, "content", null));
-                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> urge.run(plan));
+                        OrderInsurer.UrgePlan plan = insurer.planUrge(requireCaseId(args, "caseId"), strArg(args, "content", null));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> insurer.runUrge(plan));
+                    }));
+            list.add(new AgentTool("evaluate_order",
+                    "客户评价（写操作，需用户确认）：用保险公司评价接口（appApi/insurer/evaluationRescue）以订单来源机构的身份给已完成 / 空驶的订单打分，"
+                            + "分值原样提交，提交后回查平台显示的评价档位。用户说「评价 / 打分 / 给这单评 N 分」时用它。"
+                            + "分值没有默认值：用户这句话里没说具体分数时不要调用，先问用户打几分，绝不自己编（好评 / 差评也要先问具体分值）。",
+                    schema(Map.of(
+                            "caseId", str("订单号或外部单号"),
+                            "score", integer("评价分值（evaluationScore），必须是用户明确说出的数字，原样传；实测 1 在平台显示为「不满意」")), "caseId", "score"), true,
+                    args -> {
+                        OrderInsurer.EvaluatePlan plan = insurer.planEvaluate(requireCaseId(args, "caseId"), args.get("score"));
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> insurer.runEvaluate(plan));
                     }));
         }
 
