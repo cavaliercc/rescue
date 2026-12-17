@@ -342,6 +342,7 @@ class AgentEvalTest {
         tools.setH5(mock(OrderH5.class));
         tools.setXpeng(mock(XpengOrders.class));
         tools.setXpengRunner(mock(XpengCaseRunner.class));
+        tools.setInsurer(mock(OrderInsurer.class));
         return new AgentToolRegistry(tools.all(), new ObjectMapper());
     }
 

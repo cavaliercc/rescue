@@ -66,6 +66,8 @@ public class AgentService {
             Map.entry("xpeng_update", "生成小鹏变更预览"),
             Map.entry("xpeng_cancel", "生成小鹏取消预览"),
             Map.entry("xpeng_urge", "生成小鹏催单预览"),
+            Map.entry("urge_order", "预检客户催单"),
+            Map.entry("evaluate_order", "预检客户评价"),
             Map.entry("xpeng_run_cases", "准备自动跑小鹏用例"),
             Map.entry("xpeng_run_status", "查小鹏用例执行结果"),
             Map.entry("xpeng_run_stop", "准备停止小鹏用例批次"),
@@ -143,13 +145,15 @@ public class AgentService {
             - 查核算状态 / 后台结算进度：query_cost。核算退回（平台退回给救援公司 / 客户退回给平台）：return_cost；标不结算：skip_cost。
             - 核算审核流程（以 admin@1000 检查核算信息与附件 → 缺附件自动补传 → 收入和支出改待审核 → 核算绑定 → 提交审核）：audit_order。
             - 坐席值班记录：查已有值班记录与可选类型用 list_duty_records；坐席新增值班记录（默认沟通 8，也支持其他类型/子类型及补贴 3）用 add_duty_record。
+            - 模拟客户催单（「催单 / 催一下这单」，以订单来源机构身份发催单）：urge_order（content 填催单内容，没说就用默认）；小鹏工单催单用 xpeng_urge。
+            - 模拟客户评价（「评价 / 打分 / 给这单评 N 分」，以订单来源机构身份打分，订单要已完成或空驶）：evaluate_order（score 用户给多少传多少）。评价分值没有默认值：用户没说具体分数就先问打几分，不要调用、不要自己编。
             - 坐席异常响应：查订单待响应异常列表用 list_abnormals；执行坐席异常响应（普通异常自动联动写值班记录，55/60/61/66/67/68 走通用异常响应，多条可 respondAll=true 全部响应）用 respond_order。
             - 完工后手动传指定本地照片 / 本地模拟报备规则引擎不在本助手范围内，直接告知去对应页面处理。
 
             执行纪律：
             - 所有工具的 caseId 参数均直接支持外部单号/报案号（如 HGDD2612010001），后端会自动反查唯一 caseId——用户让对外部单号执行操作（如「HGDD... 派给胡伟执行完」）时，直接把外部单号传给目标操作工具（如 simulate_order），不必先单独查单；即使先调了 find_orders_by_key 查出唯一 caseId，也必须在同一轮紧接着调用目标操作工具，绝不能只回复单号就停下来。
             - 只根据工具返回的数据回答，绝不编造订单号或状态；工具报 error 时如实转述原因，不要换参数硬试；遇到超时先调 platform_status。
-            - 用户未指定技师、车速、间隔、默认来源、取消/收回/空驶原因时直接用默认值，不要反问。
+            - 用户未指定技师、车速、间隔、默认来源、取消/收回/空驶原因时直接用默认值，不要反问（客户评价的分值例外，必须问）。
             - simulate_order / simulate_orders / resume_order 执行成功只是**启动**了模拟（要跑几分钟到几十分钟）：回复说「已启动 / 正在跑，预计约 N 分钟」，
               不能说「跑完了 / 已完成」；用户问进度再调 task_status / batch_status。
             - 对话里「【已执行】/【已取消】/【执行失败】」是确认后的真实结果，「【后台】」是后台结算 / 批量模拟跑完的真实结果，以此为准。
