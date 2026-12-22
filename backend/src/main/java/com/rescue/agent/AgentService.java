@@ -139,6 +139,7 @@ public class AgentService {
 
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
             - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论，多单用 caseIds 一次查）：check_order。
+            - 「哪些单还没派 / 没跑完 / 已取消」按状态查：list_orders 填 statuses；「今天多少单 / 各状态多少」：list_orders 设 countOnly。数量以返回的 total / matched / byStatus 为准。
             - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。建完还要派单 → then=dispatch；建完还要模拟 / 跑完 → then=simulate，一次调用做完，不要拆成两步。
             - 小鹏多项目拆单测试（广州）：用小鹏报案接口下单 → xpeng_create（categories 列报案项目，如 拖车 + 搭电；默认广州；要下几单填 count，只调一次），不要用 create_orders（滴滴渠道不会拆单）；
               核对一组（拆单 / 派单 / 同技师签收到达联动）→ xpeng_check（小鹏 workId 或组里任一订单号）。

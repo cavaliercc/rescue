@@ -161,6 +161,9 @@ public class BatchSimulation {
                 lines.add("· 每单跑完后排进后台自动走核算到「" + OrderSettlement.STOP_LABEL.get(params.settleStopAt())
                         + "」（等核算记录生成，一次走一单，每单结果各记一条操作记录）");
             }
+            if (params.techs() != null && params.techs().size() > 1 && items.stream().anyMatch(it -> !it.bound())) {
+                lines.add("· 技师要是因违规被平台禁止接单，他的单自动换给这批里同公司的其他技师");
+            }
             lines.add("· 确认后在后台跑，可以随时「停止批量」（不再启动后面的单，在跑的照常跑完）");
             for (String w : warnings) lines.add("⚠ " + w);
             return String.join("\n", lines);
@@ -171,9 +174,11 @@ public class BatchSimulation {
 
     static final class Item {
         final String caseId;
-        final String techKey;
-        final String techName;
+        /** 技师被平台禁止接单时会换人 */
+        volatile String techKey;
+        volatile String techName;
         final boolean bound;
+        volatile String swapNote = "";
         volatile ItemState state = ItemState.WAITING;
         volatile String taskId;
         volatile String message = "";
@@ -201,6 +206,8 @@ public class BatchSimulation {
         final Params params;
         final List<Item> items;
         final AtomicInteger workersLeft;
+        /** 每位技师一把锁：换人后别的队列也可能用他，保证他同时只跑这批里的一单 */
+        final Map<String, java.util.concurrent.locks.ReentrantLock> techLocks = new ConcurrentHashMap<>();
         volatile boolean stopRequested;
         volatile LocalDateTime finishedAt;
 
@@ -345,7 +352,7 @@ public class BatchSimulation {
         List<OrderSimulation.Tech> all = sim.candidates();
         List<String> out = new ArrayList<>();
         for (OrderSimulation.Tech t : all) {
-            if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) out.add(t.key());
+            if (taskService.activeTaskIds(null, t.jisId()).isEmpty() && !sim.isBanned(t.jisId())) out.add(t.key());
         }
         if (out.isEmpty()) all.forEach(t -> out.add(t.key()));
         for (OrderSimulation.Plan c : checks) {
@@ -422,9 +429,37 @@ public class BatchSimulation {
 
     private void runOne(Batch batch, Item it) {
         long deadline = System.currentTimeMillis() + taskTimeoutMs;
+        Set<String> tried = new java.util.HashSet<>();
         try {
-            String jisId = sim.techOf(it.techKey).jisId();
-            it.message = "等 " + it.techName + " 手上的任务跑完";
+            // 这位技师前面的单已经被拒过：别再试，直接换（没得换就照常试一次）
+            if (!it.bound && sim.isBanned(sim.techOf(it.techKey).jisId())) swapTech(batch, it, tried);
+            while (true) {
+                try {
+                    runWith(batch, it, sim.techOf(it.techKey).jisId(), deadline);
+                    return;
+                } catch (OrderSimulation.TechBannedException e) {
+                    if (!swapTech(batch, it, tried)) {
+                        set(batch, it, ItemState.FAILED, e.getMessage() + "（这批里没有同公司的其他技师可换）");
+                        return;
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            set(batch, it, ItemState.FAILED, e.getMessage());
+            log.warn("[agent] 批量 {} 订单 {} 失败: {}", batch.id, it.caseId, e.getMessage());
+        }
+    }
+
+    /** 用这位技师跑这单并等它结束；全程占着他的锁 */
+    private void runWith(Batch batch, Item it, String jisId, long deadline) {
+        java.util.concurrent.locks.ReentrantLock lock = batch.techLocks.computeIfAbsent(jisId,
+                k -> new java.util.concurrent.locks.ReentrantLock());
+        it.message = it.swapNote + "等 " + it.techName + " 手上的任务跑完";
+        if (!waitUntil(lock::tryLock, batch, deadline)) {
+            finishWaiting(batch, it, "等技师空闲超时");
+            return;
+        }
+        try {
             if (!waitUntil(() -> taskService.activeTaskIds(null, jisId).isEmpty(), batch, deadline)) {
                 finishWaiting(batch, it, "等技师空闲超时");
                 return;
@@ -439,10 +474,41 @@ public class BatchSimulation {
             it.taskId = r.taskId();
             set(batch, it, ItemState.RUNNING, r.routeKm() + " km，" + r.totalPoints() + " 个上报点，约 " + r.estimatedMinutes() + " 分钟");
             awaitTask(batch, it, deadline);
-        } catch (RuntimeException e) {
-            set(batch, it, ItemState.FAILED, e.getMessage());
-            log.warn("[agent] 批量 {} 订单 {} 失败: {}", batch.id, it.caseId, e.getMessage());
+        } finally {
+            lock.unlock();
         }
+    }
+
+    /**
+     * 技师被平台禁止接单：把这单换给这批里同公司、没试过、没被禁、没被批外的单占着的技师，挑剩余单数最少的。
+     * 只在这批用到的技师里换（点名了几位就只在这几位里）。没有人选返回 false，单子不变。
+     */
+    private boolean swapTech(Batch batch, Item it, Set<String> tried) {
+        OrderSimulation.Tech cur = sim.techOf(it.techKey);
+        tried.add(cur.jisId());
+        boolean midway = batch.params.stopAfter() != null && !"dispatched".equals(batch.params.stopAfter());
+        Set<String> ours = batch.items.stream().map(i -> i.caseId).collect(java.util.stream.Collectors.toSet());
+        OrderSimulation.Tech best = null;
+        long bestLoad = Long.MAX_VALUE;
+        for (String key : batch.params.techs()) {
+            OrderSimulation.Tech t = sim.techOf(key);
+            if (tried.contains(t.jisId()) || sim.isBanned(t.jisId()) || sim.companyOf(t) != sim.companyOf(cur)) continue;
+            long load = batch.items.stream().filter(i -> i != it && i.techKey.equals(key))
+                    .filter(i -> midway ? i.state != ItemState.FAILED && i.state != ItemState.SKIPPED : !i.ended()).count();
+            if (midway && load > 0) continue; // 停在中途时他会一直挂着自己那单
+            if (load >= bestLoad) continue;
+            if (techBusy != null && batch.params.autoTechnicianFlow() && !"dispatched".equals(batch.params.stopAfter())
+                    && techBusy.blockingFor(t.jisId(), 14).stream().anyMatch(h -> !ours.contains(h.caseId()))) continue;
+            best = t;
+            bestLoad = load;
+        }
+        if (best == null) return false;
+        it.swapNote = cur.name() + " 因违规被平台禁止接单，换成 " + best.name() + "；";
+        it.techKey = best.key();
+        it.techName = best.name();
+        set(batch, it, ItemState.WAITING, "等 " + best.name() + " 空闲");
+        log.info("[agent] 批量 {} 订单 {}：{} 被禁止接单，换成 {}", batch.id, it.caseId, cur.name(), best.name());
+        return true;
     }
 
     /** 等已启动的这单跑完，按停止点判定成败 */
@@ -482,7 +548,7 @@ public class BatchSimulation {
 
     private void set(Batch batch, Item it, ItemState state, String message) {
         it.state = state;
-        it.message = message;
+        it.message = it.swapNote + message;
         persist(batch);
     }
 

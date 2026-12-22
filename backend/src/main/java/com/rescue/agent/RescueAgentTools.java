@@ -192,35 +192,25 @@ public class RescueAgentTools {
                 schema(Map.of("key", str("客户订单号或关键字")), "key"), false,
                 args -> compact(unwrap(orders.queryCaseIdListByKey(requireStr(args, "key"))))));
 
+        OrderList orderList = new OrderList(orders, ORDER_ROW_FIELDS);
         list.add(new AgentTool("list_orders",
-                "按报案日期范围分页列出平台订单（每行只含订单号、状态、来源、项目、城市、地址、车牌、车主）。"
-                        + "日期格式 yyyy-MM-dd，不给就是今天。",
+                "按报案日期范围分页列出平台订单（每行只含订单号、状态、来源、项目、城市、地址、车牌、车主），可按状态、来源筛选。"
+                        + "日期格式 yyyy-MM-dd，不给就是今天。total 是范围内总单数；带 statuses 时会翻完整个范围再筛，matched 是符合的总数、"
+                        + "byStatus 是各状态单数——直接用这些数字，不要自己一页页数。只问数量（今天多少单、各状态多少）时设 countOnly。",
                 schema(Map.of(
                         "beginDate", str("开始日期 yyyy-MM-dd"),
                         "endDate", str("结束日期 yyyy-MM-dd"),
+                        "statuses", Map.of("type", "array", "items", Map.of("type", "integer"),
+                                "description", "只要这些状态的单（状态码）：0 未派单，10 已派单，20 供应商已签收，22 供应商已调度，25 救援中，36 已完成，38 空驶，40 已取消。"
+                                        + "「还没派」= [0]；「没跑完 / 进行中」= [0,10,20,22,25]"),
+                        "caseFromOrgId", integer("只看这个来源机构（客户）的单"),
+                        "countOnly", bool("只要各状态的单数，不列订单，默认 false"),
                         "page", integer("页码，从 1 开始，默认 1"),
                         "pageSize", integer("每页条数，默认 20，最多 50"))), false,
-                args -> {
-                    String today = com.rescue.util.PlatformTime.now().toLocalDate().toString();
-                    int page = Math.max(1, intArg(args, "page", 1));
-                    int size = Math.min(50, Math.max(1, intArg(args, "pageSize", 20)));
-                    Map<String, Object> body = new LinkedHashMap<>();
-                    body.put("beginDate", strArg(args, "beginDate", today));
-                    body.put("endDate", strArg(args, "endDate", today));
-                    body.put("startRow", (page - 1) * size);
-                    body.put("maxSize", size);
-                    Object data = unwrap(orders.queryOrderManage(body));
-                    List<Object> rows = rowsOf(data);
-                    List<Object> slim = new ArrayList<>();
-                    for (Object r : rows) slim.add(pick(r, ORDER_ROW_FIELDS));
-                    Map<String, Object> out = new LinkedHashMap<>();
-                    out.put("page", page);
-                    out.put("pageSize", size);
-                    out.put("count", slim.size());
-                    out.put("hasMore", slim.size() >= size);
-                    out.put("rows", slim);
-                    return out;
-                }));
+                args -> orderList.run(new OrderList.Query(strArg(args, "beginDate", null), strArg(args, "endDate", null),
+                        args.get("caseFromOrgId") == null ? null : (Integer) intArg(args, "caseFromOrgId", 0),
+                        OrderList.statuses(stringList(args.get("statuses"))), boolArg(args, "countOnly", false),
+                        Math.max(1, intArg(args, "page", 1)), Math.min(50, Math.max(1, intArg(args, "pageSize", 20)))))));
 
         list.add(new AgentTool("task_status",
                 "查 GPS 模拟任务的状态。给 taskId（TASK_xxx）或 workId 查单个；不给就列出所有进行中的任务。"
@@ -388,9 +378,14 @@ public class RescueAgentTools {
                     }
                     ReportFiling.Plan reportPlan = report;
                     String stage = reportAt;
+                    boolean named = first.tech() != null;
+                    if (!named && plan.needDispatch()) {
+                        summary += "\n· 技师要是因违规被平台禁止接单，自动换同公司下一位空闲的";
+                    }
                     // 执行时用确认卡上那条路线（随机终点不重抽）
                     return new PendingActions.Proposal("模拟订单 " + params.caseId(), summary, () -> {
-                        OrderSimulation.Result r = simulation.run(params, plan.route());
+                        OrderSimulation.Result r = named ? runNamed(plan)
+                                : simulation.runSwapping(params, plan.route(), tried -> freeTechs(plan, tried).findFirst().orElse(null));
                         if (reportPlan == null) return r;
                         List<String> done = new ArrayList<>(r.done());
                         if (r.taskId() != null && r.autoTechnicianFlow()) {
@@ -1266,15 +1261,38 @@ public class RescueAgentTools {
         if (p.tech() != null || !plan.needDispatch() || !p.autoTechnicianFlow() || p.dispatchOnly()) return plan;
         java.util.Set<String> group = simulation.sameGroup(plan.order(), p.caseId());
         if (blockers(plan.tech().jisId(), p.caseId()).stream().allMatch(h -> group.contains(h.caseId()))) return plan;
-        for (OrderSimulation.Tech t : simulation.candidatesFor(plan.rescueOrgId())) {
-            if (t.jisId().equals(plan.tech().jisId())) continue;
-            if (!taskService.activeTaskIds(null, t.jisId()).isEmpty() || !blockers(t.jisId(), p.caseId()).isEmpty()) continue;
+        for (OrderSimulation.Tech t : freeTechs(plan, java.util.Set.of(plan.tech().jisId())).toList()) {
             OrderSimulation.Plan swapped = simulation.check(p.withTech(t.key())).withRoute(plan.route());
             TechBusy.Holding h = blockers(plan.tech().jisId(), p.caseId()).get(0);
             swapped.warnings().add(0, plan.tech().name() + " 在平台上被 " + h.caseId() + " 占着，自动换成 " + t.name());
             return swapped;
         }
         return plan; // 都被占：照常走下面的拦截，报出原因
+    }
+
+    /** 同公司里能接这单的其他技师：没试过、没被平台禁止接单、本系统和平台上都没活（按需逐个查，用几个查几个） */
+    private java.util.stream.Stream<OrderSimulation.Tech> freeTechs(OrderSimulation.Plan plan, java.util.Set<String> tried) {
+        boolean flow = plan.params().autoTechnicianFlow() && !plan.params().dispatchOnly();
+        return simulation.candidatesFor(plan.rescueOrgId()).stream()
+                .filter(t -> !tried.contains(t.jisId()) && !simulation.isBanned(t.jisId()))
+                .filter(t -> taskService.activeTaskIds(null, t.jisId()).isEmpty())
+                .filter(t -> !flow || blockers(t.jisId(), plan.params().caseId()).isEmpty());
+    }
+
+    /** 用户点名的技师不擅自换：被禁止接单就报错，顺带说同公司还有谁空着 */
+    private OrderSimulation.Result runNamed(OrderSimulation.Plan plan) {
+        try {
+            return simulation.run(plan.params(), plan.route());
+        } catch (OrderSimulation.TechBannedException e) {
+            List<String> free = List.of();
+            try {
+                free = freeTechs(plan, java.util.Set.of(e.tech.jisId())).limit(3).map(OrderSimulation.Tech::name).toList();
+            } catch (RuntimeException ignored) {
+                // 查不到人选不影响报原来的错
+            }
+            throw new IllegalStateException(e.getMessage() + (free.isEmpty() ? "（同公司没有查到别的空闲技师）"
+                    : "。你点名了 " + e.tech.name() + "，没有自动换人；同公司现在空闲的：" + String.join("、", free) + "，要换就说换谁"), e);
+        }
     }
 
     /** 建单前能查的先查：公司名、技师名、是不是已有批量在跑——订单建了删不掉，别建完才发现后一步做不了 */
