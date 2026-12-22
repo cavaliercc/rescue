@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -266,7 +267,8 @@ class BatchSimulationTest {
     @Test
     void waitsForATechnicianWhoIsStillBusyWithAnotherTask() throws Exception {
         orders("A", null, "B", null);
-        when(tasks.activeTaskIds(isNull(), eq("101"))).thenReturn(List.of("TASK_other"));
+        AtomicBoolean busy = new AtomicBoolean(true);
+        when(tasks.activeTaskIds(isNull(), eq("101"))).thenAnswer(inv -> busy.get() ? List.of("TASK_other") : List.of());
         BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
         assertTrue(plan.summary().contains("手上还有任务在跑"));
 
@@ -275,7 +277,7 @@ class BatchSimulationTest {
         assertTrue(started.isEmpty(), "胡伟没空，A 要等");
         assertTrue(String.valueOf(row(batch.status(id), "A").get("message")).contains("等 胡伟"));
 
-        when(tasks.activeTaskIds(isNull(), eq("101"))).thenReturn(List.of());
+        busy.set(false);
         awaitStarted(1);
         taskStates.put("TASK_A", TaskService.TaskState.completed);
         awaitStarted(2);
@@ -358,11 +360,14 @@ class BatchSimulationTest {
     /** 胡伟被平台禁止接单：调度到他就抛 */
     private void huIsBanned() {
         OrderSimulation.Tech hu = sim.techOf("hu");
+        // 批次线程跑起来后不能再对 mock 打桩（会和别的线程的调用串在一起），这里先设好，之后只改标志
+        AtomicBoolean banned = new AtomicBoolean();
+        when(sim.isBanned("101")).thenAnswer(inv -> banned.get());
         when(sim.run(any(OrderSimulation.Params.class))).thenAnswer(inv -> {
             OrderSimulation.Params p = inv.getArgument(0);
             started.add(p.caseId() + "@" + p.tech());
             if ("hu".equals(p.tech())) {
-                when(sim.isBanned("101")).thenReturn(true);
+                banned.set(true);
                 throw new OrderSimulation.TechBannedException("胡伟 调度不了，禁止接单", hu, List.of(), null);
             }
             String taskId = "TASK_" + p.caseId();

@@ -8,7 +8,7 @@ Auth 一列是服务端实际的校验：只有 `/api/agent/**` 需要 JWT，其
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/auth/login` | No | Login, returns JWT |
+| POST | `/api/auth/login` | No | Login, returns JWT. Failures are HTTP 200 with body `code`: 401 wrong credentials, 429 locked (5 failures per account + IP → 5 min, in memory, `LoginAttempts`) |
 | GET | `/api/cases` | No | List rescue cases (paginated, keyword search) |
 | GET | `/api/cases/{caseId}` | No | Case detail |
 | POST | `/api/cases/{caseId}/agent-assign` | No | Agent assigns the order to a rescue company (`?rescueOrgId=`) |

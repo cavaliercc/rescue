@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { loginTarget } from '@/utils/loginRedirect'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -133,14 +134,14 @@ const router = createRouter({
   ],
 })
 
-// 登录守卫：未登录只能停留在封面 /welcome；已登录访问封面则直接进系统。
+// 登录守卫：未登录只能停留在封面 /welcome（记下原来要去的页面，登录后送回去）；已登录访问封面则直接进系统。
 router.beforeEach((to) => {
   const isLoggedIn = !!localStorage.getItem('token')
   if (to.path !== '/welcome' && !isLoggedIn) {
-    return '/welcome'
+    return { path: '/welcome', query: { redirect: to.fullPath } }
   }
   if (to.path === '/welcome' && isLoggedIn) {
-    return '/dashboard'
+    return loginTarget(to.query.redirect)
   }
 })
 
