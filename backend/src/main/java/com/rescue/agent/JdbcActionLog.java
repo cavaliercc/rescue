@@ -207,7 +207,7 @@ public class JdbcActionLog implements ActionLog {
     public List<Background> background(String owner, String caseId, Instant after, int limit) {
         if (!ready) return List.of();
         StringBuilder sql = new StringBuilder("SELECT id, owner, tool, title, status, result, error, decided_at FROM agent_action_log "
-                + "WHERE title LIKE ? AND status IN ('done','failed','cancelled') AND decided_at IS NOT NULL");
+                + "WHERE title LIKE ? AND status IN ('done','partial','failed','cancelled') AND decided_at IS NOT NULL");
         List<Object> args = new ArrayList<>();
         args.add("%" + BACKGROUND_MARK + "%");
         if (notBlank(owner)) {

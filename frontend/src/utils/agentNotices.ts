@@ -33,10 +33,10 @@ function claim(id: string): boolean {
 
 function show(n: AgentNotice, router: Router) {
   ElNotification({
-    title: n.status === 'done' ? '后台完成' : n.status === 'failed' ? '后台失败' : '后台已撤销',
+    title: n.status === 'done' ? '后台完成' : n.status === 'partial' ? '跑完，有未通过' : n.status === 'failed' ? '后台失败' : '后台已撤销',
     message: `${n.title}\n${n.text}`,
-    type: n.status === 'done' ? 'success' : n.status === 'failed' ? 'error' : 'info',
-    duration: n.status === 'failed' ? 0 : 15_000,
+    type: n.status === 'done' ? 'success' : n.status === 'partial' ? 'warning' : n.status === 'failed' ? 'error' : 'info',
+    duration: n.status === 'failed' || n.status === 'partial' ? 0 : 15_000,
     customClass: 'agent-notice',
     onClick: () => {
       if (router.currentRoute.value.path !== '/agent') router.push('/agent')

@@ -72,10 +72,10 @@ const TOOL_LABEL: Record<string, string> = {
   audit_order: '核算审核', settle_order: '核算全流程', settle_orders: '批量核算', cancel_settle: '撤销结算', return_cost: '核算退回', skip_cost: '核算不结算', add_duty_record: '值班记录', respond_order: '响应异常', update_rescue_category: '改服务项目', arrive_order: '提前到达', update_book_time: '改预约时间', add_rescue_case: '追加救援', update_address: '改地址', reorder_case: '重新下单',
 }
 const STATUS_LABEL: Record<string, string> = {
-  done: '已执行', failed: '执行失败', cancelled: '已取消', expired: '已过期', pending: '待确认',
+  done: '已执行', partial: '有未通过', failed: '执行失败', cancelled: '已取消', expired: '已过期', pending: '待确认',
 }
 const STATUS_BADGE: Record<string, string> = {
-  done: 'rc-badge--running', failed: 'rc-badge--danger', cancelled: 'rc-badge--idle', expired: 'rc-badge--idle', pending: 'rc-badge--paused',
+  done: 'rc-badge--running', partial: 'rc-badge--paused', failed: 'rc-badge--danger', cancelled: 'rc-badge--idle', expired: 'rc-badge--idle', pending: 'rc-badge--paused',
 }
 
 const q = reactive({ keyword: '', tool: '', status: '', mine: false, page: 1, size: 20 })
