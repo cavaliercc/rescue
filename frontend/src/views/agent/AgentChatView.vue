@@ -153,7 +153,6 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentProgressEvent, type AgentStep, type AgentTemplate } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
@@ -243,7 +242,6 @@ const EXAMPLES = [
   { text: '客户 1069 故障单能报哪些报备场景？', send: true },
 ]
 
-const router = useRouter()
 const auth = useAuthStore()
 const config = ref<AgentConfig | null>(null)
 const configError = ref('')
@@ -320,10 +318,7 @@ async function scrollToBottom() {
 }
 
 function onAuthLost() {
-  // 几个请求会同时收到 401，只跳一次
-  if (!auth.isLoggedIn) return
-  auth.logout()
-  router.push({ path: '/welcome', query: { expired: '1', redirect: router.currentRoute.value.fullPath } })
+  // 跳回登录页由 api 层统一做（utils/session.ts），这里只是不再报错
 }
 
 async function loadConfig() {

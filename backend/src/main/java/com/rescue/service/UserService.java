@@ -28,6 +28,10 @@ public class UserService implements UserDetailsService {
                 user.getUsername(), user.getPassword(), Collections.emptyList());
     }
 
+    public boolean exists(String username) {
+        return userMapper.exists(new LambdaQueryWrapper<User>().eq(User::getUsername, username));
+    }
+
     public User findByUsername(String username) {
         return userMapper.selectOne(
                 new LambdaQueryWrapper<User>().eq(User::getUsername, username));

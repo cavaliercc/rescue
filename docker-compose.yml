@@ -61,7 +61,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./photo:/app/photo
-    # 只监听本机：除 /api/agent/** 外的接口都不校验登录，不能直接露在公网上
+    # 只监听本机，不直接露在公网上
     ports:
       - "127.0.0.1:8080:8080"
       - "[::1]:8080:8080"
