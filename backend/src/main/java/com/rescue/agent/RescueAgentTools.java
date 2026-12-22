@@ -421,7 +421,9 @@ public class RescueAgentTools {
             xpProps.put("categories", Map.of("type", "array", "items", Map.of("type", "string"),
                     "description", "报案项目（编号或名称），如 [\"拖车\",\"搭电\"]、[1,3]；一单最多 5 个"));
             xpProps.put("city", str("救援地址所在地市，默认广州（需求只对广州拆单；别的城市用来测「不拆」）"));
-            xpProps.put("workId", str("小鹏工单号，默认自动生成 test_日期_时间；测重复推送时填同一个"));
+            xpProps.put("count", integer("下几单（几张小鹏工单，每张各自拆单），1~" + XpengOrders.MAX_COUNT
+                    + "，默认 1。项目相同的多单一次调用填 count，不要重复调用本工具"));
+            xpProps.put("workId", str("小鹏工单号，默认自动生成 test_日期_时间；测重复推送时填同一个（只能配 count=1）"));
             xpProps.put("carCover", bool("是否需要车衣，默认 false"));
             list.add(new AgentTool("xpeng_create",
                     "用小鹏的报案接口下单（写操作，需用户确认）：测「小鹏广州多项目按项目拆单」。随机广州地址、车牌、车架号、车主，"
@@ -435,8 +437,14 @@ public class RescueAgentTools {
                             if (c == null) throw new IllegalArgumentException("不认识的救援项目「" + raw + "」");
                             cats.add(c);
                         }
-                        XpengOrders.Plan plan = xpeng.plan(new XpengOrders.Params(strArg(args, "city", null), cats,
-                                strArg(args, "workId", null), boolArg(args, "carCover", false), 10));
+                        XpengOrders.Params xp = new XpengOrders.Params(strArg(args, "city", null), cats,
+                                strArg(args, "workId", null), boolArg(args, "carCover", false), 10);
+                        int count = intArg(args, "count", 1);
+                        if (count != 1) {
+                            XpengOrders.Batch batch = xpeng.planMany(xp, count);
+                            return new PendingActions.Proposal(batch.title(), batch.summary(), () -> xpeng.runMany(batch));
+                        }
+                        XpengOrders.Plan plan = xpeng.plan(xp);
                         return new PendingActions.Proposal(plan.title(), plan.summary(), () -> xpeng.run(plan));
                     }));
             Map<String, Object> xcProps = new LinkedHashMap<>();
@@ -886,9 +894,18 @@ public class RescueAgentTools {
         createProps.put("malfunctionDesc", str("故障描述，不传按项目给默认（搭电「电瓶亏电，启动不了」、换胎「轮胎爆了…」等）"));
         createProps.put("bookRescueTime", str("可选：预约救援时间 yyyy-MM-dd HH:mm 或 yyyy-MM-dd HH:mm:ss（必须晚于当前时间，下单时携带）"));
         createProps.put("additionalOrderFlag", integer("可选：补单标识，0 正常单（默认），1 补单/附加单"));
+        createProps.put("then", enumOf("建完接着做什么，和建单合成一张确认卡：dispatch 派单（用户说「建 N 单并派单」）；"
+                + "simulate 派单 + 启动模拟（用户说「建 N 单跑一下 / 建完模拟 / 跑完」）。用户只说建单就不要填", CreateThen.DISPATCH, CreateThen.SIMULATE));
+        createProps.put("company", str("配合 then：派给哪家救援公司，编号或名称（simulate 时只能填编号）；不说就不填"));
+        createProps.put("technicians", Map.of("type", "array", "items", Map.of("type", "string"),
+                "description", "配合 then：用哪位 / 哪几位技师（如 胡伟）；不说就不填，模拟时自动挑空闲的"));
+        createProps.put("maxRouteKm", number("配合 then=simulate：只跑前 N km，同 simulate_order"));
+        createProps.put("stopAfter", enumOf("配合 then=simulate：走到哪一步就停，同 simulate_order",
+                "dispatched", "signed", "arrived", "started", "completed"));
         list.add(new AgentTool("create_orders",
                 "在平台上新建测试订单（写操作，需用户确认）：在指定地市随机生成真实地址，拖吊类按里程生成目的地，"
-                        + "车牌/车主/电话随机，可选携带预约时间 bookRescueTime。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。",
+                        + "车牌/车主/电话随机，可选携带预约时间 bookRescueTime。调用后只生成预览并返回待确认说明，用户确认后才逐单提交；订单建了删不掉。"
+                        + "建完还要派单或模拟就填 then，一次做完。",
                 schema(createProps, "city"), true,
                 args -> {
                     Object rawCategory = args.get("rescueCategory");
@@ -906,8 +923,15 @@ public class RescueAgentTools {
                             strArg(args, "malfunctionDesc", null),
                             strArg(args, "bookRescueTime", null),
                             args.get("additionalOrderFlag") == null ? 0 : intArg(args, "additionalOrderFlag", 0));
+                    CreateThen then = CreateThen.of(strArg(args, "then", null), strArg(args, "company", null),
+                            stringList(args.get("technicians")), maxRouteKm(args),
+                            OrderSimulation.normalizeStop(strArg(args, "stopAfter", null)), params.count());
+                    checkThen(then, params.count());
                     OrderCreation.Plan plan = creation.plan(params);
-                    return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
+                    if (then == null) return new PendingActions.Proposal(plan.title(), plan.summary(), () -> creation.run(plan));
+                    return new PendingActions.Proposal(plan.title() + then.title(),
+                            plan.summary() + then.summary(params.count(), taskService.isAutoOnDuty()),
+                            () -> then.run(creation.run(plan), (tool, toolArgs) -> propose(list, tool, toolArgs)));
                 }));
 
         if (insurer != null) {
@@ -1251,6 +1275,24 @@ public class RescueAgentTools {
             return swapped;
         }
         return plan; // 都被占：照常走下面的拦截，报出原因
+    }
+
+    /** 建单前能查的先查：公司名、技师名、是不是已有批量在跑——订单建了删不掉，别建完才发现后一步做不了 */
+    private void checkThen(CreateThen then, int count) {
+        if (then == null) return;
+        if (!then.simulate()) {
+            if (then.company() != null) dispatch.resolveCompany(then.company());
+            return;
+        }
+        if (count > 1) batches.requireIdle();
+        for (String t : then.technicians()) simulation.techOf(t.trim());
+    }
+
+    /** 直接调本类里另一个写工具做预检，拿到它的待执行操作 */
+    private static PendingActions.Proposal propose(List<AgentTool> tools, String name, Map<String, Object> args) {
+        AgentTool tool = tools.stream().filter(t -> t.name().equals(name)).findFirst()
+                .orElseThrow(() -> new IllegalStateException("没有工具 " + name));
+        return (PendingActions.Proposal) tool.handler().apply(args);
     }
 
     private List<TechBusy.Holding> blockers(String jisId, String caseId) {

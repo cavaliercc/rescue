@@ -358,4 +358,30 @@ class AgentServiceTest {
         in.put("e", "keep");
         assertEquals(Map.of("d", Map.of("y", 1), "e", "keep"), RescueAgentTools.compact(in));
     }
+
+    @Test
+    void cancellingAndSettlingWaitForAClickEvenWithAutoConfirm() {
+        java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
+        for (String name : AgentService.ALWAYS_CONFIRM) {
+            seen.clear();
+            AgentService svc = service(4, new AgentTool(name, "test", RescueAgentTools.schema(Map.of()), true,
+                    a -> new PendingActions.Proposal(name, "s", ran::incrementAndGet)));
+            answers(toolCallAnswer("c1", name, "{}"), textAnswer("请点确认"));
+
+            AgentService.Reply reply = svc.chat(ask("做"), "admin", true);
+
+            assertEquals(0, ran.get(), name);
+            assertEquals("pending", reply.actions().get(0).state(), name);
+            assertTrue(String.valueOf(seen.get(1)).contains("awaiting_user_confirmation"), name);
+        }
+    }
+
+    @Test
+    void aBatchThatSettlesAfterwardsAlsoWaitsForAClick() {
+        AgentService svc = service(1);
+        assertTrue(svc.alwaysConfirm("simulate_orders", "{\"settle\":true}"));
+        assertTrue(svc.alwaysConfirm("simulate_orders", "{\"settleStopAt\":\"audited\"}"));
+        assertFalse(svc.alwaysConfirm("simulate_orders", "{\"caseIds\":[\"1\",\"2\"]}"));
+        assertFalse(svc.alwaysConfirm("create_orders", "{}"));
+    }
 }

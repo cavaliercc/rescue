@@ -46,6 +46,31 @@ public class AgentService {
      */
     static final int MAX_AUTO_ACTIONS = 12;
 
+    /**
+     * 开了免确认也必须人点确认的：取消整单（平台上恢复不了）和核算（走过的步骤不回退）。
+     * 批量模拟带「跑完结算」也会走核算，见 {@link #alwaysConfirm}。
+     */
+    static final java.util.Set<String> ALWAYS_CONFIRM = java.util.Set.of(
+            "cancel_order", "cancel_orders", "xpeng_cancel",
+            "settle_order", "settle_orders", "audit_order", "return_cost", "skip_cost");
+
+    boolean alwaysConfirm(String tool, String args) {
+        if (ALWAYS_CONFIRM.contains(tool)) return true;
+        if (!"simulate_orders".equals(tool)) return false;
+        try {
+            Map<?, ?> a = mapper.readValue(args == null || args.isBlank() ? "{}" : args, Map.class);
+            return RescueAgentTools.boolArg(toStringKeys(a), "settle", false) || a.get("settleStopAt") != null;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static Map<String, Object> toStringKeys(Map<?, ?> m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        m.forEach((k, v) -> out.put(String.valueOf(k), v));
+        return out;
+    }
+
     private static final Map<String, String> TOOL_LABELS = Map.ofEntries(
             Map.entry("platform_status", "检查平台连通性"),
             Map.entry("query_order", "查询订单详情"),
@@ -114,8 +139,8 @@ public class AgentService {
 
             意图→工具速查（选最直接的工具，能一步完成绝不多问、不重复调）：
             - 查单/状态/列表：query_order、find_orders_by_key、list_orders；查网络：platform_status；查技师占用：tech_busy；查操作历史：action_history；跑完核对（状态 / 步骤 / GPS / 照片一次查完给结论，多单用 caseIds 一次查）：check_order。
-            - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。
-            - 小鹏多项目拆单测试（广州）：用小鹏报案接口下单 → xpeng_create（categories 列报案项目，如 拖车 + 搭电；默认广州），不要用 create_orders（滴滴渠道不会拆单）；
+            - 建新单：create_orders（可选带 bookRescueTime 预约时间；一次最多 10 单，默认拖车 1 单）。建完还要派单 → then=dispatch；建完还要模拟 / 跑完 → then=simulate，一次调用做完，不要拆成两步。
+            - 小鹏多项目拆单测试（广州）：用小鹏报案接口下单 → xpeng_create（categories 列报案项目，如 拖车 + 搭电；默认广州；要下几单填 count，只调一次），不要用 create_orders（滴滴渠道不会拆单）；
               核对一组（拆单 / 派单 / 同技师签收到达联动）→ xpeng_check（小鹏 workId 或组里任一订单号）。
               同组的单派给同一技师测联动：逐单 dispatch_order / simulate_order，不要用 simulate_orders（批量会让同一技师排队，不会并行）；
               同一技师可以并行跑同组的单，预检不会因「技师正在跑同组另一张」拒绝；平台已联动的签收 / 到达模拟时自动跳过，跑完用 xpeng_check 看结论。
@@ -157,7 +182,8 @@ public class AgentService {
             - simulate_order / simulate_orders / resume_order 执行成功只是**启动**了模拟（要跑几分钟到几十分钟）：回复说「已启动 / 正在跑，预计约 N 分钟」，
               不能说「跑完了 / 已完成」；用户问进度再调 task_status / batch_status。
             - 对话里「【已执行】/【已取消】/【执行失败】」是确认后的真实结果，「【后台】」是后台结算 / 批量模拟跑完的真实结果，以此为准。
-            - 「建完再模拟」分两步：先只调 create_orders，等历史里出现「【已执行】」带回单号后再调 simulate_order(s)。
+            - 「建完再派单 / 再模拟」用 create_orders 的 then 一步做完，不要自己分两次调。只有后一步要的东西 then 里没有（报备、结算、车速 / 间隔、H5、停照片、
+              每单派给不同公司）才分两步：先只调 create_orders，等历史里出现「【已执行】」带回单号后再调后面的工具。
             """;
 
     public interface ProgressListener {
@@ -267,7 +293,8 @@ public class AgentService {
                     dup.put("note", "这一轮已经发起过一模一样的 " + o.name() + "（参数相同），这次没有执行，只留了一张标「重复」的待确认卡。"
                             + "不要再重复调用；回复里按第一次的结果说，不要说成做了两次");
                     payload = dup;
-                } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS) {
+                } else if (r.ok() && r.data() instanceof PendingActions.Proposal proposal && autoConfirm && autoRun < MAX_AUTO_ACTIONS
+                        && !alwaysConfirm(o.name(), o.args())) {
                     allPendingProposals = false;
                     autoRun++;
                     PendingActions.Pending p = pendingActions.register(owner, o.name(), proposal, o.args());
@@ -293,7 +320,9 @@ public class AgentService {
                     waiting.put("status", "awaiting_user_confirmation");
                     waiting.put("title", proposal.title());
                     waiting.put("summary", proposal.summary());
-                    waiting.put("note", autoConfirm
+                    waiting.put("note", autoConfirm && alwaysConfirm(o.name(), o.args())
+                            ? "取消和核算类操作开了免确认也要用户亲自点「确认执行」，现在还没有执行；回复里要提醒用户去点（10 分钟内有效），不要重复调用"
+                            : autoConfirm
                             ? "这一轮自动执行的操作已达上限（" + MAX_AUTO_ACTIONS + " 个），这个要用户在页面上点「确认执行」，现在还没有执行"
                             : "已生成待确认操作，用户在页面上点「确认执行」后才会执行，现在还没有执行");
                     payload = waiting;
@@ -448,7 +477,9 @@ public class AgentService {
     private static final String AUTO_CONFIRM_NOTE = """
 
             当前用户开了「免确认」：写操作工具预检通过后会**直接执行**，tool 结果里 status=executed 带执行结果、failed 带原因。
-            所以只在用户明确要求时才调用写操作工具，不要为了「看看预览」去调；把执行结果如实告诉用户（不要再让他点确认）。""";
+            例外：取消整单（cancel_order / cancel_orders / xpeng_cancel）和核算类（settle_order(s) / audit_order / return_cost / skip_cost、
+            simulate_orders 带 settle）用户要求时照常调用，但只会生成确认卡（status=awaiting_user_confirmation），要提醒用户点「确认执行」，不能说已经做了。
+            所以只在用户明确要求时才调用写操作工具，不要为了「看看预览」去调；把已执行的结果如实告诉用户（已执行的不要再让他点确认）。""";
 
     public record Step(String tool, String arguments, boolean ok, String error, String preview, long tookMs) {
     }

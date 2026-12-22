@@ -81,7 +81,9 @@ public class AgentController {
         String owner = currentUser();
 
         SseEmitter emitter = new SseEmitter(240_000L);
-        streamPool.submit(() -> {
+        // 带上登录用户：免确认时写操作就在这个线程里执行，批量模拟 / 后台结算靠 currentUser() 记发起人，
+        // 记成空的话「跑完提醒」谁也收不到（2026-12-22 查出线上批量模拟的后台记录发起人全是空）
+        streamPool.submit(new org.springframework.security.concurrent.DelegatingSecurityContextRunnable(() -> {
             AgentService.ProgressListener listener = new AgentService.ProgressListener() {
                 @Override
                 public void onStage(String stage, int round, String message) {
@@ -111,7 +113,7 @@ public class AgentController {
                 sendEvent(emitter, "error", Map.of("message", "对话失败：" + msg));
                 emitter.complete();
             }
-        });
+        }));
         return emitter;
     }
 

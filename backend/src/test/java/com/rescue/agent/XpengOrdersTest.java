@@ -437,4 +437,32 @@ class XpengOrdersTest {
         assertEquals("insurerUrge", ((Map<String, Object>) req.get("head")).get("cmd"));
         assertEquals(Map.of("workId", "WG", "liaisonContent", "请尽快安排救援"), req.get("body"));
     }
+
+    @Test
+    void severalWorkOrdersGetTheirOwnWorkIdsOnOneCard() {
+        XpengOrders.Batch b = xp.planMany(new XpengOrders.Params(null, List.of(1, 3), null, false, 10), 3);
+
+        assertEquals(3, b.plans().stream().map(XpengOrders.Plan::workId).distinct().count());
+        assertTrue(b.title().endsWith("× 3 单"), b.title());
+        assertTrue(b.summary().contains("合计预期 6 张订单"), b.summary());
+        assertThrows(IllegalArgumentException.class,
+                () -> xp.planMany(new XpengOrders.Params(null, List.of(1), null, false, 10), XpengOrders.MAX_COUNT + 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> xp.planMany(new XpengOrders.Params(null, List.of(1), "same", false, 10), 2));
+    }
+
+    @Test
+    void theFirstFailureStopsTheRestButKeepsWhatWasPlaced() {
+        XpengOrders spy = org.mockito.Mockito.spy(xp);
+        XpengOrders.Batch b = spy.planMany(new XpengOrders.Params(null, List.of(1), null, false, 10), 3);
+        org.mockito.Mockito.doReturn(new XpengOrders.Result("w1", List.of("2612222700001"), List.of("ok")))
+                .when(spy).run(b.plans().get(0));
+        org.mockito.Mockito.doThrow(new IllegalStateException("token 失效")).when(spy).run(b.plans().get(1));
+
+        Map<String, Object> out = spy.runMany(b);
+
+        assertEquals(List.of("2612222700001"), out.get("caseIds"));
+        assertTrue(String.valueOf(out.get("done")).contains("后面 1 单没有提交"), String.valueOf(out));
+        verify(spy, org.mockito.Mockito.never()).run(b.plans().get(2));
+    }
 }
