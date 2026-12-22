@@ -46,7 +46,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
-async function call<T>(method: 'get' | 'post', url: string, data?: unknown, timeout = 10000): Promise<T> {
+async function call<T>(method: 'get' | 'post' | 'delete', url: string, data?: unknown, timeout = 10000): Promise<T> {
   try {
     const res = await http.request<never, { data: T }>({
       method, url, data, timeout, silent: true, headers: authHeaders(),
@@ -219,7 +219,18 @@ export interface AgentNotice {
   at: number
 }
 
+/** 常用指令；send=false 的只填进输入框 */
+export interface AgentTemplate {
+  id: number
+  text: string
+  send: boolean
+}
+
 export const agentApi = {
+  /** 写操作都回整份列表 */
+  templates: () => call<AgentTemplate[]>('get', '/api/agent/templates'),
+  saveTemplate: (text: string, send: boolean) => call<AgentTemplate[]>('post', '/api/agent/templates', { text, send }),
+  deleteTemplate: (id: number) => call<AgentTemplate[]>('delete', `/api/agent/templates/${id}`),
   config: () => call<AgentConfig>('get', '/api/agent/config'),
   /** 一轮里可能串好几次工具 + 平台调用，给足 3 分钟 */
   chat: (messages: AgentMessage[], autoConfirm = false) =>
