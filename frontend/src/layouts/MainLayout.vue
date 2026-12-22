@@ -1,5 +1,5 @@
 <template>
-  <el-container class="shell h-full">
+  <el-container class="shell h-full" :inert="coverOpen || undefined">
     <!-- 环境光球（仅深色） -->
     <div class="ambient" aria-hidden="true">
       <span class="blob blob-a"></span>
@@ -19,7 +19,13 @@
       class="sidebar"
       :class="{ 'sidebar--mobile': isMobile, 'is-open': navOpen }"
     >
-      <div class="brand" :class="{ 'brand--mini': isCollapsed }">
+      <button
+        class="brand"
+        :class="{ 'brand--mini': isCollapsed }"
+        type="button"
+        title="查看登录动画页（不会退出登录）"
+        @click="openCover"
+      >
         <div class="brand-mark">
           <img src="/favicon.svg" width="22" height="22" alt="" />
         </div>
@@ -27,7 +33,7 @@
           <span class="brand-title">辅助管理系统</span>
           <span class="brand-sub">RESCUE CONSOLE</span>
         </div>
-      </div>
+      </button>
 
       <el-menu
         :default-active="activeMenu"
@@ -82,6 +88,15 @@
             <span class="topbar-token-dot"></span>
           </button>
           <button
+            class="topbar-icon-btn topbar-cover"
+            type="button"
+            title="查看登录动画页（不会退出登录）"
+            aria-label="查看登录动画页"
+            @click="openCover"
+          >
+            <el-icon><VideoPlay /></el-icon>
+          </button>
+          <button
             class="topbar-icon-btn"
             type="button"
             :title="theme.isDark ? '切换为浅色' : '切换为深色'"
@@ -125,17 +140,26 @@
     </el-container>
 
     <TokenSettingsDialog v-model="tokenDialog" />
+
+    <!-- 盖在上层而不是跳到 /welcome：跳走会卸载整个主界面，标签页、没填完的表单、页面上跑着的批量都会丢 -->
+    <Teleport to="body">
+      <div v-if="coverOpen" class="cover-layer" role="dialog" aria-modal="true" aria-label="登录动画页">
+        <WelcomeView viewing @back="closeCover" />
+      </div>
+    </Teleport>
   </el-container>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { TabsPaneContext, TabPaneName } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useExternalTokenStore } from '@/stores/externalToken'
 import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
+import WelcomeView from '@/views/welcome/WelcomeView.vue'
+import { loginTransition } from '@/utils/loginTransition'
 import { startAgentNotices, stopAgentNotices } from '@/utils/agentNotices'
 
 const route = useRoute()
@@ -208,6 +232,7 @@ let tokenTimer: number | undefined
 const isCollapsed = ref(false)
 const isMobile = ref(window.matchMedia('(max-width: 768px)').matches)
 const navOpen = ref(false)
+const coverOpen = ref(false)
 
 const asideWidth = computed(() => {
   if (isMobile.value) return 'min(300px, 86vw)'
@@ -236,11 +261,13 @@ onMounted(() => {
   tokenStore.load()
   tokenTimer = window.setInterval(() => tokenStore.load(), 60_000)
   startAgentNotices(router)
+  window.addEventListener('keydown', onCoverKey)
 })
 onUnmounted(() => {
   window.removeEventListener('resize', syncMobile)
   window.clearInterval(tokenTimer)
   stopAgentNotices()
+  window.removeEventListener('keydown', onCoverKey)
   document.body.style.overflow = ''
 })
 
@@ -259,6 +286,8 @@ watch(
   () => route.path,
   () => {
     navOpen.value = false
+    // 浏览器后退、点通知跳转时，别让封面挡着新页面
+    coverOpen.value = false
     if (route.path === '/welcome') return
     if (!tabs.value.some((t) => t.path === route.path)) {
       const title = (route.meta.title as string) || (route.name as string) || route.path
@@ -286,6 +315,38 @@ function closeTab(name: TabPaneName) {
     const next = tabs.value[idx] || tabs.value[idx - 1]
     router.push(next ? next.path : '/dashboard')
   }
+}
+
+let coverMoving = false
+let coverOpener: HTMLElement | null = null
+
+/** 用登录时的转场切换封面；动画没放完时再点不重复触发 */
+async function switchCover(open: boolean, from: HTMLElement | null) {
+  if (coverMoving || coverOpen.value === open) return
+  coverMoving = true
+  try {
+    await loginTransition(from, async () => {
+      coverOpen.value = open
+      if (open) navOpen.value = false
+      await nextTick()
+      if (!open) coverOpener?.focus({ preventScroll: true })
+    })
+  } finally {
+    coverMoving = false
+  }
+}
+
+function openCover(e: MouseEvent) {
+  coverOpener = e.currentTarget as HTMLElement
+  void switchCover(true, coverOpener)
+}
+
+function closeCover(from: HTMLElement | null) {
+  void switchCover(false, from)
+}
+
+function onCoverKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && coverOpen.value) closeCover(document.querySelector<HTMLElement>('.cover-layer .enter-btn'))
 }
 
 function handleLogout() {
@@ -384,6 +445,20 @@ html:not(.dark) .sidebar {
   padding: 0 18px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
+/* 层级低于 Element Plus 的弹层（2000 起）：看动画时后台通知照样能看到 */
+.cover-layer { position: fixed; inset: 0; z-index: 1500; overflow: auto; }
+
+button.brand {
+  flex: none;
+  width: 100%;
+  border-width: 0 0 1px;
+  background: none;
+  text-align: left;
+  font: inherit;
+  transition: background 0.2s;
+}
+button.brand:hover { background: rgba(34, 211, 238, 0.06); }
+button.brand:focus-visible { outline-offset: -3px; }
 .brand--mini { justify-content: center; padding: 0; }
 .brand-mark {
   flex: none;
@@ -680,7 +755,7 @@ html.dark .tabs-bar {
     white-space: nowrap;
   }
   .topbar-right { gap: 8px; flex: none; }
-  .topbar-status, .topbar-username, .topbar-token-text { display: none; }
+  .topbar-status, .topbar-username, .topbar-token-text, .topbar-cover { display: none; }
   .topbar-toggle, .topbar-icon-btn { width: 44px; height: 44px; }
   .topbar-token { height: 44px; padding: 0 12px; }
   .tabs-bar {
