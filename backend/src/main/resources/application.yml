@@ -95,6 +95,10 @@ agent:
     timeout-seconds: ${LLM_TIMEOUT_SECONDS:60}
     # HTTP_PROXY_* 是给 SOS 平台配的，大模型默认直连
     use-proxy: ${LLM_USE_PROXY:false}
+  # 后台做完的事发群通知：飞书 / 钉钉 / 企业微信群机器人的 webhook，不填就不发；secret 是机器人「加签」的密钥（企业微信没有）
+  notify:
+    webhook-url: ${NOTIFY_WEBHOOK_URL:}
+    webhook-secret: ${NOTIFY_WEBHOOK_SECRET:}
   # simulate_order 的默认值：未派单时派给哪家救援机构；车辆默认按技师绑定的在线车自动匹配，填了就固定用它
   simulate:
     rescue-org-id: ${AGENT_RESCUE_ORG_ID:1057}

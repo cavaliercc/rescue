@@ -478,6 +478,10 @@
     系统提示也加了一条，修后 20/20。验证过能抓问题：删掉「X 跑完后把核算走完 → 只调 settle_order」那条规则，
     `k-settle-running-noctx` 10 次只过 2 次（模拟报错后去 task_status / resume_order 试探，有的最后没结算），加回来 10/10。
   - 线上出过的问题、新加的规则都补一条用例，`note` 写来历。
+- **群通知**（`ExternalNotifier`，2026-12-22 起）：`.env` 填 `NOTIFY_WEBHOOK_URL`（飞书 / 钉钉 / 企业微信群机器人，按域名识别，必须 https）后重启后端即启用，
+  机器人开了加签再填 `NOTIFY_WEBHOOK_SECRET`；钉钉若用「自定义关键词」，关键词填「救援辅助系统」。和下面的后台提醒是同一批事，在 `JdbcActionLog.finished` 里发，不分发起人；
+  用户自己撤销的不发。内容 = 标题 + 总结 + 最多 5 条没成功的单 / 用例 + 发起人。异步，失败隔 3 秒再试一次，再不行只打日志 `[notify]`。
+  webhook 地址就是凭证，日志和报错都不带。配置后页面右上角有「测试通知」。没做定时建单（平台订单删不掉）。
 - **后台提醒**（2026-12-03 起）：后台做完的事——后台结算（`OrderSettlement` 的「（后台等待后执行）」）和批量模拟跑完
   （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）——都记一条操作记录，
   标题里带 `ActionLog.BACKGROUND_MARK`「（后台」。`GET /api/agent/notices?after=毫秒` 回自己发起的、`after` 之后结束的（早的在前）和新的 `now`；
