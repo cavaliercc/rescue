@@ -15,9 +15,14 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~240; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
+mvn test                              # Run all tests (~340; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
+```
+The deployment host has no `mvn` / `java`; run the same goals through Docker there:
+```bash
+cd backend
+docker run --rm -v "$PWD":/w -v /root/.m2:/root/.m2 -w /w maven:3.9-eclipse-temurin-17 mvn -B test   # add -Dtest=ClassName for one class
 ```
 
 ### Frontend
@@ -30,8 +35,11 @@ npm run preview  # Preview production build
 
 ### Full stack (Docker)
 ```bash
-docker compose up --build       # Postgres + backend :8080 + frontend :80
+docker compose up -d --build            # Postgres + backend :8080 + frontend :5173 (nginx; container port 80)
+docker compose up -d --build backend    # Redeploy one service (backend | frontend)
 ```
+The compose frontend and `npm run dev` both use host port 5173. Compose does not publish Postgres to the host, so a backend run
+outside Docker needs its own Postgres on `localhost:5432`.
 The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
 
 The frontend has no test runner or linter configured; `npm run build` (vue-tsc) is the only type check.
@@ -50,6 +58,9 @@ protection on a private repo needs GitHub Pro. Changes to `main` go through a PR
 - Frontend reads `VITE_API_BASE_URL` from `frontend/.env`; it is left **empty** on purpose, so `/api` stays same-origin (nginx reverse proxy in Docker, Vite `server.proxy` → `localhost:8080` in dev). `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` (JS API) and `VITE_AMAP_SERVICE_KEY` (REST, a different key type) live there too
 - AI助手 needs `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` (plus `AGENT_*` defaults) — passed through `docker-compose.yml` from the repo-root `.env`
 - Platform accounts (`EXTERNAL_RESCUE_LOGIN_NAME` / `_PASSWORD` for the operator, plus `_SUPPLIER_*`, `_CS_*` 客服, `_ADMIN_*`, `_COST_ACCOUNTS`, `_APP_TECHS` = other rescue companies' App technicians), `XPENG_USERID` / `_SEQNO` / `_FLOWINTIME` / `_TOKEN` (小鹏报案接口 head, see agent.md「小鹏多项目拆单」), `CLAIM_BASE_URL` (intranet claim API) and `AMAP_SERVICE_KEY` (backend route planning, same key as `VITE_AMAP_SERVICE_KEY`) are also env-driven — the full list is the `backend.environment` block of `docker-compose.yml` / `application.yml`
+- In Docker only variables listed in that `backend.environment` block reach the app. `JWT_EXPIRATION_MS`, `HTTP_PROXY_*`, `EXTERNAL_RESCUE_APP_*`
+  (except `_APP_TECHS`), `AGENT_MAX_ROUNDS`, `LLM_TIMEOUT_SECONDS` and a few others exist only in `application.yml`: setting them in `.env` does nothing
+  until they are added to compose. `JWT_SECRET` has no compose default and must be set in `.env`
 - Uploaded / auto-generated photos live in `./photo` (mounted to `/app/photo` in Docker)
 - PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin` (README's `admin123` / table DDL are from the original template and are otherwise out of date)
 
@@ -65,7 +76,7 @@ dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
 config/      → SecurityConfig, CorsConfig, MyBatisPlusConfig, RestTemplateConfig, TaskSchedulerConfig
 security/    → JwtUtil (JJWT, create/validate) + JwtAuthFilter (OncePerRequestFilter)
 util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password)
-controller/  → REST endpoints (see API Routes below); ExternalCaller auto-fills the cached operator token for SOS proxies
+controller/  → REST endpoints (see API Routes); ExternalCaller auto-fills the cached operator token for SOS proxies
 agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
               one class per tool family (Order*/Batch*/Report*/Vehicle*/Xpeng*), PendingActions (Proposal → confirm),
               TechBusy (technician occupancy), JdbcActionLog (操作记录)
@@ -75,74 +86,26 @@ agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentT
 
 ### Frontend Layer Structure
 ```
-src/api/     → http.ts (axios instance) + per-feature modules (auth.ts, task.ts, routes.ts)
-src/stores/  → Pinia stores (auth.ts manages token + user state)
-src/router/  → Vue Router (a `beforeEach` guard gates everything behind `/welcome`; see Router note)
-src/layouts/ → MainLayout.vue wraps all pages (sidebar menu drives the routes below)
-src/views/   → welcome/WelcomeView.vue (cover page, the only unauthenticated route);
-              agent/AgentChatView.vue (/agent AI助手, 自然语言控制);
-              dashboard/DashboardView.vue; task/MultiTaskDashboard.vue (default /task),
-              task/TaskView.vue (/task-single), task/TaskH5View.vue (/task-h5 H5模拟), task/TaskLogsModal.vue;
-              order/OrderView.vue (/order), MultiOrderView.vue (/order-multi),
-              OrderQueryView.vue (/order-query), CustomerOrderQueryView.vue (/order-customer), SupplierAccountView.vue (/supplier-account);
-              vehicle/SupplierVehicleView.vue (/vehicle-supplier), vehicle/PlatformVehicleView.vue (/vehicle-platform);
-              report/ReportView.vue (/report 报备话术), report/ReportSceneView.vue (/report-scene 报备场景配置 + 模拟记录),
-              report/ReportCaseBatchView.vue (/report-batch 报备用例批量), report/ReportAddView.vue (/report-add 新增报备),
-              order/MultiPreDispatchView.vue (/order-predispatch 多任务预派单),
-              order/ClaimOrderView.vue (/order-claim 一体化事故订单发起)
-src/components/ → MapPicker.vue (AMap picker); task/CanvasProgress.vue, task/TaskCard.vue
-src/constants/ → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
-src/types/   → Shared TypeScript types (task.ts)
-src/utils/   → amap.ts (AMap JS API loader, geocode/regeo/district/driving-route helpers),
-              mock.ts (random plate/name/phone + city→plate-prefix table for batch order creation)
+src/api/        → http.ts (axios instance) + one module per feature
+src/router/     → index.ts is the page list: every path, its Chinese title and view file
+src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar menu is maintained separately from the router
+src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
+src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
+src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```
 
-**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route — `LoginView.vue` still exists but is unrouted, so the axios 401 redirect to `/login` falls through to the catch-all → `/` → `/welcome`.
+**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route (`LoginView.vue` is unrouted leftover) — any unknown path falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
 `http.ts` has only a response interceptor: it rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`), adds no token, and does no 401 redirect.
 
 ### API Routes
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| POST | `/api/auth/login` | No | Login, returns JWT |
-| GET | `/api/cases` | JWT | List rescue cases (paginated, keyword search) |
-| GET | `/api/cases/{caseId}` | JWT | Case detail |
-| POST | `/api/cases/{caseId}/dispatch` | JWT | Dispatch technician (→ external supplierDispatch) |
-| POST | `/api/cases/{caseId}/technician/sign` | JWT | Technician sign (→ jisSign) |
-| POST | `/api/cases/{caseId}/technician/arrive` | JWT | Technician arrive (→ jisArrive) |
-| POST | `/api/cases/{caseId}/technician/start` | JWT | Technician start (→ jisStart) |
-| POST | `/api/cases/{caseId}/technician/complete` | JWT | Technician complete (→ jisComplete) |
-| POST | `/api/callback/order` | No | Inbound webhook from external SOS platform |
-| GET | `/api/external/order/{caseId}` | No | Proxy query to external SOS (passes `X-Sos-Token` → `esb-token` header) |
-| POST | `/api/external/order/create` | No | Proxy create order to external SOS (`addOrderForDidi`; auto-supplies cached ESB token, `X-Esb-Token` optional) |
-| GET | `/api/external/ping` | No | Connectivity check to external SOS base URL |
-| POST | `/api/external/auth/login` \| `/refresh` | No | Server-side operator auto-login; returns/caches ESB token |
-| POST | `/api/external/auth/app-login` | No | Technician App login (`?tech=hu\|chen`) |
-| GET/POST/DELETE | `/api/external/auth/manual-token` (+ `POST /verify?role=`) | No | 手动填写的 esb-token（`role=operator\|supplier`），见「手动令牌」 |
-| POST | `/api/task/start` | JWT | Start a GPS simulation task; returns `taskId` |
-| POST | `/api/task/pause` \| `/resume` \| `/stop` | JWT | Control a task (`?taskId=` query param, accepts workId) |
-| GET | `/api/task/status` | JWT | One task's state (`?taskId=`, accepts workId) |
-| GET | `/api/task/status/all` | JWT | State of all active tasks |
-| GET | `/api/task/logs` | JWT | Report history for a task (paginated) |
-| GET | `/api/routes/list` | JWT | List saved routes (in-memory) |
-| POST | `/api/routes/save` | JWT | Save route |
-| DELETE | `/api/routes/{routeId}` | JWT | Delete route |
-| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` | No | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
-| GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | No | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
-| GET/POST | `/api/external/claim/ping` `/allot-order` | No | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
-| POST/GET | `/api/external/order/query` `/order/by-key` `/order/sample-image` `/rms/task-list/{caseId}` `/oms/acct/list` `/caseFile/autoUpload` `/caseFile/uploadImage` | No | 其余订单/任务/照片代理（`ExternalOrderController`，经 `ExternalCaller` 自动补坐席 token） |
-| GET/POST | `/api/external/pre-dispatch/accounts` `/info/{caseId}` `/vehicles` `/arrive-options` `/submit` | No | 多任务预派单（见「多任务预派单」） |
-| GET/POST | `/api/external/vehicle/**` | No | 供应商车辆管理代理（见「供应商车辆管理」） |
-| POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | No | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
-| GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
-| POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
-| POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
-| GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
-| GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
-| GET / POST | `/api/agent/actions` `/actions/{id}/confirm` `/actions/{id}/cancel` | **JWT** | 待确认操作（`Proposal`）列表、确认执行、取消 |
-| GET / POST | `/api/agent/batches/{id}` `/batches/{id}/stop` | **JWT** | 批量模拟进度、中止 |
+Full route table: `docs/dev/api-routes.md` (update it when adding a route). What the paths don't tell you:
+- Only `/api/agent/**` needs a JWT; everything else is open.
+- `/api/external/**` proxies the SOS platform; most calls go through `ExternalCaller`, which supplies the cached operator token (or the 客服 / admin account's) and handles a 401.
+- `/api/task/*` control and status calls take `?taskId=`, which also accepts a workId. `/api/routes/*` is in-memory only, lost on restart.
+- Health check is `/api/health`; there is no `/actuator/*`.
 
 ### Repo root clutter
 - `fix_*.js` / `patch_*.js` at the root are old one-off string-replace patch scripts (some hard-code `/root/.openclaw/workspace-coding/...`); they are already applied — never run them.
@@ -151,11 +114,12 @@ The same file reloads the page when a lazy route chunk fails to load (`router.on
 
 ### 详细文档（`docs/dev/`）
 
-下面各功能的接口契约、平台语义、实测记录都在 `docs/dev/` 里，**改哪块之前先读对应那份**（本文件和 API 表里「见『xxx』」的引用都指向这些文件）：
+下面各功能的接口契约、平台语义、实测记录都在 `docs/dev/` 里，**改哪块之前先读对应那份**：
 
 | 文件 | 内容 |
 |---|---|
-| `docs/dev/external-api.md` | SOS 平台对接：`ExternalRetCode`、`realRescueCategory`、自动传照片 / 救援中分步上传、自动登录 / App 登录、手动令牌、**订单状态码表**、双令牌 |
+| `docs/dev/api-routes.md` | 后端接口一览（方法、路径、是否要 JWT、用途） |
+| `docs/dev/external-api.md` | SOS 平台对接：`ExternalRetCode`、`realRescueCategory`、自动传照片 / 救援中分步上传、自动登录 / App 登录、手动令牌、坐标系与车辆位置上报 / 自动上班、**订单状态码表**、双令牌 |
 | `docs/dev/task-simulation.md` | `TaskService`（GPS 模拟、持久化与重启恢复、自动技师流程、APP / H5 / KEFU 通道）+ H5 模拟 |
 | `docs/dev/agent.md` | AI助手（自然语言控制）：配置、确认 / 免确认、全部工具（模拟 / 批量 / 续跑 / 派单 / 撤回 / 空驶 / 收回 / 取消 / 报备 / 审核 / 核算链 / 值班 / 异常 / 订单运营 / 客户催单 / 客户评价 / 小鹏多项目拆单）、技师占用、流式进度、实测记录 |
 | `docs/dev/agent-smoke-test.md` | AI助手真实平台冒烟测试：发版后照着走的步骤（4 张测试单覆盖批量派单、多条报备、跑完核对、H5、续跑、批量取消） |
@@ -176,6 +140,10 @@ The same file reloads the page when a lazy route chunk fails to load (`router.on
 - **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
   改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
 - **老库迁移**：`db/*.sql` 只在全新 Postgres 卷上执行；新表 / 新列优先在启动时 `CREATE TABLE / ADD COLUMN IF NOT EXISTS`。
+- **坐标系**：路线、页面、本地日志都是 GCJ-02；App 通道上报（逐点轨迹、车辆位置、技师各步骤、照片）发 WGS-84，在发送处用 `CoordUtil.gcj02ToWgs84` 转一次。
+  漏转或重复转都会偏几百米。H5 通道的步骤位置仍发 GCJ-02（`gpsType=gcj02`），客服介入原样传订单坐标。
+- **自动上班**（`TASK_AUTO_ON_DUTY`，默认开）：App 通道自动流程会替没上班的技师上班、结束后恢复；上班期间平台可能派真实订单给他。
+  报车辆位置的接口会连带改技师上班状态，调用前先查 `VehicleDuty`。
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow
@@ -197,13 +165,4 @@ The same file reloads the page when a lazy route chunk fails to load (`router.on
 ### 调研 & 搜索
 | 场景 | 优先使用的 Skill |
 |------|----------------|
-| 快速搜索技术方案、库文档 | `tavily-search` |
 | 深度研究、竞品分析、行业调研 | `deep-research` |
-
-### 飞书（Lark）集成
-| 场景 | 优先使用的 Skill |
-|------|----------------|
-| 发送消息、机器人通知 | `lark-im` |
-| 文档创建与编辑 | `lark-doc` |
-| 日历事件管理 | `lark-calendar` |
-| 其他飞书能力（审批、任务、表格等） | `lark-approval` / `lark-task` / `lark-sheets` |
