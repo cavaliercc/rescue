@@ -320,8 +320,10 @@ async function scrollToBottom() {
 }
 
 function onAuthLost() {
+  // 几个请求会同时收到 401，只跳一次
+  if (!auth.isLoggedIn) return
   auth.logout()
-  router.push('/welcome')
+  router.push({ path: '/welcome', query: { expired: '1', redirect: router.currentRoute.value.fullPath } })
 }
 
 async function loadConfig() {

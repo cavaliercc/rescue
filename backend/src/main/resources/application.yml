@@ -1,5 +1,10 @@
 server:
   port: 8080
+  tomcat:
+    remoteip:
+      # 从 nginx 的转发头还原真实客户端 IP（登录失败次数按 IP 计）。只有直连方是内网地址时才采信，
+      # 并且从右往左跳过内网地址，公网客户端自己伪造的头不起作用
+      remote-ip-header: x-forwarded-for
 
 spring:
   datasource:

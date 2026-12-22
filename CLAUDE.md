@@ -95,7 +95,7 @@ src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEE
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```
 
-**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome` (the cover page, rendered outside `MainLayout`), and an authenticated visit to `/welcome` jumps to `/dashboard`. There is no `/login` route (`LoginView.vue` is unrouted leftover) — any unknown path falls through to the catch-all → `/` → `/welcome`.
+**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome?redirect=<original path>` (the cover page, rendered outside `MainLayout`) and sent back there after login; an authenticated visit to `/welcome` jumps to the `redirect` target or `/dashboard`. `utils/loginRedirect.ts` accepts in-site paths only. There is no `/login` route (`LoginView.vue` is unrouted leftover) — any unknown path falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
 `http.ts` has only a response interceptor: it rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`), adds no token, and does no 401 redirect.
@@ -148,10 +148,10 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow
-1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT
+1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT. 5 failures per account + IP lock that pair for 5 min (`security/LoginAttempts`, in memory). The client IP comes from `X-Forwarded-For` via `server.tomcat.remoteip`, because nginx sits in front of the backend
 2. Token stored in `localStorage.token` and the Pinia `authStore`; the router guard only checks that it exists
 3. Only `api/agent.ts` sends it (`Authorization: Bearer …`); every other API module calls open routes without it
-4. A 401 from `/api/agent/**` throws `AgentAuthError` → `AgentChatView` runs `auth.logout()` + `router.push('/welcome')`
+4. A 401 from `/api/agent/**` throws `AgentAuthError` → `AgentChatView` runs `auth.logout()` + goes to `/welcome?expired=1&redirect=…`, which shows 「登录已过期」
 
 ## Skill & Workflow Reference
 
