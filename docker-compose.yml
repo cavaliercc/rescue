@@ -61,8 +61,10 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - ./photo:/app/photo
+    # 只监听本机：除 /api/agent/** 外的接口都不校验登录，不能直接露在公网上
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+      - "[::1]:8080:8080"
 
   frontend:
     build:
@@ -70,8 +72,10 @@ services:
     restart: always
     depends_on:
       - backend
+    # 只监听本机，外部走 Cloudflare 隧道（cloudflared → localhost:5173，实际连的是 ::1，两个地址都要留）
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
+      - "[::1]:5173:80"
 
 volumes:
   postgres_data:
