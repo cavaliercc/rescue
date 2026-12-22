@@ -43,6 +43,11 @@
   每遍又拆成 2 张，多下了 2 张单。确实要两次一样的操作，点那张重复卡的确认即可。
   （原来是 3：「建 3 单并派单」是 4 个写操作，第 4 个变成确认卡没人看见、10 分钟后过期，2026-11-30 ~ 12-02 线上 9 次派单过期全是这个，
   其中 5 次用户事后又手动让它派了一遍。12 = 一次最多建 10 单 + 建单本身 + 余量。）
+  **始终要人点确认的**（2026-12-22 起，`AgentService.ALWAYS_CONFIRM` + `alwaysConfirm`）：取消整单（`cancel_order` `cancel_orders` `xpeng_cancel`）和
+  核算（`settle_order(s)` `audit_order` `return_cost` `skip_cost`，以及带 `settle` / `settleStopAt` 的 `simulate_orders`）——恢复不了或步骤不回退。
+  新加这类工具要把名字加进去。`retract_order` / `empty_run` / `cancel_task` 不在内，照常直接执行。
+  流式对话在 `agent-sse` 线程里执行写操作，要用 `DelegatingSecurityContextRunnable` 带上登录用户：2026-12-22 前没带，`currentUser()` 是空，
+  免确认下的批量模拟 / 后台结算发起人记成空，「跑完提醒」一直没弹过（线上 10 条「后台跑完」记录全是这样；旧记录不补）。
   预检拒绝的照样拒（技师被占、订单已结束…）。2026-11-30 用真实模型 + 假单号任务验证：开着「暂停任务」直接暂停，关着照常出确认卡。
 - **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
   只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
@@ -71,6 +76,12 @@
   规划失败订单不动。中途失败的报错会带上已完成的步骤。没取到 workId 就关掉自动技师流程和传照片。
   ⚠️ 技师身份按 key 缓存（acctId 稳定），预检**不重新登录**——同一设备再登录可能挤掉该技师正在跑的任务的 token；
   只在第一次（重启后）和 `run()`（技师已确认空闲）时登录。
+- **建完接着做 `create_orders.then`**（`CreateThen`，2026-12-22 起）：`dispatch` 派单 / `simulate` 启动模拟，和建单合成一张确认卡
+  （起因：操作记录里最多的就是「建 N 单 → 派单」「建 2 单 → 批量模拟」）。配套参数 `company` `technicians` `maxRouteKm` `stopAfter`，没填 `then` 却填了它们就拒绝。
+  后一步直接调现成的 `dispatch_order`（多单一次）/ `simulate_order`（建成 1 单）/ `simulate_orders`（≥2 单）的 handler，规则不变；
+  没有单号没法预检，所以建单前只查公司名、技师名、有没有批量在跑。**后一步失败不抛异常**（订单已建、删不掉）：操作记录仍是 done，
+  `followed=false`，原因写在 `done` 里。结果顶层带 `taskId` / `batchId`，页面照常挂进度卡。建单的 `done` 原样保留（`cancel_orders` 靠「订单号 xxx」找单）。
+  报备、结算、车速、H5 这些 `then` 里没有，要用就还是分两步。
 - **`create_orders`**（`OrderCreation`）= 多订单发起 `buildRow` + `bodyOf` + `submitAll` 的服务端版。`plan()` 不碰平台：
   `AmapService.district` 按名字找地市（省级只认直辖市，说「江苏」会让用户说到地市）→ 中心 `spreadKm`（默认 10）内
   `randomPoint` 撒点 + `regeoDetail` 拿地址 / adcode（最多 4 次）→ 拖吊类（`OrderMock.CATEGORIES_NEED_DEST`，与
@@ -175,6 +186,8 @@
   按项目派给不同救援公司、同一技师的同组单签收 / 到达联动」这个需求（测试用例 `docs/小鹏广州多项目拆单测试用例.xlsx`）。
   - **小鹏 workId** = 订单详情里的 `workId`（小鹏工单号），不是救援任务号；同组订单用 `queryCaseIdListByKey/{workId}` 查得到
     （2612032700003 实测）。只认来源 `external.xpeng.org-id`（默认 4098 小鹏汽车）。订单详情另有 `workSubId` / `multiRescueCount`，目前都是空 / 0。
+  - **`xpeng_create` 的 `count`**（1~5，2026-12-22 起，`planMany` / `runMany`）：一张确认卡下多张工单，workId 是 `test_日期_时间_序号`；某张没成就停、
+    已下的照样回。之前没有这个参数，模型用相同参数连调几次，后几次被防重复拦下（12-08 ~ 12-22 出现 5 次）。`workId` 只能配 `count=1`。
   - **`xpeng_create`**（写，需确认）：`POST {base-url}/api/order/appApi/insurer/xiaopeng`，报文 `{head:{cmd:"addRescue",seqno,flowintime,userid,token}, body}`，
     body 照小鹏样例：`workId`（默认 `test_yyyyMMdd_HHmmss`）、`vehNo`、`vehIdentiNum`（随机 17 位）、`vehBrand`「小鹏」、`carKindCode`、`userName`、`userPhone`、
     `rescueTypeList`（报案项目编号数组）、`isCarCover`、`rescueAddrLon/Lat`、`rescueAddress`（默认在广州撒点）。**没有目的地字段**，拖吊类模拟时随机终点。

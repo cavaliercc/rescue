@@ -225,10 +225,7 @@ public class BatchSimulation {
     // ── 预览 ────────────────────────────────────────────────────
 
     public Plan plan(Params p) {
-        Batch active = activeBatch();
-        if (active != null) {
-            throw new IllegalStateException("已有批量模拟 " + active.id + " 在跑（同一时间只跑一批，技师会冲突），等它跑完或先停止");
-        }
+        requireIdle();
         List<String> ids = new ArrayList<>(new LinkedHashSet<>(p.caseIds() == null ? List.of() : p.caseIds()));
         ids.removeIf(s -> s == null || s.isBlank());
         if (ids.size() < 2) throw new IllegalArgumentException("批量至少 2 单；只有一单用 simulate_order");
@@ -576,6 +573,14 @@ public class BatchSimulation {
         persist(b);
         log.info("[agent] 批量模拟 {} 请求停止", b.id);
         return status(b.id);
+    }
+
+    /** 同一时间只跑一批；有批次在跑就抛 */
+    void requireIdle() {
+        Batch active = activeBatch();
+        if (active != null) {
+            throw new IllegalStateException("已有批量模拟 " + active.id + " 在跑（同一时间只跑一批，技师会冲突），等它跑完或先停止");
+        }
     }
 
     Batch activeBatch() {

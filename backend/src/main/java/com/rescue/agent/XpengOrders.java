@@ -129,6 +129,75 @@ public class XpengOrders {
     public record Result(String workId, List<String> caseIds, List<String> done) {
     }
 
+    /** 一次最多下几张工单：每张失败最多要等 {@link #waitMs} 回查，再多页面会等超时 */
+    static final int MAX_COUNT = 5;
+
+    /** 同样项目的多张工单，各自随机地址 / 车主、各自的 workId */
+    public record Batch(List<Plan> plans) {
+        public String title() {
+            return plans.get(0).title() + " × " + plans.size() + " 单";
+        }
+
+        public String summary() {
+            Plan first = plans.get(0);
+            StringBuilder sb = new StringBuilder();
+            sb.append("用小鹏报案接口下 ").append(plans.size()).append(" 张工单（来源 小鹏汽车），逐张提交：")
+                    .append("\n· 每张报案项目：").append(names(first.categories())).append("（rescueTypeList=").append(first.categories()).append("）")
+                    .append("\n· 需要车衣：").append(Integer.valueOf(1).equals(first.body().get("isCarCover")) ? "是" : "否");
+            for (int i = 0; i < plans.size(); i++) {
+                Plan p = plans.get(i);
+                sb.append("\n").append(i + 1).append(". workId ").append(p.workId()).append("：").append(p.body().get("vehNo"))
+                        .append(" ").append(p.body().get("userName")).append(" ").append(p.body().get("userPhone"))
+                        .append("，").append(p.body().get("rescueAddress")).append("，预期 ").append(p.expectedOrders()).append(" 张订单");
+            }
+            sb.append("\n合计预期 ").append(plans.stream().mapToInt(Plan::expectedOrders).sum())
+                    .append(" 张订单；某张工单没成就停，后面的不再提交。订单删不掉，用完记得取消。");
+            plans.stream().flatMap(p -> p.warnings().stream()).distinct().forEach(w -> sb.append("\n⚠ ").append(w));
+            return sb.toString();
+        }
+    }
+
+    public Batch planMany(Params p, int count) {
+        if (count < 1 || count > MAX_COUNT) throw new IllegalArgumentException("小鹏报案一次最多 " + MAX_COUNT + " 单，至少 1 单（收到 " + count + "）");
+        if (count > 1 && p.workId() != null && !p.workId().isBlank()) {
+            throw new IllegalArgumentException("指定了 workId 就只能下 1 单；多单的 workId 自动生成");
+        }
+        String base = "test_" + PlatformTime.now().format(WORK_ID_FMT);
+        List<Plan> plans = new ArrayList<>();
+        for (int i = 1; i <= count; i++) {
+            plans.add(plan(new Params(p.city(), p.categories(), base + "_" + i, p.carCover(), p.spreadKm())));
+        }
+        return new Batch(List.copyOf(plans));
+    }
+
+    /** 逐张提交；某张没成就停（多半是接口或报文头的问题，后面一样会失败），已经下好的单号照样回 */
+    public Map<String, Object> runMany(Batch batch) {
+        List<String> workIds = new ArrayList<>();
+        List<String> caseIds = new ArrayList<>();
+        List<String> done = new ArrayList<>();
+        int n = batch.plans().size();
+        for (int i = 0; i < n; i++) {
+            Plan p = batch.plans().get(i);
+            try {
+                Result r = run(p);
+                workIds.add(r.workId());
+                caseIds.addAll(r.caseIds());
+                done.add((i + 1) + ". " + String.join("；", r.done()));
+            } catch (RuntimeException e) {
+                done.add((i + 1) + ". workId " + p.workId() + " 失败：" + e.getMessage());
+                if (i < n - 1) done.add("后面 " + (n - i - 1) + " 单没有提交");
+                if (workIds.isEmpty()) throw new IllegalStateException(String.join("\n", done), e);
+                break;
+            }
+        }
+        done.add(0, "已下 " + workIds.size() + " / " + n + " 张小鹏工单，平台共生成 " + caseIds.size() + " 张订单：" + String.join("、", caseIds));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("workIds", workIds);
+        out.put("caseIds", caseIds);
+        out.put("done", done);
+        return out;
+    }
+
     static String names(List<Integer> categories) {
         List<String> out = new ArrayList<>();
         for (Integer c : categories) out.add(OrderMock.CATEGORIES.getOrDefault(c, String.valueOf(c)));

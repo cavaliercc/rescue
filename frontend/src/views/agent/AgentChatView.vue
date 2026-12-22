@@ -19,7 +19,7 @@
           <span class="rc-badge rc-badge--info">{{ config.tools.length }} 个工具（{{ writeToolCount }} 个需确认）</span>
         </el-tooltip>
         <el-tooltip placement="bottom" :show-after="200"
-                    content="开了之后，写操作（建单、派单、模拟、报备、空驶…）预检通过就直接执行，不再弹确认卡；每轮最多自动执行 3 个。平台订单删不掉，慎用">
+                    content="开了之后，写操作（建单、派单、模拟、报备、空驶…）预检通过就直接执行，不再弹确认卡；取消订单和核算类始终要你点确认。每轮最多自动执行 12 个。平台订单删不掉，慎用">
           <el-switch v-model="autoConfirm" size="small" active-text="免确认" />
         </el-tooltip>
         <el-button size="small" @click="historyOpen = true">操作记录</el-button>
@@ -150,7 +150,7 @@ interface Turn {
 }
 
 const RUNNING_HINT: Record<string, string> = {
-  create_orders: '执行中：逐单提交到平台…',
+  create_orders: '执行中：逐单提交到平台，有后续派单 / 模拟的接着做…',
   reorder_case: '执行中：按原单重新下单…',
   update_rescue_category: '执行中：修改服务项目…',
   update_address: '执行中：更新订单地址…',
@@ -194,6 +194,7 @@ const EXAMPLES = [
   { text: '今天建了哪些订单？', send: true },
   { text: '现在有哪些模拟任务在跑？', send: true },
   { text: '在南京建 2 单搭电', send: true },
+  { text: '在南京建 2 单拖车并启动模拟', send: true },
   { text: '用胡伟把订单 跑一遍模拟', send: false },
   { text: '把这几单批量模拟：', send: false },
   { text: '给订单 报备「客户等不及」', send: false },
