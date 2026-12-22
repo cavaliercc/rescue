@@ -20,7 +20,18 @@
       </section>
 
       <section class="cover-login">
-        <form ref="formRef" class="login-card rc-hud" @submit.prevent="onLogin">
+        <div v-if="viewing" ref="formRef" class="login-card rc-hud">
+          <div class="login-head">
+            <span class="rc-eyebrow" style="color: #7dd3fc; -webkit-text-fill-color: #7dd3fc">OPERATOR ONLINE</span>
+            <h2 class="login-title">欢迎回来，{{ auth.username }}</h2>
+            <p class="login-desc">你仍处于登录状态，打开的页面都还在</p>
+          </div>
+          <button ref="enterRef" class="enter-btn" type="button" @click="emit('back', enterRef)">
+            返回系统 <span class="arrow">→</span>
+          </button>
+          <p class="back-hint">按 Esc 也可以返回</p>
+        </div>
+        <form v-else ref="formRef" class="login-card rc-hud" @submit.prevent="onLogin">
           <div class="login-head">
             <span class="rc-eyebrow" style="color: #7dd3fc; -webkit-text-fill-color: #7dd3fc">OPERATOR ACCESS</span>
             <h2 class="login-title">操作员登录</h2>
@@ -103,6 +114,10 @@ import RescueNetCanvas from '@/components/welcome/RescueNetCanvas.vue'
 import { loginTarget } from '@/utils/loginRedirect'
 import { loginTransition } from '@/utils/loginTransition'
 
+/** viewing：已登录的人从主界面打开来看动画（盖在主界面上层），不显示登录表单 */
+const props = defineProps<{ viewing?: boolean }>()
+const emit = defineEmits<{ back: [from: HTMLElement | null] }>()
+
 /** 上次登录成功的用户名，只记名字不记密码 */
 const LAST_USERNAME_KEY = 'lastUsername'
 
@@ -126,6 +141,7 @@ const passwordRef = ref<HTMLInputElement | null>(null)
 const notice = computed(() => (route.query.expired ? '登录已过期，请重新登录，之后会回到刚才的页面' : ''))
 
 onMounted(() => {
+  if (props.viewing) return enterRef.value?.focus({ preventScroll: true })
   // 触屏上自动聚焦会弹出键盘挡住页面，只在用鼠标的设备上做
   if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
   ;(username.value ? passwordRef : usernameRef).value?.focus()
@@ -405,6 +421,7 @@ async function onLogin() {
 }
 .enter-btn:active:not(:disabled) { transform: translateY(0) scale(0.98); }
 .enter-btn:disabled { opacity: 0.7; cursor: not-allowed; }
+.back-hint { font-size: 12px; text-align: center; color: #94a3b8; }
 .enter-btn .arrow { transition: transform 0.2s; }
 .enter-btn:hover:not(:disabled) .arrow { transform: translateX(4px); }
 
@@ -419,6 +436,10 @@ async function onLogin() {
   font-family: var(--rc-mono, ui-monospace, monospace);
 }
 
+/* 触屏没有 Esc 键 */
+@media (hover: none) {
+  .back-hint { display: none; }
+}
 @media (max-width: 860px) {
   .cover {
     min-height: 100dvh;
