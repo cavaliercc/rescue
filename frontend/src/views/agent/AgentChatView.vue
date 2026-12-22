@@ -50,6 +50,10 @@
 
       <div v-for="(t, i) in turns" :key="i" class="ag-turn" :class="`ag-turn--${t.role}`">
         <div class="ag-bubble" :class="{ 'ag-bubble--error': t.error, 'ag-bubble--note': t.note }">{{ t.content }}</div>
+        <div v-if="t.role === 'user'" class="ag-turn-ops">
+          <button type="button" class="ag-link" :disabled="sending" @click="sendText(t.content)">再发一次</button>
+          <button type="button" class="ag-link" @click="openSave(t.content)">存为常用</button>
+        </div>
         <TaskProgressCard v-if="t.taskId" :task-id="t.taskId" />
         <BatchProgressCard v-if="t.batchId" :batch-id="t.batchId" @auth-lost="onAuthLost" />
         <div v-for="a in t.actions || []" :key="a.id" class="ag-action" :class="`ag-action--${a.state}`">
@@ -106,12 +110,35 @@
 
     <ActionHistoryDrawer v-model="historyOpen" @auth-lost="onAuthLost" />
 
+    <div v-if="templates.length" class="ag-tpls" role="group" aria-label="常用指令">
+      <span class="ag-tpls-label">常用</span>
+      <span v-for="tp in templates" :key="tp.id" class="ag-tpl">
+        <button
+          type="button" class="ag-example ag-tpl-btn" :disabled="sending || managing"
+          :title="tp.send ? `点一下直接发送：${tp.text}` : `填进输入框：${tp.text}`" @click="useTemplate(tp)"
+        >{{ tp.send ? '' : '✎ ' }}{{ tp.text }}</button>
+        <button v-if="managing" type="button" class="ag-tpl-del" :aria-label="`删除常用指令：${tp.text}`" @click="removeTemplate(tp)">×</button>
+      </span>
+      <button type="button" class="ag-link" @click="managing = !managing">{{ managing ? '完成' : '管理' }}</button>
+    </div>
+
+    <el-dialog v-model="saveOpen" title="存为常用指令" width="min(480px, 92vw)">
+      <el-input v-model="saveText" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" maxlength="500" show-word-limit />
+      <el-checkbox v-model="saveSend" class="ag-save-send">点一下直接发送（不勾就填进输入框，改完再发）</el-checkbox>
+      <div v-if="saveSend && autoConfirm" class="ag-save-tip">你开着「免确认」：点一下就会直接执行，建单这类操作撤不回来。</div>
+      <template #footer>
+        <el-button @click="saveOpen = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!saveText.trim()" @click="saveTemplate">保存</el-button>
+      </template>
+    </el-dialog>
+
     <div class="ag-input rc-card">
       <el-input
         v-model="draft" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" resize="none"
         placeholder="例如：2611032700003 现在什么状态？（Enter 发送，Shift+Enter 换行）"
         :disabled="sending" @keydown.enter="onEnter"
       />
+      <el-button class="ag-save-btn" :disabled="!draft.trim()" @click="openSave(draft)">存为常用</el-button>
       <el-button type="primary" :loading="sending" :disabled="!draft.trim()" @click="send">发送</el-button>
     </div>
   </div>
@@ -120,7 +147,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentProgressEvent, type AgentStep } from '@/api/agent'
+import { ElMessage } from 'element-plus'
+import { agentApi, AgentAuthError, type AgentAction, type AgentConfig, type AgentMessage, type AgentProgressEvent, type AgentStep, type AgentTemplate } from '@/api/agent'
 import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
@@ -336,11 +364,60 @@ function onEnter(e: Event | KeyboardEvent) {
   send()
 }
 
+// ── 常用指令 ──
+const templates = ref<AgentTemplate[]>([])
+const managing = ref(false)
+const saveOpen = ref(false)
+const saveText = ref('')
+const saveSend = ref(true)
+const saving = ref(false)
+
+/** 常用指令的请求：登录过期照常退出，其余弹提示；成功就换成最新列表 */
+async function syncTemplates(req: Promise<AgentTemplate[]>): Promise<boolean> {
+  try {
+    templates.value = await req
+    if (!templates.value.length) managing.value = false
+    return true
+  } catch (e) {
+    if (e instanceof AgentAuthError) onAuthLost()
+    else ElMessage.error(`常用指令：${(e as Error).message}`)
+    return false
+  }
+}
+
+function openSave(text: string) {
+  saveText.value = text.trim()
+  // 带具体订单号的下次多半要换号，默认只填进输入框
+  saveSend.value = !/\d{13}/.test(text)
+  saveOpen.value = true
+}
+
+async function saveTemplate() {
+  saving.value = true
+  if (await syncTemplates(agentApi.saveTemplate(saveText.value.trim(), saveSend.value))) saveOpen.value = false
+  saving.value = false
+}
+
+function removeTemplate(tp: AgentTemplate) {
+  return syncTemplates(agentApi.deleteTemplate(tp.id))
+}
+
+function useTemplate(tp: AgentTemplate) {
+  if (tp.send) sendText(tp.text)
+  else draft.value = tp.text
+}
+
 async function send() {
   const text = draft.value.trim()
   if (!text || sending.value) return
-  turns.value.push({ role: 'user', content: text })
   draft.value = ''
+  await sendText(text)
+}
+
+/** 直接发一句，不动输入框里没发的内容 */
+async function sendText(text: string) {
+  if (sending.value) return
+  turns.value.push({ role: 'user', content: text })
   sending.value = true
   liveStage.value = '正在理解指令…'
   liveTools.value = []
@@ -405,6 +482,7 @@ function onNotice(e: Event) {
 
 onMounted(() => {
   loadConfig()
+  syncTemplates(agentApi.templates())
   scrollToBottom()
   window.addEventListener(NOTICE_EVENT, onNotice)
 })
@@ -482,11 +560,25 @@ onUnmounted(() => window.removeEventListener(NOTICE_EVENT, onNotice))
   background: var(--rc-surface-3); border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all;
 }
 
+.ag-turn-ops { display: flex; gap: 12px; }
+.ag-link { border: none; background: none; padding: 2px 0; font-size: 12px; color: var(--rc-text-3); cursor: pointer; white-space: nowrap; }
+.ag-link:hover:not(:disabled) { color: var(--rc-primary); }
+.ag-link:disabled { cursor: not-allowed; opacity: 0.5; }
+.ag-tpls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-height: 108px; overflow-y: auto; }
+.ag-tpls-label { font-size: 12px; color: var(--rc-text-3); }
+.ag-tpl { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+.ag-tpl-btn { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-tpl-btn:disabled { cursor: not-allowed; opacity: 0.6; }
+.ag-tpl-del { border: none; background: none; color: var(--rc-danger); font-size: 16px; line-height: 1; padding: 4px 6px; cursor: pointer; }
+.ag-save-send { margin-top: 10px; }
+.ag-save-tip { font-size: 12px; color: var(--rc-warning); margin-top: 4px; }
+
 .ag-input { display: flex; gap: 10px; align-items: flex-end; padding: 12px; }
 .ag-input :deep(.el-textarea) { flex: 1; }
 
 @media (max-width: 768px) {
   .ag-turn { max-width: 100%; }
+  .ag-save-btn { display: none; }
   .ag-steps, .ag-action { min-width: 0; }
 }
 </style>

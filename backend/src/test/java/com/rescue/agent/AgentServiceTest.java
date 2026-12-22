@@ -68,7 +68,7 @@ class AgentServiceTest {
     @SuppressWarnings("unchecked")
     private void answers(Map<String, Object>... replies) {
         int[] i = {0};
-        when(llm.chat(anyList(), any())).thenAnswer(inv -> {
+        when(llm.chat(anyList(), any(), any())).thenAnswer(inv -> {
             seen.add(new ArrayList<>((List<Map<String, Object>>) inv.getArgument(0)));
             return replies[Math.min(i[0]++, replies.length - 1)];
         });
@@ -383,5 +383,34 @@ class AgentServiceTest {
         assertTrue(svc.alwaysConfirm("simulate_orders", "{\"settleStopAt\":\"audited\"}"));
         assertFalse(svc.alwaysConfirm("simulate_orders", "{\"caseIds\":[\"1\",\"2\"]}"));
         assertFalse(svc.alwaysConfirm("create_orders", "{}"));
+    }
+
+    /** 第一轮回工具调用，第二轮大模型出错 */
+    private void answersThenFails(Map<String, Object> first) {
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        when(llm.chat(anyList(), any(), any())).thenAnswer(inv -> {
+            if (n.getAndIncrement() == 0) return first;
+            throw new AgentException("大模型接口返回 503");
+        });
+    }
+
+    @Test
+    void whatWasAlreadyDoneSurvivesAModelFailureLaterInTheTurn() {
+        AgentService svc = service(4, new AgentTool("create_orders", "test", RescueAgentTools.schema(Map.of()), true,
+                a -> new PendingActions.Proposal("建单 南京市 2 单", "s", () -> Map.of("caseIds", List.of("2612222700001")))));
+        answersThenFails(toolCallAnswer("c1", "create_orders", "{}"));
+
+        AgentService.Reply reply = svc.chat(ask("建 2 单"), "admin", true);
+
+        assertEquals("done", reply.actions().get(0).state());
+        assertTrue(String.valueOf(reply.actions().get(0).result()).contains("2612222700001"), "单号不能丢");
+        assertTrue(reply.reply().contains("503") && reply.reply().contains("建单 南京市 2 单：已执行"), reply.reply());
+    }
+
+    @Test
+    void aModelFailureWithNothingDoneIsStillAnError() {
+        AgentService svc = service(4, tool("q", a -> "ok"));
+        answersThenFails(toolCallAnswer("c1", "q", "{}"));
+        assertThrows(AgentException.class, () -> svc.chat(ask("查"), "admin", true));
     }
 }

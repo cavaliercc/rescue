@@ -10,7 +10,7 @@
 「模拟报备」（本地规则引擎）不在 AI助手里做，报备只走平台真实提交。
 
 - **配置**：`agent.llm.*` ← `.env` 的 `LLM_BASE_URL`（形如 `https://host/v1`，后端拼 `/chat/completions`）、`LLM_API_KEY`、
-  `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（默认 120）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
+  `LLM_MODEL`，可选 `LLM_TIMEOUT_SECONDS`（单次读超时，默认 60）、`LLM_USE_PROXY`（默认 false：`HTTP_PROXY_*` 是给 SOS 平台的）、
   `AGENT_MAX_ROUNDS`（默认 8）。没配时 `/config` 回 `configured:false` + 缺哪几个，页面顶部提示。
 - **请求体要缓冲**：`LlmClient` 用 `BufferingClientHttpRequestFactory` 包一层，请求带 `Content-Length`——Spring 6.1 的
   `SimpleClientHttpRequestFactory` 默认分块发送，有的兼容服务 / 网关读不了分块请求体（端到端测试时踩到过）。
@@ -76,6 +76,13 @@
   规划失败订单不动。中途失败的报错会带上已完成的步骤。没取到 workId 就关掉自动技师流程和传照片。
   ⚠️ 技师身份按 key 缓存（acctId 稳定），预检**不重新登录**——同一设备再登录可能挤掉该技师正在跑的任务的 token；
   只在第一次（重启后）和 `run()`（技师已确认空闲）时登录。
+- **大模型调用失败重试**（`LlmClient`，2026-12-22 起）：超时 / 连不上 / 408 / 429 / 5xx / 响应残缺自动再试一次（等 1.5 s，听 `Retry-After`，超过 10 s 就不等直接报），
+  400 / 401 / 403 / 404 不重试。工具要拿到完整回复才执行，所以重试不会重复动平台。单次超时从 120 s 降到 60 s，两次加起来不超过页面的 240 s。
+  页面显示「大模型没响应，正在重试…」。每次调用记一行日志 `[agent] llm model= took= attempt= promptTokens= cachedTokens= completionTokens=`。
+  - **中途失败不丢结果**：前面几轮已经有写操作（免确认已执行 / 已出确认卡）时，`AgentService` 不再整轮报错，而是照常返回这些操作 + 「大模型中途出错」说明。
+    以前只显示一句失败、单号全丢，用户再发一遍就重复建单。只查过东西、没有写操作的照旧报错。
+- **常用指令**（`AgentTemplates`，表 `agent_template`，2026-12-22 起）：每个登录用户自己的，最多 30 条、每条 500 字；`send=true` 点一下直接发，
+  `false` 只填进输入框。输入框上方一排按钮；自己发过的每句话下面有「再发一次」「存为常用」。带 13 位订单号的默认存成只填不发。
 - **技师被平台禁止接单**（2026-12-22 起）：调度时平台回「该技师因违规被禁止接单」→ `OrderSimulation.TechBannedException`，记进内存 2 小时
   （禁令何时解除查不到），这段时间自动挑人（单单 / 批量 / 换忙技师）都跳过他。这时订单停在「已派单」，换人重新预检后直接调度即可。
   - `simulate_order` **没点名**：`runSwapping` 自动换同公司下一位空闲的（最多换 4 次），确认卡上写明会换；**点名了**不擅自换，报错里列同公司空闲的人

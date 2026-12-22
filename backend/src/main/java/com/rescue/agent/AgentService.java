@@ -266,7 +266,16 @@ public class AgentService {
         for (int round = 0; round < maxRounds; round++) {
             progress.onStage(round == 0 ? "thinking" : "summarizing", round + 1,
                     round == 0 ? "正在理解指令…" : "正在整理结果…");
-            Map<String, Object> answer = llm.chat(messages, toolDefs);
+            int stage = round + 1;
+            Map<String, Object> answer;
+            try {
+                answer = llm.chat(messages, toolDefs, why -> progress.onStage("retrying", stage, "大模型没响应，正在重试…"));
+            } catch (RuntimeException e) {
+                // 前面几轮可能已经动过平台（免确认）或出了确认卡：整轮报错会把单号弄丢，用户再发一遍就重复建单
+                if (actions.isEmpty()) throw e;
+                log.warn("[agent] 大模型中途失败，带着已有的 {} 个操作返回：{}", actions.size(), e.getMessage());
+                return new Reply(interruptedText(actions, e.getMessage()), steps, actions);
+            }
             List<Map<String, Object>> calls = toolCalls(answer);
             if (calls.isEmpty()) {
                 return new Reply(text(answer.get("content")), steps, actions);
@@ -391,6 +400,18 @@ public class AgentService {
         log.info("[agent] tool={} ok={} took={}ms args={}", name, r.ok(), took, args);
         progress.onToolDone(name, label, r.ok(), took);
         return new CallOutcome(String.valueOf(call.get("id")), name, args, r, took);
+    }
+
+    private static String interruptedText(List<Action> actions, String why) {
+        StringBuilder sb = new StringBuilder("⚠ 大模型中途出错，后面的没做完：").append(why).append("\n出错前的操作：");
+        for (Action a : actions) {
+            sb.append("\n· ").append(a.title()).append("：").append(switch (a.state()) {
+                case "done" -> "已执行";
+                case "failed" -> "执行失败";
+                default -> "等你点「确认执行」";
+            });
+        }
+        return sb.append("\n已执行的不用再发一遍，还要做什么接着说就行。").toString();
     }
 
     private static String pendingReplyText(String modelText, List<Action> actions) {

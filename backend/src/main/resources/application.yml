@@ -91,7 +91,8 @@ agent:
     base-url: ${LLM_BASE_URL:}
     api-key: ${LLM_API_KEY:}
     model: ${LLM_MODEL:}
-    timeout-seconds: ${LLM_TIMEOUT_SECONDS:120}
+    # 单次调用的读超时；超时会自动再试一次，两次加起来要小于页面的 240 秒
+    timeout-seconds: ${LLM_TIMEOUT_SECONDS:60}
     # HTTP_PROXY_* 是给 SOS 平台配的，大模型默认直连
     use-proxy: ${LLM_USE_PROXY:false}
   # simulate_order 的默认值：未派单时派给哪家救援机构；车辆默认按技师绑定的在线车自动匹配，填了就固定用它

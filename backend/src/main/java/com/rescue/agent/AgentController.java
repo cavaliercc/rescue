@@ -8,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +42,7 @@ public class AgentController {
     private final PendingActions pendingActions;
     private final com.rescue.service.AmapService amap;
     private final BatchSimulation batches;
+    private final AgentTemplates templates;
     private final ExecutorService streamPool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "agent-sse");
         t.setDaemon(true);
@@ -196,6 +198,29 @@ public class AgentController {
             }
         }
         return ApiResponse.ok(Map.of("now", now, "items", items));
+    }
+
+    /** 常用指令：自己存的 */
+    @GetMapping("/templates")
+    public ApiResponse<List<AgentTemplates.Template>> templates() {
+        return ApiResponse.ok(templates.list(currentUser()));
+    }
+
+    /** 请求体 {@code {text, send}}，回存完之后的整份列表；同一句再存一次只改 send */
+    @PostMapping("/templates")
+    public ApiResponse<List<AgentTemplates.Template>> saveTemplate(@RequestBody Map<String, Object> body) {
+        try {
+            Object text = body.get("text");
+            return ApiResponse.ok(templates.save(currentUser(), text == null ? null : String.valueOf(text),
+                    !Boolean.FALSE.equals(body.get("send"))));
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/templates/{id}")
+    public ApiResponse<List<AgentTemplates.Template>> deleteTemplate(@PathVariable long id) {
+        return ApiResponse.ok(templates.delete(currentUser(), id));
     }
 
     /** 批量模拟进度（页面的批次进度卡每 5 s 拉一次） */
