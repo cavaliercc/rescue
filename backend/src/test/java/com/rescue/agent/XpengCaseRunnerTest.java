@@ -289,4 +289,12 @@ class XpengCaseRunnerTest {
         assertTrue(r.lines.stream().anyMatch(l -> l.startsWith("✓") && l.contains("应派给救援公司 1035，实际 南京菜鸟救援（1035）")), r.lines.toString());
         assertTrue(r.lines.stream().anyMatch(l -> l.startsWith("✗") && l.contains("应派给救援公司 1030，实际 本公司（1057）")), r.lines.toString());
     }
+
+    @Test
+    void casesThatDidNotPassAreNotAFailedAction() {
+        java.util.Map<String, Integer> c = new java.util.HashMap<>(java.util.Map.of("通过", 3, "不通过", 0, "阻塞", 0, "待判定", 2, "未执行", 0));
+        assertEquals("done", XpengCaseRunner.finishStatus(c));
+        c.put("不通过", 1);
+        assertEquals("partial", XpengCaseRunner.finishStatus(c));
+    }
 }

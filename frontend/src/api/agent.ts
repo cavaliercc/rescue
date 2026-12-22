@@ -93,7 +93,8 @@ export interface ActionLogRow {
   tool: string
   title: string
   summary?: string
-  status: 'pending' | 'done' | 'failed' | 'cancelled' | 'expired'
+  /** partial：跑完了，但有用例没通过 */
+  status: 'pending' | 'done' | 'partial' | 'failed' | 'cancelled' | 'expired'
   result?: string
   error?: string
   createdAt: string
@@ -209,12 +210,12 @@ async function chatStream(
   }
 }
 
-/** 后台做完的事（后台结算、批量模拟跑完）；status 是 done / failed / cancelled */
+/** 后台做完的事（后台结算、批量模拟跑完）；status 是 done / partial（跑完但有用例没通过）/ failed / cancelled */
 export interface AgentNotice {
   id: string
   tool: string
   title: string
-  status: 'done' | 'failed' | 'cancelled'
+  status: 'done' | 'partial' | 'failed' | 'cancelled'
   text: string
   at: number
 }
@@ -226,7 +227,22 @@ export interface AgentTemplate {
   send: boolean
 }
 
+export interface ConversationRow {
+  id: string
+  title: string
+  turns: number
+  updatedAt: number
+}
+
 export const agentApi = {
+  conversations: () => call<ConversationRow[]>('get', '/api/agent/conversations'),
+  /** 已经不在了回 null */
+  conversation: (id: string) =>
+    call<{ id: string; title: string; rev: number; turns: unknown[] } | null>('get', `/api/agent/conversations/${id}`),
+  /** conflict=true：别处改过，这次没存 */
+  saveConversation: (c: { id: string; rev: number; title: string; turns: unknown[] }) =>
+    call<{ conflict: boolean; rev: number }>('post', '/api/agent/conversations', c),
+  deleteConversation: (id: string) => call<null>('delete', `/api/agent/conversations/${id}`),
   /** 写操作都回整份列表 */
   templates: () => call<AgentTemplate[]>('get', '/api/agent/templates'),
   saveTemplate: (text: string, send: boolean) => call<AgentTemplate[]>('post', '/api/agent/templates', { text, send }),

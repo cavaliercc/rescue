@@ -23,7 +23,9 @@
           <el-switch v-model="autoConfirm" size="small" active-text="免确认" />
         </el-tooltip>
         <el-button size="small" @click="historyOpen = true">操作记录</el-button>
-        <el-button size="small" :disabled="sending || !turns.length" @click="clearChat">清空对话</el-button>
+        <el-button size="small" @click="chatsOpen = true">历史对话</el-button>
+        <el-button size="small" :disabled="busy || !turns.length" @click="startNew">新对话</el-button>
+        <span v-if="saveFailed" class="ag-save-tip">对话没存到服务器，稍后自动重试</span>
       </div>
     </div>
 
@@ -108,6 +110,10 @@
       </div>
     </div>
 
+    <ConversationDrawer
+      ref="chatsRef" v-model="chatsOpen" :current-id="currentChatId" :busy="busy"
+      @open="openChat" @remove="removeChat" @auth-lost="onAuthLost"
+    />
     <ActionHistoryDrawer v-model="historyOpen" @auth-lost="onAuthLost" />
 
     <div v-if="templates.length" class="ag-tpls" role="group" aria-label="常用指令">
@@ -153,10 +159,13 @@ import { useAuthStore } from '@/stores/auth'
 import TaskProgressCard from '@/components/agent/TaskProgressCard.vue'
 import BatchProgressCard from '@/components/agent/BatchProgressCard.vue'
 import ActionHistoryDrawer from '@/components/agent/ActionHistoryDrawer.vue'
+import ConversationDrawer from '@/components/agent/ConversationDrawer.vue'
+import { useAgentConversation } from '@/utils/agentConversation'
 import type { AgentNotice } from '@/api/agent'
 import { NOTICE_EVENT } from '@/utils/agentNotices'
 
-type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+/** unknown：执行时页面关了 / 在别处打开，拿不到结果 */
+type ActionState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'unknown'
 
 interface ActionView extends Omit<AgentAction, 'state'> {
   state: ActionState
@@ -208,14 +217,13 @@ const RUNNING_HINT: Record<string, string> = {
 }
 
 const ACTION_LABEL: Record<ActionState, string> = {
-  pending: '待确认', running: '执行中', done: '已执行', failed: '执行失败', cancelled: '已取消',
+  pending: '待确认', running: '执行中', done: '已执行', failed: '执行失败', cancelled: '已取消', unknown: '结果未知，见操作记录',
 }
 const ACTION_BADGE: Record<ActionState, string> = {
   pending: 'rc-badge--paused', running: 'rc-badge--running', done: 'rc-badge--running',
-  failed: 'rc-badge--danger', cancelled: 'rc-badge--idle',
+  failed: 'rc-badge--danger', cancelled: 'rc-badge--idle', unknown: 'rc-badge--paused',
 }
 
-const STORAGE_KEY = 'agentChat'
 /** send=false 的只填进输入框，等用户补上订单号 */
 const EXAMPLES = [
   { text: '平台现在连得通吗？', send: true },
@@ -238,7 +246,15 @@ const router = useRouter()
 const auth = useAuthStore()
 const config = ref<AgentConfig | null>(null)
 const configError = ref('')
-const turns = ref<Turn[]>(loadTurns())
+const { turns, saveFailed, sync, startNew, open, remove, currentId } = useAgentConversation<Turn>(
+  auth.username || '', settleTurns, () => onAuthLost(),
+)
+const chatsOpen = ref(false)
+const currentChatId = ref('')
+const chatsRef = ref<InstanceType<typeof ConversationDrawer> | null>(null)
+watch(chatsOpen, (v) => {
+  if (v) currentChatId.value = currentId()
+})
 const draft = ref('')
 const historyOpen = ref(false)
 const AUTO_KEY = 'agentAutoConfirm'
@@ -258,26 +274,40 @@ watch(autoConfirm, (v) => {
   }
 })
 const sending = ref(false)
+/** 等回复 / 等执行结果时不能换对话，不然结果会写进别的对话里 */
+const busy = computed(() => sending.value || turns.value.some((t) => t.actions?.some((a) => a.state === 'running')))
 const liveStage = ref('正在理解指令…')
 const liveTools = ref<{ tool: string; label: string; state: 'running' | 'done'; ok?: boolean; tookMs?: number }[]>([])
 const listEl = ref<HTMLElement | null>(null)
 const writeToolCount = computed(() => (config.value?.tools || []).filter((t) => t.write).length)
 
-function loadTurns(): Turn[] {
+/** 存下来时正在执行的，现在已经等不到结果了：标成未知，让人去操作记录核对，别当失败重做 */
+function settleTurns(raw: Turn[]): Turn[] {
+  for (const t of raw) for (const a of t.actions || []) if (a.state === 'running') a.state = 'unknown'
+  return raw
+}
+
+async function openChat(id: string) {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
-    if (!Array.isArray(raw)) return []
-    // 刷新时正在执行的，结果已经拿不到了，标成失败让人去任务大盘核对
-    for (const t of raw as Turn[]) {
-      for (const a of t.actions || []) if (a.state === 'running') a.state = 'failed'
-    }
-    return raw
-  } catch {
-    return []
+    await open(id)
+    chatsOpen.value = false
+    scrollToBottom()
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    ElMessage.error((e as Error).message)
   }
 }
 
-watch(turns, (v) => localStorage.setItem(STORAGE_KEY, JSON.stringify(v.slice(-60))), { deep: true })
+async function removeChat(id: string) {
+  try {
+    await remove(id)
+    currentChatId.value = currentId()
+    await chatsRef.value?.reload()
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    ElMessage.error(`没删掉：${(e as Error).message}`)
+  }
+}
 
 function failedCount(t: Turn) {
   return (t.steps || []).filter((s) => !s.ok).length
@@ -468,20 +498,17 @@ async function sendText(text: string) {
   }
 }
 
-function clearChat() {
-  turns.value = []
-}
-
 /** 后台结算 / 批量跑完的提醒记进对话（模型也能看到「【后台】」这条，用户接着问就有上下文） */
 function onNotice(e: Event) {
   const n = (e as CustomEvent<AgentNotice>).detail
-  const label = n.status === 'done' ? '完成' : n.status === 'failed' ? '失败' : '已撤销'
+  const label = n.status === 'done' ? '完成' : n.status === 'partial' ? '跑完，有未通过' : n.status === 'failed' ? '失败' : '已撤销'
   turns.value.push({ role: 'assistant', note: true, content: `【后台】${n.title}\n${label}：${n.text}` })
   scrollToBottom()
 }
 
 onMounted(() => {
   loadConfig()
+  sync().then(scrollToBottom)
   syncTemplates(agentApi.templates())
   scrollToBottom()
   window.addEventListener(NOTICE_EVENT, onNotice)
@@ -527,6 +554,7 @@ onUnmounted(() => window.removeEventListener(NOTICE_EVENT, onNotice))
 .ag-action--running { border-left-color: var(--rc-primary); }
 .ag-action--done { border-left-color: var(--rc-success); }
 .ag-action--failed { border-left-color: var(--rc-danger); }
+.ag-action--unknown { border-left-color: var(--rc-warning); }
 .ag-action--cancelled { border-left-color: var(--rc-border); opacity: 0.7; }
 .ag-action-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ag-action-title { font-weight: 700; font-size: 14px; color: var(--rc-text); }

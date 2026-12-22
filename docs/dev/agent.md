@@ -14,6 +14,12 @@
   `AGENT_MAX_ROUNDS`（默认 8）。没配时 `/config` 回 `configured:false` + 缺哪几个，页面顶部提示。
 - **请求体要缓冲**：`LlmClient` 用 `BufferingClientHttpRequestFactory` 包一层，请求带 `Content-Length`——Spring 6.1 的
   `SimpleClientHttpRequestFactory` 默认分块发送，有的兼容服务 / 网关读不了分块请求体（端到端测试时踩到过）。
+- **历史对话**（`AgentConversations`，表 `agent_conversation`，2026-12-22 起）：页面把整段对话存到服务器，「历史对话」抽屉里打开 / 删除，「新对话」取代原来的「清空对话」（旧的还在）。
+  前端逻辑在 `utils/agentConversation.ts`：localStorage 是本浏览器的底稿，停手 1 秒后存服务器，存不上 30 秒后重试。
+  - 不做「一个账号自动同步同一份」：线上大家共用 `admin`，会串。同一账号的人互相看得到历史对话。
+  - 靠 `rev` 防覆盖：同一对话在两处改，后存的那份另存成新对话。每人最多留 100 个（删最久没动的），每个最多 60 条、约 800 KB（nginx 请求体上限 1 MB）。
+  - 存下来时还在「执行中」的操作，再打开显示「结果未知，见操作记录」（以前标成「执行失败」，容易让人重做一遍）。
+- **没做按场景加载工具**：2026-12-22 实测每次约 18770 token 的提示词有 18688 命中缓存、单次中位 1.9 s、评测 98 / 98；按场景换工具表会打掉缓存，还可能漏工具。
 - **会话无状态**：前端（`localStorage.agentChat`）每次把 user/assistant 文本历史整段带上来；后端 `AgentService.sanitize`
   只收这两种角色的纯文本（丢掉 system 等）、最多 20 条、最后一条必须是 user。工具调用的中间消息只活在这一轮里，
   执行过的工具以 `steps`（名字 / 参数 / 成败 / 结果预览 / 耗时）回给页面折叠展示。单个工具结果喂给模型前截到 8000 字符。
@@ -346,6 +352,7 @@
   从这单适用的场景（有客户分支，可用 `category` 过滤）里随机挑——每轮洗牌取完再洗下一轮，同「新增报备」页。一张确认卡逐条列出场景和值，
   场景重复会提示「平台可能不落库」；确认后逐条提交，单条失败记原因接着报，全失败才算执行失败。一次最多 10 条。录入值共用，没给的每条各自随机。
   订单检查（已派给 1057、未结束）只做一次。评测用例 `o-report-multi` / `o-report-random`。
+- **「有未通过」状态**（`partial`，2026-12-22 起）：`xpeng_run_cases` 跑完但有用例不通过 / 阻塞记 `partial`，不再记 `failed`；只有待判定的仍记 `done`。之前的旧记录没改。
 - **操作记录**（`ActionLog` / `JdbcActionLog`，表 `agent_action_log`，启动时 `CREATE TABLE IF NOT EXISTS`，老库不用迁移）：
   `PendingActions` 在生成待确认时记 pending，确认后记 done（结果：带 `done` 步骤的存文字，其余存 JSON）/ failed（错误），
   取消记 cancelled，过期记 expired（purge 或过期后再点时写库；查询时 pending 超过 10 分钟也按 expired 显示，截止时间在 Java 里算）。

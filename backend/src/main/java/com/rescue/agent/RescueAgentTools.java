@@ -789,11 +789,11 @@ public class RescueAgentTools {
 
         list.add(new AgentTool("action_history",
                 "AI助手写操作的记录（建单 / 模拟 / 报备 / 任务控制）：谁、什么时候、确认执行了什么、结果如何，最新的在前。"
-                        + "keyword 可填订单号查某单做过什么；status 可选 done 成功 / failed 失败 / cancelled 取消 / expired 过期 / pending 待确认。",
+                        + "keyword 可填订单号查某单做过什么；status 可选 done 成功 / partial 跑完但有用例没通过 / failed 失败 / cancelled 取消 / expired 过期 / pending 待确认。",
                 schema(Map.of(
                         "keyword", str("关键词，一般是订单号"),
                         "tool", str("只看某个工具，如 simulate_order / create_orders / submit_report"),
-                        "status", enumOf("状态", "done", "failed", "cancelled", "expired", "pending"),
+                        "status", enumOf("状态", "done", "partial", "failed", "cancelled", "expired", "pending"),
                         "limit", integer("条数，默认 10，最多 30"))), false,
                 args -> {
                     Map<String, Object> page = actionLog.list(null, strArg(args, "tool", null), strArg(args, "status", null),

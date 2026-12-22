@@ -777,6 +777,11 @@ public class XpengCaseRunner {
         }
     }
 
+    /** 用例没通过不等于这次操作失败：批次跑完了，结论是「有未通过」 */
+    static String finishStatus(Map<String, Integer> counts) {
+        return counts.get("阻塞") + counts.get("不通过") > 0 ? "partial" : "done";
+    }
+
     private void recordFinish(Run run) {
         try {
             Map<String, Integer> c = counts(run);
@@ -791,7 +796,7 @@ public class XpengCaseRunner {
                             String.join("、", run.cases.stream().map(Case::id).toList()), () -> null),
                     started, "{\"runId\":\"" + run.id + "\"}");
             actionLog.proposed(p);
-            actionLog.finished(p.id(), c.get("阻塞") + c.get("不通过") > 0 ? "failed" : "done", result, null, 0);
+            actionLog.finished(p.id(), finishStatus(c), result, null, 0);
         } catch (RuntimeException e) {
             log.warn("[xpeng-run] {} 记操作记录失败: {}", run.id, e.getMessage());
         }

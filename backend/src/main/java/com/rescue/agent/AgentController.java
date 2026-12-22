@@ -43,6 +43,7 @@ public class AgentController {
     private final com.rescue.service.AmapService amap;
     private final BatchSimulation batches;
     private final AgentTemplates templates;
+    private final AgentConversations conversations;
     private final ExecutorService streamPool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "agent-sse");
         t.setDaemon(true);
@@ -198,6 +199,41 @@ public class AgentController {
             }
         }
         return ApiResponse.ok(Map.of("now", now, "items", items));
+    }
+
+    /** 历史对话：自己账号的，不带内容 */
+    @GetMapping("/conversations")
+    public ApiResponse<List<Map<String, Object>>> conversations() {
+        return ApiResponse.ok(conversations.list(currentUser()));
+    }
+
+    /** 没有（或不是自己的）回 data=null */
+    @GetMapping("/conversations/{id}")
+    public ApiResponse<Map<String, Object>> conversation(@PathVariable String id) {
+        try {
+            return ApiResponse.ok(conversations.get(currentUser(), id));
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
+    /** 请求体 {@code {id, rev, title, turns}}；回 {@code {conflict, rev}}，conflict=true 表示别处改过，这次没存 */
+    @PostMapping("/conversations")
+    public ApiResponse<Map<String, Object>> saveConversation(@RequestBody Map<String, Object> body) {
+        try {
+            long rev = conversations.save(currentUser(), (String) body.get("id"),
+                    body.get("rev") instanceof Number n ? n.longValue() : 0, (String) body.get("title"),
+                    body.get("turns") instanceof List<?> l ? l : null);
+            return ApiResponse.ok(Map.of("conflict", rev < 0, "rev", Math.max(rev, 0)));
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
+    @DeleteMapping("/conversations/{id}")
+    public ApiResponse<Void> deleteConversation(@PathVariable String id) {
+        conversations.delete(currentUser(), id);
+        return ApiResponse.ok(null);
     }
 
     /** 常用指令：自己存的 */
