@@ -313,6 +313,79 @@ public class OrderSimulation {
                          boolean uploadPhotos, List<String> done) {
     }
 
+    // ── 被平台禁止接单的技师 ────────────────────────────────────
+
+    /** 平台拒绝调度后记多久：这段时间自动挑人时跳过他（禁令什么时候解除查不到，过期就再试一次） */
+    private static final java.time.Duration BANNED_TTL = java.time.Duration.ofHours(2);
+    /** 一单最多换几次人 */
+    static final int MAX_SWAPS = 4;
+    private final Map<String, java.time.Instant> banned = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 调度被平台拒：「该技师因违规被禁止接单，请调度其他技师，或向平台申诉。」换个人就行，订单没坏 */
+    public static class TechBannedException extends IllegalStateException {
+        final Tech tech;
+        final List<String> done;
+
+        TechBannedException(String message, Tech tech, List<String> done, Throwable cause) {
+            super(message, cause);
+            this.tech = tech;
+            this.done = List.copyOf(done);
+        }
+    }
+
+    /** 错误是「违规被禁止接单」就记下这位技师，返回 true */
+    boolean noteBanned(String jisId, RuntimeException e) {
+        if (e.getMessage() == null || !e.getMessage().contains("禁止接单")) return false;
+        banned.put(jisId, java.time.Instant.now());
+        return true;
+    }
+
+    boolean isBanned(String jisId) {
+        java.time.Instant at = banned.get(jisId);
+        if (at == null) return false;
+        if (at.plus(BANNED_TTL).isAfter(java.time.Instant.now())) return true;
+        banned.remove(jisId, at);
+        return false;
+    }
+
+    /** 技师所属救援公司；没有 App 账号的都是默认公司的 */
+    int companyOf(Tech t) {
+        Integer org = orgOf(t);
+        return org == null ? defaultRescueOrgId : org;
+    }
+
+    /**
+     * 跑一单，调度时技师被平台禁止接单就换下一位接着来（订单这时停在「已派单」，重新预检后直接调度）。
+     * 只用于用户没点名技师的单。{@code next}：试过的技师编号 → 下一位，没有了回 null。
+     */
+    Result runSwapping(Params p, RoutePreview preview, java.util.function.Function<java.util.Set<String>, Tech> next) {
+        java.util.Set<String> tried = new java.util.LinkedHashSet<>();
+        List<String> before = new ArrayList<>();
+        Params cur = p;
+        while (true) {
+            try {
+                Result r = run(cur, preview);
+                if (before.isEmpty()) return r;
+                List<String> done = new ArrayList<>(before);
+                done.addAll(r.done());
+                return new Result(r.taskId(), r.workId(), r.techName(), r.totalPoints(), r.routeKm(), r.estimatedMinutes(),
+                        r.randomDestination(), r.autoTechnicianFlow(), r.uploadPhotos(), done);
+            } catch (TechBannedException e) {
+                tried.add(e.tech.jisId());
+                Tech t = tried.size() > MAX_SWAPS ? null : next.apply(tried);
+                if (t == null) {
+                    String swaps = String.join("；", before.stream().filter(s -> s.contains("自动换成")).toList());
+                    throw new IllegalStateException((swaps.isEmpty() ? "" : swaps + "。") + e.getMessage() + "（没有别的空闲技师可换了）", e);
+                }
+                // 路线行后面那次会再写一遍
+                e.done.stream().filter(s -> s.startsWith("已派单") || s.startsWith("已把订单从") || s.startsWith("已从")).forEach(before::add);
+                before.add(e.tech.name() + " 因违规被平台禁止接单，自动换成 " + t.name());
+                log.info("[agent] 订单 {} 技师 {} 被禁止接单，换成 {}", p.caseId(), e.tech.name(), t.name());
+                cur = cur.withTech(t.key());
+            }
+        }
+    }
+
     // ── 预检 ────────────────────────────────────────────────────
 
     /** 只读预检（不规划路线）：订单状态、活跃任务、技师、车辆 */
@@ -392,6 +465,9 @@ public class OrderSimulation {
         }
         if (techOrg != null && techOrg != defaultRescueOrgId) {
             warnings.add(tech.name() + " 是救援公司 " + techOrg + "（" + techOrgNames.getOrDefault(tech.key(), "") + "）的技师：派单到这家，用他自己的 App 账号签收");
+        }
+        if (needDispatch && isBanned(tech.jisId())) {
+            warnings.add("平台刚拒绝过调度给 " + tech.name() + "（因违规被禁止接单），这次多半还会失败");
         }
         if (tech.app() && p.autoTechnicianFlow() && !p.dispatchOnly() && taskService.isAutoOnDuty()) warnings.add(AUTO_DUTY_NOTE);
         String vehId = defaultVehId;
@@ -616,10 +692,12 @@ public class OrderSimulation {
         if (wanted != null) return wanted;
         List<Tech> all = candidatesFor(orgId);
         if (all.isEmpty()) throw new IllegalStateException("救援公司 " + orgId + " 没有本系统能用的技师（.env 的 EXTERNAL_RESCUE_APP_TECHS），点名一位技师");
-        for (Tech t : all) {
+        List<Tech> allowed = all.stream().filter(t -> !isBanned(t.jisId())).toList();
+        if (allowed.isEmpty()) allowed = all;
+        for (Tech t : allowed) {
             if (taskService.activeTaskIds(null, t.jisId()).isEmpty()) return t;
         }
-        return all.get(0);
+        return allowed.get(0);
     }
 
     /**
@@ -824,7 +902,12 @@ public class OrderSimulation {
                 // 平台用它覆盖订单的救援项目，必须是订单自己的
                 d.setRealRescueCategory(str(plan.order().get("rescueCategory")));
                 d.setEstArrDur(p.estArrDur());
-                rescueCases.dispatchTechnician(caseId, d, operatorToken);
+                try {
+                    rescueCases.dispatchTechnician(caseId, d, operatorToken);
+                } catch (RuntimeException e) {
+                    if (!noteBanned(tech.jisId(), e)) throw e;
+                    throw new TechBannedException(e.getMessage(), tech, done, e);
+                }
                 done.add("已调度技师 " + tech.name());
                 if (!tech.app()) done.add(tech.name() + " 没有 App 账号，技师步骤由客服账号代点");
             }
@@ -869,6 +952,9 @@ public class OrderSimulation {
                     route.km(), minutes, route.random(), autoFlow, photos, done);
         } catch (RuntimeException e) {
             String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
+            if (e instanceof TechBannedException b) {
+                throw new TechBannedException(prefix + "失败：" + b.tech.name() + " 调度不了，" + e.getMessage(), b.tech, done, e);
+            }
             throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);
         }
     }

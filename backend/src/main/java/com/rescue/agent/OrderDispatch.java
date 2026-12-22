@@ -287,6 +287,7 @@ public class OrderDispatch {
                 done.add("已调度技师 " + fresh.tech().name() + "（车 " + fresh.tech().vehNo() + "）");
             }
         } catch (RuntimeException e) {
+            if (fresh.tech() != null) sim.noteBanned(fresh.tech().jisId(), e); // 之后自动挑人时跳过他
             String prefix = done.isEmpty() ? "" : "已完成：" + String.join("；", done) + "。";
             throw new IllegalStateException(prefix + "失败：" + e.getMessage(), e);
         }

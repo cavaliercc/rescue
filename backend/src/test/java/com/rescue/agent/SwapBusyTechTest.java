@@ -90,4 +90,34 @@ class SwapBusyTechTest {
         assertSame(free, tools.swapBusyTech(free));
         verify(sim, never()).check(any());
     }
+
+    private PendingActions.Proposal simulate(Map<String, Object> args) {
+        return (PendingActions.Proposal) tools.all().stream().filter(t -> t.name().equals("simulate_order")).findFirst().orElseThrow()
+                .handler().apply(args);
+    }
+
+    @Test
+    void aNamedBannedTechnicianIsNotSwappedButTheFreeOnesAreSuggested() {
+        when(busy.prefetch(anyInt())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+        when(busy.blockingFor("102", 14)).thenReturn(List.of(held));
+        when(sim.plan(any())).thenReturn(plan("hu", hu, true));
+        when(sim.run(any(), any())).thenThrow(new OrderSimulation.TechBannedException("胡伟 调度不了", hu, List.of(), null));
+
+        PendingActions.Proposal card = simulate(Map.of("caseId", "2612222700001", "tech", "胡伟"));
+        IllegalStateException e = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> card.executor().get());
+
+        assertTrue(e.getMessage().contains("没有自动换人") && e.getMessage().contains("技师王"), e.getMessage());
+        assertTrue(!e.getMessage().contains("陈"), "陈在平台上有活，不推荐：" + e.getMessage());
+        verify(sim, never()).runSwapping(any(), any(), any());
+    }
+
+    @Test
+    void withoutANamedTechnicianTheCardSaysHeMayBeSwapped() {
+        when(busy.prefetch(anyInt())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
+        when(sim.plan(any())).thenReturn(plan(null, hu, true));
+        PendingActions.Proposal card = simulate(Map.of("caseId", "2612222700001"));
+        assertTrue(card.summary().contains("自动换同公司下一位空闲的"), card.summary());
+        card.executor().get();
+        verify(sim).runSwapping(any(), any(), any());
+    }
 }

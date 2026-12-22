@@ -623,4 +623,53 @@ class OrderSimulationTest {
         assertTrue(List.of("101", "102").contains(plan.tech().jisId()), plan.tech().toString());
         verify(auth, never()).appLogin("dd@1035");
     }
+
+    // ── 技师被平台禁止接单 ──
+
+    private static final String BANNED = "外部接口返回错误 [-1]: 该技师因违规被禁止接单，请调度其他技师，或向平台申诉。";
+
+    private void bannedFor(String jisId) {
+        org.mockito.Mockito.doAnswer(inv -> {
+            DispatchTechnicianRequest d = inv.getArgument(1);
+            if (d.getRescueJsId().equals(jisId)) throw new RuntimeException(BANNED);
+            return null;
+        }).when(cases).dispatchTechnician(anyString(), any(), anyString());
+    }
+
+    @Test
+    void aBannedTechnicianIsReplacedByTheNextOneAndSkippedAfterwards() {
+        order(10, "3", true);
+        rescueTask(null, "W1");
+        bannedFor("101");
+
+        OrderSimulation.Result r = sim.runSwapping(params(null), null,
+                tried -> sim.candidates().stream().filter(t -> !tried.contains(t.jisId())).findFirst().orElse(null));
+
+        assertEquals("陈123456", r.techName());
+        assertTrue(r.done().contains("胡伟 因违规被平台禁止接单，自动换成 陈123456"), r.done().toString());
+        assertTrue(sim.isBanned("101"));
+        assertEquals("102", sim.check(params(null)).tech().jisId(), "之后自动挑人直接跳过胡伟");
+        assertTrue(sim.check(params("hu")).warnings().stream().anyMatch(w -> w.contains("多半还会失败")));
+    }
+
+    @Test
+    void withNobodyLeftTheBanIsReported() {
+        order(10, "3", true);
+        rescueTask(null, "W1");
+        bannedFor("101");
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.runSwapping(params(null), null, tried -> null));
+        assertTrue(e.getMessage().contains("禁止接单") && e.getMessage().contains("没有别的空闲技师"), e.getMessage());
+        verify(tasks, never()).start(any(), anyList());
+    }
+
+    @Test
+    void otherDispatchErrorsDoNotSwap() {
+        order(10, "3", true);
+        rescueTask(null, "W1");
+        org.mockito.Mockito.doThrow(new RuntimeException("网络错误")).when(cases).dispatchTechnician(anyString(), any(), anyString());
+        assertThrows(IllegalStateException.class, () -> sim.runSwapping(params(null), null, tried -> {
+            throw new AssertionError("不该换人");
+        }));
+        assertFalse(sim.isBanned("101"));
+    }
 }

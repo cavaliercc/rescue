@@ -354,4 +354,71 @@ class BatchSimulationTest {
         assertEquals(null, BatchSimulation.fromSnapshot(m).params.settleStopAt());
         assertEquals(0, BatchSimulation.fromSnapshot(m).params.maxRouteKm(), "老快照没有 maxRouteKm = 全程");
     }
+
+    /** 胡伟被平台禁止接单：调度到他就抛 */
+    private void huIsBanned() {
+        OrderSimulation.Tech hu = sim.techOf("hu");
+        when(sim.run(any(OrderSimulation.Params.class))).thenAnswer(inv -> {
+            OrderSimulation.Params p = inv.getArgument(0);
+            started.add(p.caseId() + "@" + p.tech());
+            if ("hu".equals(p.tech())) {
+                when(sim.isBanned("101")).thenReturn(true);
+                throw new OrderSimulation.TechBannedException("胡伟 调度不了，禁止接单", hu, List.of(), null);
+            }
+            String taskId = "TASK_" + p.caseId();
+            taskStates.put(taskId, TaskService.TaskState.running);
+            return new OrderSimulation.Result(taskId, "W", p.tech(), 10, 5.0, 5, true, true, true, List.of());
+        });
+    }
+
+    @Test
+    void ordersOfABannedTechnicianMoveToTheOtherOneAndStillRunOneAtATime() throws Exception {
+        orders("A", null, "B", null, "C", null, "D", null);
+        huIsBanned();
+        BatchSimulation.Plan plan = batch.plan(params("A", "B", "C", "D"));
+        assertTrue(plan.summary().contains("自动换给这批里同公司的其他技师"), plan.summary());
+
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        java.util.Set<String> doneTasks = new java.util.HashSet<>();
+        for (int i = 0; i < 1000 && doneTasks.size() < 4; i++) {
+            List<String> running = taskStates.entrySet().stream().filter(e -> e.getValue() == TaskService.TaskState.running)
+                    .map(Map.Entry::getKey).toList();
+            assertTrue(running.size() <= 1, "只剩陈一位，同时只能跑一单：" + running);
+            for (String t : running) {
+                doneTasks.add(t);
+                taskStates.put(t, TaskService.TaskState.completed);
+            }
+            Thread.sleep(10);
+        }
+        awaitFinished(id);
+
+        Map<String, Object> st = batch.status(id);
+        for (String c : List.of("A", "B", "C", "D")) {
+            assertEquals("陈", row(st, c).get("tech"), row(st, c).toString());
+        }
+        assertEquals(1, started.stream().filter(s -> s.endsWith("@hu")).count(), "被拒过一次就不再试他：" + started);
+        assertTrue(String.valueOf(row(st, "A")).contains("换成 陈") || String.valueOf(row(st, "B")).contains("换成 陈"), st.toString());
+    }
+
+    @Test
+    void withOnlyTheBannedTechnicianNamedTheOrdersFail() throws Exception {
+        orders("A", null, "B", null);
+        huIsBanned();
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of("hu"), null, 60, 30, 5, true, true));
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        awaitFinished(id);
+        assertTrue(String.valueOf(row(batch.status(id), "A")).contains("没有同公司的其他技师可换"), batch.status(id).toString());
+    }
+
+    @Test
+    void stoppingMidwayNeverStacksASecondOrderOnTheReplacement() throws Exception {
+        orders("A", null, "B", null);
+        huIsBanned();
+        BatchSimulation.Plan plan = batch.plan(new BatchSimulation.Params(List.of("A", "B"), List.of(), null, 60, 30, 5, true, true, "arrived"));
+        String id = (String) batch.start(plan, "admin").get("batchId");
+        for (int i = 0; i < 200 && taskStates.isEmpty(); i++) Thread.sleep(10);
+        taskStates.replaceAll((k, v) -> TaskService.TaskState.completed);
+        awaitFinished(id);
+        assertEquals(1, started.stream().filter(s -> s.endsWith("@chen")).count(), started.toString());
+    }
 }

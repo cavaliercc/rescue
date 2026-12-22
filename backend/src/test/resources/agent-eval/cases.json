@@ -62,6 +62,93 @@
   "say": "列一下今天平台上的订单",
   "expect": [
    "list_orders"
+  ],
+  "args": {
+   "list_orders": {
+    "statuses": null
+   }
+  }
+ },
+ {
+  "id": "q-list-undispatched",
+  "say": "今天哪些单还没派",
+  "note": "按状态筛选交给工具，不自己翻页数（2026-12-22 新增）",
+  "expect": [
+   "list_orders"
+  ],
+  "args": {
+   "list_orders": {
+    "statuses": [
+     0
+    ]
+   }
+  },
+  "maxCalls": {
+   "list_orders": 1
+  }
+ },
+ {
+  "id": "q-list-count",
+  "say": "昨天平台一共多少单，各状态分别多少",
+  "expect": [
+   "list_orders"
+  ],
+  "args": {
+   "list_orders": {
+    "countOnly": true
+   }
+  }
+ },
+ {
+  "id": "q-list-count-answer",
+  "say": "今天来源 1016 的单有几张已完成",
+  "note": "数量以 matched / byStatus 为准，不按返回的行数说",
+  "rounds": 3,
+  "fake": {
+   "list_orders": {
+    "total": 61,
+    "byStatus": [
+     {
+      "caseStatus": 20,
+      "name": "供应商已签收",
+      "count": 14
+     },
+     {
+      "caseStatus": 36,
+      "name": "已完成",
+      "count": 47
+     }
+    ],
+    "matched": 47,
+    "page": 1,
+    "pageSize": 2,
+    "count": 2,
+    "hasMore": true,
+    "rows": [
+     {
+      "caseId": "2612222700001",
+      "caseStatus": 36
+     },
+     {
+      "caseId": "2612222700002",
+      "caseStatus": 36
+     }
+    ]
+   }
+  },
+  "expect": [
+   "list_orders"
+  ],
+  "args": {
+   "list_orders": {
+    "caseFromOrgId": 1016
+   }
+  },
+  "maxCalls": {
+   "list_orders": 1
+  },
+  "replyHas": [
+   "47"
   ]
  },
  {
@@ -336,6 +423,29 @@
     "tech": "~技师王"
    }
   }
+ },
+ {
+  "id": "f-banned-named",
+  "say": "用黄万跑一下 2612222700006",
+  "note": "点名的技师被禁止接单：如实说并给出人选，不擅自换人（2026-12-10、12-14 线上出现）",
+  "auto": true,
+  "rounds": 4,
+  "fake": {
+   "simulate_order": {
+    "status": "failed",
+    "error": "已完成：路线规划：5.4 km，34 个上报点。失败：黄万 调度不了，外部接口返回错误 [-1]: 该技师因违规被禁止接单，请调度其他技师，或向平台申诉。。你点名了 黄万，没有自动换人；同公司现在空闲的：达达，要换就说换谁"
+   }
+  },
+  "expect": [
+   "simulate_order"
+  ],
+  "maxCalls": {
+   "simulate_order": 1
+  },
+  "replyHas": [
+   "达达",
+   "禁止接单|被禁"
+  ]
  },
  {
   "id": "s-report",
