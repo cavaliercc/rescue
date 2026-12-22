@@ -38,7 +38,8 @@ npm run preview  # Preview production build
 docker compose up -d --build            # Postgres + backend :8080 + frontend :5173 (nginx; container port 80)
 docker compose up -d --build backend    # Redeploy one service (backend | frontend)
 ```
-The compose frontend and `npm run dev` both use host port 5173. Compose does not publish Postgres to the host, so a backend run
+Compose publishes 5173 and 8080 on loopback only (`127.0.0.1` and `::1`), because most API routes need no login; outside access goes through a
+Cloudflare tunnel (`cloudflared` on the host → `localhost:5173`). The compose frontend and `npm run dev` both use host port 5173. Compose does not publish Postgres to the host, so a backend run
 outside Docker needs its own Postgres on `localhost:5432`.
 The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
 
