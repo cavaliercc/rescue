@@ -1,4 +1,5 @@
 import http from './http'
+import { authToken, sessionExpired } from '@/utils/session'
 
 export interface AgentMessage {
   role: 'user' | 'assistant'
@@ -42,16 +43,10 @@ export interface AgentConfig {
   tools: { name: string; description: string; write: boolean }[]
 }
 
-/** 本系统登录拿到的 JWT；/api/agent/** 是唯一要求登录的路由组（http.ts 默认不带它） */
-function authHeaders(): Record<string, string> {
-  const token = localStorage.getItem('token')
-  return token ? { Authorization: `Bearer ${token}` } : {}
-}
-
 async function call<T>(method: 'get' | 'post' | 'delete', url: string, data?: unknown, timeout = 10000): Promise<T> {
   try {
     const res = await http.request<never, { data: T }>({
-      method, url, data, timeout, silent: true, headers: authHeaders(),
+      method, url, data, timeout, silent: true,
     })
     return res.data
   } catch (e: any) {
@@ -128,6 +123,7 @@ async function chatStream(
   onProgress?: (ev: AgentProgressEvent) => void,
 ): Promise<AgentReply> {
   const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+  const token = authToken()
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), 240000)
   try {
@@ -136,12 +132,16 @@ async function chatStream(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
-        ...authHeaders(),
+        // 流式接口用 fetch，不经过 http.ts，令牌和 401 自己处理
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ messages, autoConfirm }),
       signal: controller.signal,
     })
-    if (res.status === 401) throw new AgentAuthError()
+    if (res.status === 401) {
+      sessionExpired(token)
+      throw new AgentAuthError()
+    }
     if (res.status === 404) {
       return await call<AgentReply>('post', '/api/agent/chat', { messages, autoConfirm }, 180000)
     }

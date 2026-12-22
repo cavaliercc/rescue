@@ -38,7 +38,7 @@ npm run preview  # Preview production build
 docker compose up -d --build            # Postgres + backend :8080 + frontend :5173 (nginx; container port 80)
 docker compose up -d --build backend    # Redeploy one service (backend | frontend)
 ```
-Compose publishes 5173 and 8080 on loopback only (`127.0.0.1` and `::1`), because most API routes need no login; outside access goes through a
+Compose publishes 5173 and 8080 on loopback only (`127.0.0.1` and `::1`), so nothing bypasses the tunnel; outside access goes through a
 Cloudflare tunnel (`cloudflared` on the host → `localhost:5173`). The compose frontend and `npm run dev` both use host port 5173. Compose does not publish Postgres to the host, so a backend run
 outside Docker needs its own Postgres on `localhost:5432`.
 The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
@@ -84,7 +84,7 @@ agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentT
               TechBusy (technician occupancy), JdbcActionLog (操作记录)
 ```
 
-**Important**: `SecurityConfig` sets `.anyRequest().permitAll()` — the JWT filter runs but almost all routes are open. The filter populates `SecurityContextHolder` when a valid token is present but does not block unauthenticated requests. The one exception is `/api/agent/**` (自然语言控制), which requires a valid JWT and answers a JSON 401 otherwise. `api/http.ts` does **not** attach the Bearer token; `api/agent.ts` adds it per request.
+**Important**: every route needs the login JWT (`Authorization: Bearer …`) except the ones listed in `SecurityConfig`: `POST /api/auth/login`, `GET /api/health`, `POST /api/callback/order`. Everything else answers a JSON 401, or 503 when the token is fine but the user lookup fails (database down), so an outage does not log people out. `SecurityConfigTest` requests every `@RestController` route without a token; a new open route must be added in both places. The JWT is separate from the SOS platform token (`X-Esb-Token`). On the frontend `api/http.ts` attaches it, so call the backend through `http` only; `fetch` (agent chat stream), `<img src>` and `window.open` do not carry it.
 
 ### Frontend Layer Structure
 ```
@@ -99,12 +99,12 @@ src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route),
 **Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome?redirect=<original path>` (the cover page, rendered outside `MainLayout`) and sent back there after login; an authenticated visit to `/welcome` jumps to the `redirect` target or `/dashboard`. `utils/loginRedirect.ts` accepts in-site paths only. To show the cover while logged in, `MainLayout` renders `WelcomeView` (`viewing`) as an overlay instead of routing to `/welcome`: leaving `MainLayout` drops its `keep-alive` pages (tabs, half-filled forms, batches running in the page). There is no `/login` route (`LoginView.vue` is unrouted leftover) — any unknown path falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
-`http.ts` has only a response interceptor: it rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`), adds no token, and does no 401 redirect.
+`http.ts` rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`). A request interceptor adds the login JWT; an HTTP 401 goes to `utils/session.ts` `sessionExpired()`. Only our own login check answers HTTP 401 — platform 401s come back as other errors — so keep it that way.
 
 ### API Routes
 
 Full route table: `docs/dev/api-routes.md` (update it when adding a route). What the paths don't tell you:
-- Only `/api/agent/**` needs a JWT; everything else is open.
+- Everything needs the login JWT except login, health and the platform callback.
 - `/api/external/**` proxies the SOS platform; most calls go through `ExternalCaller`, which supplies the cached operator token (or the 客服 / admin account's) and handles a 401.
 - `/api/task/*` control and status calls take `?taskId=`, which also accepts a workId. `/api/routes/*` is in-memory only, lost on restart.
 - Health check is `/api/health`; there is no `/actuator/*`.
@@ -151,8 +151,8 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 ### Auth Flow
 1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT. 5 failures per account + IP lock that pair for 5 min (`security/LoginAttempts`, in memory). The client IP comes from `X-Forwarded-For` via `server.tomcat.remoteip`, because nginx sits in front of the backend
 2. Token stored in `localStorage.token` and the Pinia `authStore`; the router guard only checks that it exists
-3. Only `api/agent.ts` sends it (`Authorization: Bearer …`); every other API module calls open routes without it
-4. A 401 from `/api/agent/**` throws `AgentAuthError` → `AgentChatView` runs `auth.logout()` + goes to `/welcome?expired=1&redirect=…`, which shows 「登录已过期」
+3. `api/http.ts` sends it with every request; the agent chat stream uses `fetch` and adds it itself
+4. A 401 → `sessionExpired()` logs out once and goes to `/welcome?expired=1&redirect=…`, which shows 「登录已过期」. It ignores 401s of requests sent with an older token
 
 ## Skill & Workflow Reference
 

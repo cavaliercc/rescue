@@ -86,6 +86,8 @@ npm run build
 | POST | /api/auth/login | 用户登录 | 否 |
 | GET | /api/health | 健康检查 | 否 |
 
+其余接口都要在请求头带登录拿到的令牌：`Authorization: Bearer <token>`，否则返回 401。
+
 ### 登录示例
 
 ```bash

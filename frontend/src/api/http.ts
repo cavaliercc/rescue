@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { authToken, sessionExpired } from '@/utils/session'
 
 declare module 'axios' {
   interface AxiosRequestConfig {
@@ -14,6 +15,13 @@ const http = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+// 除登录和健康检查外，后端接口都要本系统的登录令牌（和外部平台的 X-Esb-Token 是两回事）
+http.interceptors.request.use((config) => {
+  const token = authToken()
+  if (token) config.headers.set('Authorization', `Bearer ${token}`)
+  return config
+})
+
 http.interceptors.response.use(
   (response) => {
     const data = response.data
@@ -24,6 +32,11 @@ http.interceptors.response.use(
     return data
   },
   (error) => {
+    // HTTP 401 只有本系统的登录校验会回；外部平台的 401 后端都转成了别的错误
+    if (error.response?.status === 401) {
+      sessionExpired(String(error.config?.headers?.get?.('Authorization') || '').replace(/^Bearer /, ''))
+      return Promise.reject(error)
+    }
     if (!error.config?.silent) ElMessage.error(error.response?.data?.msg || '网络错误')
     return Promise.reject(error)
   },
