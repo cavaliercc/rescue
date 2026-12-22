@@ -45,6 +45,7 @@ Auth 一列是服务端实际的校验：只有 `/api/agent/**` 需要 JWT，其
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
 | GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
 | GET / POST | `/api/agent/actions` `/actions/{id}/confirm` `/actions/{id}/cancel` | **JWT** | 待确认操作（`Proposal`）列表、确认执行、取消 |
+| POST | `/api/agent/notify/test` | **JWT** | 往群机器人发一条测试通知，没配置 / 对方拒收回原因 |
 | GET / POST / DELETE | `/api/agent/conversations` `/conversations/{id}` | **JWT** | 历史对话（按登录账号）；保存带 `rev`，回 `conflict=true` 表示别处改过、没存 |
 | GET / POST / DELETE | `/api/agent/templates` `/templates/{id}` | **JWT** | 常用指令（每人自己的），写操作回整份列表 |
 | GET / POST | `/api/agent/batches/{id}` `/batches/{id}/stop` | **JWT** | 批量模拟进度、中止 |

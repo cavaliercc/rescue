@@ -30,10 +30,18 @@ public class JdbcActionLog implements ActionLog {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private volatile boolean ready;
+    /** 后台记录（标题带 {@link #BACKGROUND_MARK}）从登记到结束之间记着，结束时发群通知用 */
+    private final Map<String, PendingActions.Pending> background = new java.util.concurrent.ConcurrentHashMap<>();
+    private ExternalNotifier notifier;
 
     public JdbcActionLog(JdbcTemplate jdbc, ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.mapper = mapper;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setNotifier(ExternalNotifier notifier) {
+        this.notifier = notifier;
     }
 
     @PostConstruct
@@ -63,6 +71,7 @@ public class JdbcActionLog implements ActionLog {
     @Override
     public void proposed(PendingActions.Pending p) {
         log.info("[agent-action] {} 生成待确认 {} 「{}」 id={}", p.owner(), p.tool(), p.proposal().title(), p.id());
+        if (notifier != null && p.proposal().title().contains(BACKGROUND_MARK)) background.put(p.id(), p);
         if (!ready) return;
         try {
             jdbc.update("INSERT INTO agent_action_log (id, owner, tool, title, summary, status, created_at, args) VALUES (?,?,?,?,?,?,?,?)",
@@ -76,6 +85,14 @@ public class JdbcActionLog implements ActionLog {
     @Override
     public void finished(String id, String status, Object result, String error, long durationMs) {
         log.info("[agent-action] id={} → {} {}ms{}", id, status, durationMs, error == null ? "" : " " + error);
+        PendingActions.Pending bg = background.remove(id);
+        if (bg != null) {
+            try {
+                notifier.backgroundDone(bg.owner(), bg.tool(), bg.proposal().title(), status, resultText(result), error);
+            } catch (RuntimeException e) {
+                log.warn("[agent-action] 群通知失败（不影响操作）: {}", e.getMessage());
+            }
+        }
         if (!ready) return;
         try {
             jdbc.update("UPDATE agent_action_log SET status=?, result=?, error=?, decided_at=?, duration_ms=? WHERE id=?",

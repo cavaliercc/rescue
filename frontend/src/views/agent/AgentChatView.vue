@@ -23,6 +23,7 @@
           <el-switch v-model="autoConfirm" size="small" active-text="免确认" />
         </el-tooltip>
         <el-button size="small" @click="historyOpen = true">操作记录</el-button>
+        <el-button v-if="config?.notify" size="small" :loading="testingNotify" @click="testNotify">测试{{ config.notify }}通知</el-button>
         <el-button size="small" @click="chatsOpen = true">历史对话</el-button>
         <el-button size="small" :disabled="busy || !turns.length" @click="startNew">新对话</el-button>
         <span v-if="saveFailed" class="ag-save-tip">对话没存到服务器，稍后自动重试</span>
@@ -392,6 +393,20 @@ function onEnter(e: Event | KeyboardEvent) {
   if (ke.shiftKey || ke.isComposing) return
   ke.preventDefault()
   send()
+}
+
+const testingNotify = ref(false)
+async function testNotify() {
+  testingNotify.value = true
+  try {
+    await agentApi.testNotify()
+    ElMessage.success('已发出，去群里看看')
+  } catch (e) {
+    if (e instanceof AgentAuthError) return onAuthLost()
+    ElMessage.error((e as Error).message)
+  } finally {
+    testingNotify.value = false
+  }
 }
 
 // ── 常用指令 ──

@@ -37,6 +37,8 @@ export interface AgentConfig {
   model: string
   host: string
   amapConfigured?: boolean
+  /** 群通知发到哪（飞书 / 钉钉 / 企业微信），没配置就没有 */
+  notify?: string
   tools: { name: string; description: string; write: boolean }[]
 }
 
@@ -235,6 +237,7 @@ export interface ConversationRow {
 }
 
 export const agentApi = {
+  testNotify: () => call<null>('post', '/api/agent/notify/test', undefined, 25000),
   conversations: () => call<ConversationRow[]>('get', '/api/agent/conversations'),
   /** 已经不在了回 null */
   conversation: (id: string) =>

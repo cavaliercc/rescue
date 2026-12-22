@@ -44,6 +44,7 @@ public class AgentController {
     private final BatchSimulation batches;
     private final AgentTemplates templates;
     private final AgentConversations conversations;
+    private final ExternalNotifier notifier;
     private final ExecutorService streamPool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "agent-sse");
         t.setDaemon(true);
@@ -201,6 +202,17 @@ public class AgentController {
         return ApiResponse.ok(Map.of("now", now, "items", items));
     }
 
+    /** 往配置好的群机器人发一条测试通知 */
+    @PostMapping("/notify/test")
+    public ApiResponse<Void> testNotify() {
+        try {
+            notifier.test(currentUser());
+            return ApiResponse.ok(null);
+        } catch (AgentException e) {
+            return ApiResponse.fail(e.getMessage());
+        }
+    }
+
     /** 历史对话：自己账号的，不带内容 */
     @GetMapping("/conversations")
     public ApiResponse<List<Map<String, Object>>> conversations() {
@@ -296,6 +308,7 @@ public class AgentController {
         out.put("model", llm.model());
         out.put("host", llm.host());
         out.put("amapConfigured", amap.configured());
+        if (notifier.enabled()) out.put("notify", notifier.target());
         List<Map<String, Object>> list = new ArrayList<>();
         for (AgentTool t : tools.all()) {
             Map<String, Object> m = new LinkedHashMap<>();
