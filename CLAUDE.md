@@ -154,7 +154,6 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 - **`supplierDispatch` 的 `realRescueCategory` 会覆盖订单救援项目**，必须传订单原项目。
 - **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射（报备字段走 `readReport`，`SimOptions` 共用）；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
   `OrderList.STATUSES` ↔ `constants/rescue.ts` 的 `ORDER_STATUSES`；`AmapService` ↔ `utils/amap.ts`（同一算法）。
-  这几张表和算法参数只改一边时，前端测试 `src/test/backendSync.test.ts` 会失败；`TaskStartRequest` 那条没有自动检查。
 - **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
   改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
 - **老库迁移**：`db/*.sql` 只在全新 Postgres 卷上执行；新表 / 新列优先在启动时 `CREATE TABLE / ADD COLUMN IF NOT EXISTS`。
