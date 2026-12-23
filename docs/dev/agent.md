@@ -157,7 +157,7 @@
   多家就列候选）；不给时未派单的派给 1057、已派单的保持原公司。**平台建单后常自动派给别家**（2611302700016 被自动派到 1030 三盟），
   此时给了别的公司就是改派（status 10 才行，≥20 已被签收拒）。已调度（22）的单再给一位技师就是**换技师**：先撤回当前救援任务
   （`OrderClosing` 的 taskCancel，技师到达即任务状态 ≥32 后不行）、订单回到 20，再调度新技师；调度后不能改派公司。技师按那家公司监控中心里
-  **在线且绑了技师的车**按姓名匹配（`PreDispatchController.vehicles`，要那家的调度账号），车一起带上——1057 除了胡伟 / 陈还有
+  **在线且绑了技师的车**按姓名匹配（`PreDispatchService.vehicles`，要那家的调度账号），车一起带上——1057 除了胡伟 / 陈还有
   技师王 / 岳京礼 / 张林林；他们之后也能 `simulate_order`（没有 App 账号，客服代点，确认卡会说明）。
   接了自己系统的救援公司（如 2114 重庆同协）派单时平台要先调对方接口，对方不通时 `agentAssign` 回
   「[-1] 对接供应商系统接口派单失败…<对方地址> 404…」加一大段原始响应；`ExternalRescueApiService.explainSupplierSystem`
@@ -483,7 +483,7 @@
   用户自己撤销的不发。内容 = 标题 + 总结 + 最多 5 条没成功的单 / 用例 + 发起人。异步，失败隔 3 秒再试一次，再不行只打日志 `[notify]`。
   webhook 地址就是凭证，日志和报错都不带。配置后页面右上角有「测试通知」。没做定时建单（平台订单删不掉）。
 - **后台提醒**（2026-12-03 起）：后台做完的事——后台结算（`OrderSettlement` 的「（后台等待后执行）」）、批量模拟跑完
-  （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）、多订单发完（`MultiOrderService`）——都记一条操作记录，
+  （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）、多订单发完（`MultiOrderService`）、预派单接完（`PreAcceptService`）——都记一条操作记录，
   标题里带 `ActionLog.BACKGROUND_MARK`「（后台」。`GET /api/agent/notices?after=毫秒` 回自己发起的、`after` 之后结束的（早的在前）和新的 `now`；
   不带 `after` 只回 `now`（不把旧的翻出来）；`now` 往回留 5 s 余量，所以可能重复，页面按 id 去重。
   前端 `utils/agentNotices.ts` 由 `MainLayout` 启动，每 30 s 拉一次：右上角弹 `ElNotification`（失败的不自动关，点一下去 `/agent`；标题以页面名「多订单发起」「多任务预派单」开头的去那个页面，正看着它就不弹），

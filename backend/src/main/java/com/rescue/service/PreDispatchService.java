@@ -1,31 +1,44 @@
-package com.rescue.controller;
+package com.rescue.service;
 
+import com.rescue.controller.ExternalAuthController;
+import com.rescue.controller.ExternalCaller;
 import com.rescue.dto.ApiResponse;
 import com.rescue.util.ExternalRetCode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestTemplate;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
- * 多任务预派单：平台建单后会把订单**自动预派给若干家救援公司**（`rms/searchRescuePreAssignInfo` 能查到名单，
+ * 预派单的平台接口。平台建单后会把订单**自动预派给若干家救援公司**（`rms/searchRescuePreAssignInfo` 能查到名单，
  * 每家有一个接单截止时间），各家调度在截止前「预派单接单」——选一组在线的技师 + 车，报一个预计到达时长
  * （`rms/modifyRescuePreAssignInfo`，入参 caseId / jisId / vehId / maybeArriveMinutes）。
  *
  * <p>2026-10-22 实测：接单**只认被预派公司自己的调度账号**（公司由 token 决定，入参里没有公司），
  * 坐席提交回「您无权操作此订单」；每家只能接一次，再报回「已有调度员接单，不可重复接单」。
  * 所以要报几家就得配几家的调度账号（{@code external.rescue.supplier-accounts}）。</p>
+ *
+ * <p>「以某家救援公司调度的身份调平台」（{@link #callAsSupplier}）AI助手的派单、异常处理也在用。</p>
  */
 @Slf4j
-@RestController
-@RequestMapping("/api/external/pre-dispatch")
+@Service
 @RequiredArgsConstructor
-public class PreDispatchController {
+public class PreDispatchService {
 
     private final RestTemplate restTemplate;
     private final ExternalAuthController externalAuthController;
@@ -36,40 +49,51 @@ public class PreDispatchController {
 
     /** 平台「未查询到满足条件的数据」——空结果，不是错误 */
     private static final int RET_EMPTY = 4098;
+    /** 平台明确拒绝；和「没收到回答」（500）分开 */
+    private static final int REFUSED = 409;
     private static final long ACCOUNT_CACHE_MS = 10 * 60_000L;
+    /** 有账号没登录上（平台一时不通、密码改了）：过一会儿就重试，别 10 分钟都当没有这家的账号 */
+    private static final long ACCOUNT_RETRY_MS = 60_000L;
     private volatile Set<Long> cachedOrgIds;
-    private volatile long cachedOrgIdsAt;
+    private volatile long cachedOrgIdsUntil;
 
     /** 已登录的调度账号：所属机构 → 账号 + 登录信息 */
     private record ResolvedAccount(ExternalAuthController.SupplierAccount account,
                                    long orgId, String orgName, String realName) {
     }
 
+    public enum Result {
+        /** 名单里这家已经写上了这位技师 */
+        ACCEPTED,
+        /** 平台不让接，或者回了成功但名单里没有 */
+        REFUSED,
+        /** 没收到平台的回答，名单里也没有；重报没有风险，平台每家只收一次 */
+        NO_ANSWER
+    }
+
+    public record Accepted(Result result, String message) {
+    }
+
     /** 配置里的调度账号及其所属公司（逐个登录，登录结果有缓存） */
-    @GetMapping("/accounts")
-    public ApiResponse<List<Map<String, Object>>> accounts() {
+    public List<Map<String, Object>> accounts() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (ExternalAuthController.SupplierAccount a : externalAuthController.supplierAccounts()) {
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("loginName", a.loginName());
             ResolvedAccount r = resolve(a, false);
-            if (r == null) {
-                row.put("ok", false);
-                row.put("message", "登录失败");
-            } else {
-                row.put("ok", true);
+            row.put("ok", r != null);
+            if (r != null) {
                 row.put("orgId", r.orgId());
                 row.put("orgName", r.orgName());
                 row.put("realName", r.realName());
             }
             out.add(row);
         }
-        return ApiResponse.ok(out);
+        return out;
     }
 
-    /** 订单被预派给了哪几家、各家是否已接单；每家标上本系统有没有它的调度账号 */
-    @GetMapping("/info/{caseId}")
-    public ApiResponse<List<Map<String, Object>>> info(@PathVariable String caseId) {
+    /** 订单被预派给了哪几家、各家是否已接单；每家标上本系统有没有它的调度账号（{@code hasAccount}） */
+    public ApiResponse<List<Map<String, Object>>> info(String caseId) {
         ApiResponse<List<Map<String, Object>>> res = externalCaller.call("查询预派单", token -> {
             Map<String, Object> resp = post("/api/rms/searchRescuePreAssignInfo", Map.of("caseId", caseId), token);
             return ApiResponse.ok(preAssignList(resp));
@@ -77,19 +101,19 @@ public class PreDispatchController {
         if (res.getData() != null) {
             Set<Long> orgs = accountOrgIds();
             for (Map<String, Object> row : res.getData()) {
-                row.put("hasAccount", orgs.contains(toLong(row.get("caseToOrgId"))));
+                Long org = toLong(row.get("caseToOrgId"));
+                row.put("hasAccount", org != null && orgs.contains(org));
             }
         }
         return res;
     }
 
     /** 某家公司当前可派的技师 + 车（与平台接单页一致：在线且绑了技师的车） */
-    @GetMapping("/vehicles")
-    public ApiResponse<List<Map<String, Object>>> vehicles(@RequestParam long orgId, @RequestParam String caseId) {
+    public ApiResponse<List<Map<String, Object>>> vehicles(long orgId, String caseId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("supplierCompanyId", orgId);
         body.put("caseId", caseId);
-        return asSupplier(orgId, "查询可派车辆", token -> {
+        return callAsSupplier(orgId, "查询可派车辆", token -> {
             Map<String, Object> resp = post("/api/oms/monitorCenter/supplier", body, token);
             if (!ExternalRetCode.isSuccess(resp.get("retCode"))) {
                 return ApiResponse.fail(String.valueOf(resp.getOrDefault("retMsg", "查询可派车辆失败")));
@@ -110,59 +134,47 @@ public class PreDispatchController {
     }
 
     /** 预计到达时长的选项（平台字典 MAYBE_ARRIVE_TIMELEN：15/30/45/60 分钟内、70=超过 60 分钟） */
-    @GetMapping("/arrive-options")
-    public ApiResponse<Object> arriveOptions() {
+    public ApiResponse<List<Map<String, Object>>> arriveOptions() {
         return externalCaller.call("查询预计到达时长", token -> {
             Map<String, Object> resp = post("/api/oms/getDictItemList", Map.of("dictType", "MAYBE_ARRIVE_TIMELEN"), token);
             if (!ExternalRetCode.isSuccess(resp.get("retCode"))) {
                 return ApiResponse.fail(String.valueOf(resp.getOrDefault("retMsg", "查询字典失败")));
             }
-            return ApiResponse.ok(resp.get("list"));
+            return ApiResponse.ok(listOf(resp.get("list")));
         });
     }
 
     /**
-     * 以该公司调度的身份接单。平台回成功后再查一次预派单名单，确认这家的技师确实写上了——
-     * 平台别的接口出现过「回成功但没落库」，这里不把没核实的当成功。
+     * 以该公司调度的身份接单。不管平台怎么回，都再查一次预派单名单，以名单为准：
+     * 平台别的接口出现过「回成功但没落库」，反过来没收到回答的也可能已经接上了。
      */
-    @PostMapping("/submit")
-    public ApiResponse<String> submit(@RequestBody Map<String, Object> body) {
-        String caseId = Objects.toString(body.get("caseId"), "");
-        Long orgId = toLong(body.get("orgId"));
-        String jisId = Objects.toString(body.get("jisId"), "");
-        Long vehId = toLong(body.get("vehId"));
-        Long minutes = toLong(body.get("maybeArriveMinutes"));
-        if (caseId.isBlank() || orgId == null || jisId.isBlank() || vehId == null || minutes == null) {
-            return ApiResponse.fail("caseId / orgId / jisId / vehId / maybeArriveMinutes 都必填");
-        }
+    public Accepted accept(String caseId, long orgId, String jisId, long vehId, int minutes) {
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("caseId", caseId);
         req.put("jisId", jisId);
         req.put("vehId", vehId);
         req.put("maybeArriveMinutes", minutes);
-
-        ApiResponse<String> res = asSupplier(orgId, "预派单接单", token -> {
+        ApiResponse<String> sent = callAsSupplier(orgId, "预派单接单", token -> {
             Map<String, Object> resp = post("/api/rms/modifyRescuePreAssignInfo", req, token);
-            if (!ExternalRetCode.isSuccess(resp.get("retCode"))) {
-                return ApiResponse.fail("[" + resp.get("retCode") + "] " + resp.getOrDefault("retMsg", "接单失败"));
-            }
-            return ApiResponse.ok("");
+            return ExternalRetCode.isSuccess(resp.get("retCode")) ? ApiResponse.ok("")
+                    : ApiResponse.fail(REFUSED, "[" + resp.get("retCode") + "] " + resp.getOrDefault("retMsg", "接单失败"));
         });
-        if (res.getCode() != 200) {
-            log.warn("[pre-dispatch] caseId={} org={} 接单失败: {}", caseId, orgId, res.getMsg());
-            return res;
-        }
 
-        ApiResponse<List<Map<String, Object>>> check = info(caseId);
-        if (check.getData() == null) return ApiResponse.ok("平台回成功（回查预派单名单失败，未核实）");
-        Optional<Map<String, Object>> mine = check.getData().stream()
-                .filter(r -> orgId.equals(toLong(r.get("caseToOrgId")))).findFirst();
-        if (mine.isEmpty() || !jisId.equals(Objects.toString(mine.get().get("jisId"), ""))) {
-            return ApiResponse.fail("平台回成功，但预派单名单里这家没有写上该技师");
+        ApiResponse<List<Map<String, Object>>> list = info(caseId);
+        if (list.getData() != null) {
+            for (Map<String, Object> m : list.getData()) {
+                if (Objects.equals(orgId, toLong(m.get("caseToOrgId"))) && jisId.equals(Objects.toString(m.get("jisId"), ""))) {
+                    return new Accepted(Result.ACCEPTED, "已接单：" + m.get("jisName") + " / " + m.get("vehNo")
+                            + "，预计 " + m.get("maybeArriveMinutes") + " 分钟");
+                }
+            }
         }
-        Map<String, Object> m = mine.get();
-        return ApiResponse.ok("已接单：" + m.get("jisName") + " / " + m.get("vehNo")
-                + "，预计 " + m.get("maybeArriveMinutes") + " 分钟");
+        if (sent.getCode() == 200) {
+            return list.getData() == null ? new Accepted(Result.ACCEPTED, "平台回成功（回查预派单名单失败，未核实）")
+                    : new Accepted(Result.REFUSED, "平台回成功，但预派单名单里这家没有写上该技师");
+        }
+        log.warn("[pre-dispatch] caseId={} org={} 接单失败: {}", caseId, orgId, sent.getMsg());
+        return new Accepted(sent.getCode() == REFUSED ? Result.REFUSED : Result.NO_ANSWER, sent.getMsg());
     }
 
     // ── 身份 ────────────────────────────────────────────────────
@@ -180,26 +192,15 @@ public class PreDispatchController {
 
     private Set<Long> accountOrgIds() {
         Set<Long> cached = cachedOrgIds;
-        if (cached != null && System.currentTimeMillis() - cachedOrgIdsAt < ACCOUNT_CACHE_MS) {
+        if (cached != null && System.currentTimeMillis() < cachedOrgIdsUntil) {
             return cached;
         }
         List<ExternalAuthController.SupplierAccount> accounts = externalAuthController.supplierAccounts();
-        Set<Long> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        if (accounts.size() <= 1) {
-            for (ExternalAuthController.SupplierAccount a : accounts) {
-                ResolvedAccount r = resolve(a, false);
-                if (r != null) ids.add(r.orgId());
-            }
-        } else {
-            accounts.parallelStream().forEach(a -> {
-                ResolvedAccount r = resolve(a, false);
-                if (r != null) ids.add(r.orgId());
-            });
-        }
-        Set<Long> frozen = Set.copyOf(ids);
-        cachedOrgIds = frozen;
-        cachedOrgIdsAt = System.currentTimeMillis();
-        return frozen;
+        List<ResolvedAccount> found = accounts.parallelStream().map(a -> resolve(a, false)).filter(Objects::nonNull).toList();
+        Set<Long> ids = found.stream().map(ResolvedAccount::orgId).collect(Collectors.toUnmodifiableSet());
+        cachedOrgIds = ids;
+        cachedOrgIdsUntil = System.currentTimeMillis() + (found.size() == accounts.size() ? ACCOUNT_CACHE_MS : ACCOUNT_RETRY_MS);
+        return ids;
     }
 
     /** 本系统是否配置了该救援公司的调度账号（登录结果有缓存） */
@@ -209,11 +210,6 @@ public class PreDispatchController {
 
     /** 用该公司调度账号的 token 调外部；token 被拒（401）时重登一次 */
     public <T> ApiResponse<T> callAsSupplier(long orgId, String label, ExternalCaller.Attempt<T> attempt) {
-        return asSupplier(orgId, label, attempt);
-    }
-
-    /** 用该公司调度账号的 token 调外部；token 被拒（401）时重登一次 */
-    private <T> ApiResponse<T> asSupplier(long orgId, String label, ExternalCaller.Attempt<T> attempt) {
         ExternalAuthController.SupplierAccount account = null;
         String token = null;
         for (ExternalAuthController.SupplierAccount a : externalAuthController.supplierAccounts()) {
@@ -254,7 +250,8 @@ public class PreDispatchController {
         headers.set("esb-token", token);
         ResponseEntity<Map> resp = restTemplate.exchange(baseUrl + path, HttpMethod.POST,
                 new HttpEntity<>(body, headers), Map.class);
-        return resp.getBody() == null ? Map.of("retCode", -1, "retMsg", "外部接口无响应") : resp.getBody();
+        if (resp.getBody() == null) throw new IllegalStateException("外部接口无响应");
+        return resp.getBody();
     }
 
     private List<Map<String, Object>> preAssignList(Map<String, Object> resp) {

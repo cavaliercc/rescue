@@ -2,10 +2,10 @@ package com.rescue.agent;
 
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.controller.VehicleManageController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
+import com.rescue.service.PreDispatchService;
 import com.rescue.service.RescueCaseService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -20,7 +20,7 @@ import java.util.Objects;
  * 派单 / 改派给救援公司 + 调度给技师，不跑模拟——平台上「人工派单」（{@code rms/agentAssign}）和
  * 「供应商人工调度」（{@code rms/supplierDispatch}）这两步，坐席令牌。一张确认卡做完用户说的那几步。
  * <p>
- * 技师不限于本系统的 hu / chen：按救援公司查监控中心里<b>在线且绑了技师的车</b>（{@code PreDispatchController.vehicles}，
+ * 技师不限于本系统的 hu / chen：按救援公司查监控中心里<b>在线且绑了技师的车</b>（{@code PreDispatchService.vehicles}，
  * 与平台接单页一致，要那家公司的调度账号），按姓名匹配，车一起带上。只有 hu / chen 之后能用 simulate_order 跑技师流程。
  * 调度的 {@code realRescueCategory} 一律是订单自己的救援项目（平台会用它覆盖订单项目）。
  */
@@ -30,14 +30,14 @@ public class OrderDispatch {
     private final ExternalOrderController orders;
     private final RescueCaseService rescueCases;
     private final ExternalAuthController auth;
-    private final PreDispatchController preDispatch;
+    private final PreDispatchService preDispatch;
     private final VehicleManageController companies;
     private final OrderSimulation sim;
     private final OrderClosing closing;
     private final int defaultOrgId;
 
     public OrderDispatch(ExternalOrderController orders, RescueCaseService rescueCases, ExternalAuthController auth,
-                         PreDispatchController preDispatch, VehicleManageController companies, OrderSimulation sim,
+                         PreDispatchService preDispatch, VehicleManageController companies, OrderSimulation sim,
                          OrderClosing closing, @Value("${agent.simulate.rescue-org-id:1057}") int defaultOrgId) {
         this.orders = orders;
         this.rescueCases = rescueCases;

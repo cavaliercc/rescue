@@ -3,30 +3,38 @@ import { ElMessage } from 'element-plus'
 import { agentApi, type BatchItem } from '@/api/agent'
 import {
   multiOrderApi,
-  type OrderListView, type OrderPage, type OrderRow, type OtherBatch, type SendJob, type SimBatch, type SimulateRequest,
+  type OrderListView, type OrderPage, type OrderRow, type OtherBatch, type PreEntry, type SendJob, type SimBatch, type SimulateRequest,
 } from '@/api/multiOrder'
 import type { CreateOrderRequest } from '@/types/task'
 
 const SAVE_DELAY_MS = 800
 const RETRY_MS = 5000
-const POLL_SENDING_MS = 2000
+/** 发单 / 接单 */
+const POLL_BUSY_MS = 2000
 const POLL_SIM_MS = 5000
 const POLL_OTHER_MS = 15_000
 
 /**
- * 待发列表和服务器保持一致：本地改动攒一下再存，后台在发单 / 模拟时轮询进度。
+ * 待发列表和服务器保持一致：本地改动攒一下再存，后台在发单 / 接单 / 模拟时轮询进度。
  * 存的时候带着手上的版本，对不上（别的页面改过）就换成服务器上的，不覆盖。
  */
-export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) => void; simulated: (batch: SimBatch) => void }) {
+export function useMultiOrderList(page: OrderPage, on: {
+  sent: (job: SendJob) => void
+  accepted: (job: SendJob) => void
+  simulated: (batch: SimBatch) => void
+}) {
   const rows = ref<OrderRow[]>([])
   const job = ref<SendJob | null>(null)
   const sim = ref<Record<string, BatchItem>>({})
   const simBatch = ref<SimBatch | null>(null)
   const otherBatch = ref<OtherBatch | null>(null)
+  const acceptJob = ref<SendJob | null>(null)
+  const pre = ref<Record<string, PreEntry[]>>({})
   const loaded = ref(false)
   const error = ref('')
 
   const sending = computed(() => !!job.value && job.value.state !== 'finished')
+  const accepting = computed(() => !!acceptJob.value && acceptJob.value.state !== 'finished')
   const simulating = computed(() => simBatch.value?.state === 'running' || simBatch.value?.state === 'stopping')
 
   let rev = 0
@@ -35,7 +43,7 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
   let saveTimer: number | undefined
   let pollTimer: number | undefined
   let active = true
-  /** 发单 / 停止 / 模拟的请求开始和结束各加一：轮询途中变过，那次轮询的结果就是旧的 */
+  /** 发单 / 接单 / 停止 / 模拟的请求开始和结束各加一：轮询途中变过，那次轮询的结果就是旧的 */
   let commands = 0
 
   /** 沿用已有的行对象和数组，表格不闪、滚动位置不丢 */
@@ -46,6 +54,7 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
 
   function apply(v: OrderListView) {
     const wasSending = sending.value
+    const wasAccepting = accepting.value
     const wasSimulating = simulating.value
     // 有没存上去的改动时先不换，存的时候再比版本
     if (v.rows && !dirty) {
@@ -56,7 +65,10 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
     sim.value = v.sim
     simBatch.value = v.simBatch ?? null
     otherBatch.value = v.otherBatch ?? null
+    acceptJob.value = v.accept ?? null
+    pre.value = v.pre ?? {}
     if (wasSending && !sending.value && job.value) on.sent(job.value)
+    if (wasAccepting && !accepting.value && acceptJob.value) on.accepted(acceptJob.value)
     if (wasSimulating && !simulating.value && simBatch.value) on.simulated(simBatch.value)
     schedulePoll()
   }
@@ -138,6 +150,15 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
     apply(await command(() => multiOrderApi.stop(page)))
   }
 
+  async function accept(entries: PreEntry[], intervalMs: number) {
+    await flush() // 后端只接列表里有的单
+    apply(await command(() => multiOrderApi.accept(entries, intervalMs)))
+  }
+
+  async function stopAccepting() {
+    apply(await command(() => multiOrderApi.stopAccepting()))
+  }
+
   async function simulate(body: SimulateRequest) {
     await flush()
     apply(await command(() => multiOrderApi.simulate(page, body)))
@@ -155,7 +176,7 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
     window.clearTimeout(pollTimer)
     pollTimer = undefined
     if (!active || document.hidden) return
-    const every = sending.value ? POLL_SENDING_MS : simulating.value ? POLL_SIM_MS : otherBatch.value ? POLL_OTHER_MS : 0
+    const every = sending.value || accepting.value ? POLL_BUSY_MS : simulating.value ? POLL_SIM_MS : otherBatch.value ? POLL_OTHER_MS : 0
     if (every) pollTimer = window.setTimeout(poll, every)
   }
 
@@ -200,7 +221,7 @@ export function useMultiOrderList(page: OrderPage, on: { sent: (job: SendJob) =>
   })
 
   return {
-    rows, job, sim, simBatch, otherBatch, loaded, error, sending, simulating,
-    load, touch, flush, send, stopSending, simulate, stopSimulating,
+    rows, job, sim, simBatch, otherBatch, acceptJob, pre, loaded, error, sending, accepting, simulating,
+    load, touch, flush, poll, send, stopSending, accept, stopAccepting, simulate, stopSimulating,
   }
 }

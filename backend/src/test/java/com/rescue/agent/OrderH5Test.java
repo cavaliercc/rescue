@@ -2,11 +2,11 @@ package com.rescue.agent;
 
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.service.AmapService;
 import com.rescue.service.H5RescueApiService;
+import com.rescue.service.PreDispatchService;
 import com.rescue.service.RescueCaseService;
 import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +55,7 @@ class OrderH5Test {
         h5Api = mock(H5RescueApiService.class);
         tasks = mock(TaskService.class);
         amap = mock(AmapService.class);
-        sim = new OrderSimulation(orders, auth, mock(PreDispatchController.class), cases, tasks, amap, 1057, "", "");
+        sim = new OrderSimulation(orders, auth, mock(PreDispatchService.class), cases, tasks, amap, 1057, "", "");
         sim.taskWaitMs = 0;
         h5 = new OrderH5(auth, h5Api, sim, 1057);
 

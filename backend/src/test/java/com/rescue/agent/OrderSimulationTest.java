@@ -2,11 +2,11 @@ package com.rescue.agent;
 
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.service.AmapService;
+import com.rescue.service.PreDispatchService;
 import com.rescue.service.RescueCaseService;
 import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,7 +43,7 @@ class OrderSimulationTest {
 
     private ExternalOrderController orders;
     private ExternalAuthController auth;
-    private PreDispatchController preDispatch;
+    private PreDispatchService preDispatch;
     private RescueCaseService cases;
     private TaskService tasks;
     private AmapService amap;
@@ -53,7 +53,7 @@ class OrderSimulationTest {
     void setUp() {
         orders = mock(ExternalOrderController.class);
         auth = mock(ExternalAuthController.class);
-        preDispatch = mock(PreDispatchController.class);
+        preDispatch = mock(PreDispatchService.class);
         cases = mock(RescueCaseService.class);
         tasks = mock(TaskService.class);
         amap = mock(AmapService.class);

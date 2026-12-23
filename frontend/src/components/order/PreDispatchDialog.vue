@@ -1,170 +1,126 @@
 <template>
   <el-dialog
-    :model-value="modelValue" title="多任务预派单" width="1020px" top="4vh"
-    append-to-body :close-on-click-modal="false" @update:model-value="close"
+    :model-value="modelValue" title="替救援公司接单" width="min(900px, 94vw)" top="4vh" append-to-body
+    @update:model-value="emit('update:modelValue', $event)"
   >
-    <div class="pd-sub">
-      平台建单后会自动把订单预派给几家救援公司，各家调度在截止前接单：选一组在线的<b>技师 + 车</b>，报<b>预计到达时长</b>。
-      接单只认那家公司自己的调度账号，所以只有配了账号的公司能报。
-      <div class="pd-accounts">
-        已配调度账号：
-        <template v-if="accounts.length">
-          <el-tag
-            v-for="a in accounts" :key="a.loginName" size="small" effect="plain"
-            :type="a.ok ? 'success' : 'danger'" class="mr-1"
-          >{{ a.ok ? `${a.orgId} ${a.orgName}（${a.realName}）` : `${a.loginName} 登录失败` }}</el-tag>
-        </template>
-        <span v-else>无（在 .env 的 EXTERNAL_RESCUE_SUPPLIER_* 里配）</span>
-      </div>
-    </div>
+    <p class="pd-intro">
+      平台建单后会自动把订单预派给几家救援公司，各家调度选一位在线的技师、报一个预计到达时间来接单。
+      只有配了调度账号的公司能在这里替它接，每家每单只能接一次。
+    </p>
 
-    <!-- 各公司默认值 -->
-    <div v-if="orgDefaults.length" class="pd-section">
-      <div class="pd-section-head">
-        <span class="rc-panel-title">默认值（按公司）</span>
-        <el-button size="small" :disabled="submitting" @click="applyDefaults">应用到待提交的明细</el-button>
-      </div>
-      <el-table :data="orgDefaults" border size="small">
-        <el-table-column label="救援公司" min-width="200">
-          <template #default="{ row }">
-            <span class="rc-mono">{{ row.orgId }}</span> · {{ row.orgName }}
-            <span class="pd-muted">（{{ row.count }} 单）</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="调度技师" width="260">
-          <template #default="{ row }">
-            <el-select v-model="row.vehId" size="small" style="width: 100%">
-              <el-option label="轮流分配（每单换一位）" value="rr" />
-              <el-option
-                v-for="v in vehiclesByOrg[row.orgId] || []" :key="v.vehId"
-                :label="vehLabel(v)" :value="v.vehId"
-              />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="预计到达" width="180">
-          <template #default="{ row }">
-            <el-select v-model="row.minutes" size="small" style="width: 100%">
-              <el-option label="随机" value="random" />
-              <el-option v-for="o in arriveOptions" :key="o.key" :label="o.label" :value="Number(o.key)" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="可派技师" min-width="90">
-          <template #default="{ row }">
-            <span :class="{ 'pd-warn': !(vehiclesByOrg[row.orgId] || []).length }">
-              {{ (vehiclesByOrg[row.orgId] || []).length }} 组
-            </span>
-          </template>
-        </el-table-column>
-      </el-table>
+    <div v-if="error" class="pd-error">
+      没读出来：{{ error }}
+      <el-button link type="primary" @click="load">重试</el-button>
     </div>
+    <p v-else-if="loading" class="pd-loading"><el-icon class="is-loading"><Loading /></el-icon>正在向平台查 {{ orders.length }} 单的预派单名单…</p>
+    <template v-else>
+      <p v-for="a in badAccounts" :key="a" class="pd-warn">调度账号 {{ a }} 登录失败，它那家公司的单接不了</p>
+      <div v-if="notes.length" class="pd-notes">
+        <div v-for="n in notes" :key="n">{{ n }}</div>
+        <el-button link type="primary" size="small" @click="load">再查一次</el-button>
+        <span class="pd-muted">刚建的单要等几秒平台才会预派</span>
+      </div>
 
-    <!-- 明细 -->
-    <div class="pd-section">
-      <div class="pd-section-head">
-        <span class="rc-panel-title">预派单明细</span>
-        <span class="pd-stat">
-          <el-checkbox v-model="showAll" size="small">显示没有账号的公司</el-checkbox>
-          共 {{ visible.length }} 条 · 成功 {{ stat.ok }} · 失败 {{ stat.fail }} · 待提交 {{ stat.todo }}
-          <el-button link size="small" type="primary" :loading="loading" :disabled="submitting" @click="load">刷新</el-button>
-        </span>
-      </div>
-      <div v-if="loadErrors.length" class="pd-errors">
-        <div v-for="e in loadErrors" :key="e">{{ e }}</div>
-      </div>
-      <el-table v-loading="loading" :data="visible" border size="small" max-height="380" :span-method="spanByCase">
-        <el-table-column label="订单" width="140">
-          <template #default="{ row }">
-            <div class="rc-mono">{{ row.caseId }}</div>
-            <div class="pd-muted">{{ vehNoOf(row.caseId) }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="救援公司" min-width="170" show-overflow-tooltip>
-          <template #default="{ row }">
-            <div><span class="rc-mono">{{ row.orgId }}</span> · {{ row.orgName }}</div>
-            <div v-if="row.deadline" class="pd-muted" :class="{ 'pd-warn': isPast(row.deadline) }">
-              截止 {{ row.deadline.slice(11) }}{{ isPast(row.deadline) ? '（已过）' : '' }}
+      <!-- 按公司统一选 -->
+      <section v-if="orgs.length" class="pd-orgs">
+        <div class="rc-panel-title">按公司统一选 <span class="rc-sub">改了马上套到下面还没接的单上</span></div>
+        <div v-for="o in orgs" :key="o.orgId" class="pd-line">
+          <div class="pd-org">
+            <b>{{ o.orgName || o.orgId }}</b>
+            <span class="pd-muted">{{ o.count }} 单 · <span :class="{ 'pd-warn': !vehs(o.orgId).length }">{{ vehs(o.orgId).length ? `${vehs(o.orgId).length} 位技师在线` : '没有在线的技师' }}</span></span>
+          </div>
+          <div class="pd-choice">
+            <el-select v-model="o.vehId" class="pd-tech" :aria-label="`${o.orgName} 统一派的技师`" @change="fillVeh(o)">
+              <el-option label="轮流，每单换一位" value="rr" />
+              <el-option v-for="v in vehs(o.orgId)" :key="v.vehId" :label="vehLabel(v)" :value="v.vehId" />
+            </el-select>
+            <el-select v-model="o.minutes" class="pd-minutes" :aria-label="`${o.orgName} 统一报的预计到达`" @change="fillMinutes(o)">
+              <el-option label="时间随机" value="random" />
+              <el-option v-for="m in arriveOptions" :key="m.key" :label="m.label" :value="Number(m.key)" />
+            </el-select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 一单一单看 -->
+      <section v-if="entries.length">
+        <div class="pd-list-head">
+          <div class="rc-panel-title">明细</div>
+          <span class="pd-muted">已接 {{ count('ok') }} · 待接 {{ todo.length }}{{ count('fail') ? `（上次没接上的 ${count('fail')}）` : '' }}</span>
+          <el-checkbox v-if="others" v-model="showAll" size="small">显示没有账号的公司（{{ others }} 条）</el-checkbox>
+        </div>
+        <div class="pd-list">
+          <article v-for="g in groups" :key="g.caseId" class="pd-order">
+            <header><b class="rc-mono">{{ g.vehNo }}</b><span class="rc-mono pd-muted">{{ g.caseId }}</span></header>
+            <div v-for="e in g.entries" :key="e.orgId" class="pd-line">
+              <div class="pd-org">
+                <span>{{ e.orgName || e.orgId }}</span>
+                <span v-if="e.deadline" class="pd-muted" :class="{ 'pd-warn': e.state !== 'ok' && isPast(e.deadline) }">
+                  截止 {{ e.deadline.slice(5, 16) }}{{ isPast(e.deadline) ? '（已过）' : '' }}
+                </span>
+              </div>
+              <!-- 下拉框只给正在改的那一条：几百条都放上，浏览器要卡十几秒 -->
+              <div v-if="editing === e" class="pd-choice">
+                <el-select v-model="e.vehId" class="pd-tech" placeholder="选技师和车" :aria-label="`${g.vehNo} 派的技师`" @change="setVeh(e, vehs(e.orgId).find((v) => v.vehId === e.vehId))">
+                  <el-option v-for="v in vehs(e.orgId)" :key="v.vehId" :label="vehLabel(v)" :value="v.vehId" />
+                </el-select>
+                <el-select v-model="e.minutes" class="pd-minutes" placeholder="预计到达" :aria-label="`${g.vehNo} 的预计到达`">
+                  <el-option v-for="m in arriveOptions" :key="m.key" :label="m.label" :value="Number(m.key)" />
+                </el-select>
+                <el-button link type="primary" @click="editing = null">好了</el-button>
+              </div>
+              <div v-else-if="editable(e)" class="pd-choice">
+                <span :class="{ 'pd-warn': !e.vehId }">{{ e.vehId ? `${e.jisName} · ${e.vehNo}` : '没选技师' }}</span>
+                <span :class="{ 'pd-warn': !e.minutes }">{{ e.minutes ? arriveLabel(e.minutes) : '没选预计到达' }}</span>
+                <el-button link type="primary" :aria-label="`改 ${g.vehNo} ${e.orgName} 的技师和预计到达`" @click="editing = e">改</el-button>
+              </div>
+              <div v-else class="pd-choice pd-taken">
+                <span class="rc-badge" :class="PRE_BADGE[e.state]">{{ e.state === 'todo' ? '还没接' : PRE_LABEL[e.state] }}</span>
+                <span>{{ e.state === 'ok' ? `${e.jisName} · ${e.vehNo} · ${arriveLabel(e.minutes)}` : e.message }}</span>
+              </div>
+              <p v-if="e.state === 'fail'" class="pd-row-msg">上次没接上：{{ e.message }}</p>
             </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="调度技师" width="230">
-          <template #default="{ row }">
-            <span v-if="!editable(row)" class="pd-muted">{{ row.jisName ? `${row.jisName} · ${row.vehNo}` : '—' }}</span>
-            <el-select
-              v-else v-model="row.vehId" size="small" style="width: 100%" placeholder="选技师 + 车"
-              @change="onPickVeh(row)"
-            >
-              <el-option
-                v-for="v in vehiclesByOrg[row.orgId] || []" :key="v.vehId"
-                :label="vehLabel(v)" :value="v.vehId"
-              />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="预计到达" width="140">
-          <template #default="{ row }">
-            <span v-if="!editable(row)" class="pd-muted">{{ row.minutes ? arriveLabel(row.minutes) : '—' }}</span>
-            <el-select v-else v-model="row.minutes" size="small" style="width: 100%" placeholder="选时长">
-              <el-option v-for="o in arriveOptions" :key="o.key" :label="o.label" :value="Number(o.key)" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="结果" min-width="170" show-overflow-tooltip>
-          <template #default="{ row }">
-            <el-tag size="small" :type="tagType(row.status)">{{ statusText(row.status) }}</el-tag>
-            <div v-if="row.message" class="pd-muted" :title="row.message">{{ row.message }}</div>
-          </template>
-        </el-table-column>
-        <template #empty>
-          <el-empty
-            :description="loading ? '加载中…' : '这些订单还没有预派单记录（刚建的单稍等几秒点「刷新」）'"
-            :image-size="50"
-          />
-        </template>
-      </el-table>
-    </div>
+          </article>
+        </div>
+      </section>
+    </template>
 
     <template #footer>
       <div class="pd-footer">
-        <span class="pd-muted">
-          提交间隔
-          <el-input-number v-model="intervalMs" :min="0" :max="10000" :step="200" :controls="false" size="small" style="width: 80px" />
-          ms
+        <span v-if="todo.length > ready.length" class="pd-warn pd-left">还有 {{ todo.length - ready.length }} 条没选技师或预计到达，这次不会报</span>
+        <span v-if="ready.length > 1" class="pd-muted">
+          每条间隔
+          <el-input-number v-model="intervalMs" :min="0" :max="10000" :step="200" :controls="false" size="small" class="pd-interval" aria-label="每条间隔毫秒" />
+          毫秒
         </span>
-        <el-progress
-          v-if="submitting || progress.total"
-          :percentage="progress.total ? Math.round((progress.done / progress.total) * 100) : 0"
-          :stroke-width="6" style="width: 160px"
-        />
-        <el-button v-if="submitting" @click="aborted = true">停止</el-button>
-        <el-button v-else @click="close(false)">关闭</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!stat.todo || loading" @click="submit">
-          提交 {{ stat.todo }} 条
-        </el-button>
+        <el-button @click="emit('update:modelValue', false)">取消</el-button>
+        <el-button type="primary" :loading="starting" :disabled="loading || !ready.length" @click="emit('start', ready, intervalMs ?? 500)">接单 {{ ready.length }} 条</el-button>
       </div>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import {
-  preDispatchApi,
-  type ArriveOption,
-  type DispatchableVeh,
-  type PreDispatchEntry,
-  type SupplierAccountInfo,
-} from '@/api/preDispatch'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { Loading } from '@element-plus/icons-vue'
+import { multiOrderApi, type AcceptPlan, type DispatchableVeh, type PreEntry } from '@/api/multiOrder'
+import { PRE_BADGE, PRE_LABEL } from '@/constants/batch'
 
-interface OrderBrief {
-  caseId: string
-  vehNo: string
-}
+/** 选好各单由哪位技师接、报多久到。只管选，提交和进度在待发列表页（后台做，关掉页面也继续） */
+const props = defineProps<{
+  modelValue: boolean
+  orders: Array<{ caseId: string; vehNo: string }>
+  starting: boolean
+}>()
+const emit = defineEmits<{
+  'update:modelValue': [boolean]
+  /** 名单读回来了：平台上已经接过的，后端已经记到列表上 */
+  loaded: []
+  start: [entries: PreEntry[], intervalMs: number]
+}>()
 
-/** 一家（有账号的）公司的默认值：vehId='rr' 轮流分配，minutes='random' 随机 */
-interface OrgDefault {
+/** 一家公司统一用的选择；rr = 轮流，random = 随机 */
+interface OrgChoice {
   orgId: number
   orgName: string
   count: number
@@ -172,309 +128,162 @@ interface OrgDefault {
   minutes: number | 'random'
 }
 
-const props = defineProps<{
-  modelValue: boolean
-  orders: OrderBrief[]
-}>()
+const CHOICE_KEY = 'preDispatchDefaults'
 
-const emit = defineEmits<{
-  'update:modelValue': [boolean]
-  /** 每条明细有结果（含打开时平台上已接过的）就抛给页面，行上显示各公司的接单情况 */
-  result: [entry: PreDispatchEntry]
-}>()
-
-const DEFAULTS_KEY = 'preDispatchDefaults'
-
-const accounts = ref<SupplierAccountInfo[]>([])
-const arriveOptions = ref<ArriveOption[]>([])
-const entries = ref<PreDispatchEntry[]>([])
-const vehiclesByOrg = reactive<Record<number, DispatchableVeh[]>>({})
-const orgDefaults = ref<OrgDefault[]>([])
-const loadErrors = ref<string[]>([])
-const showAll = ref(false)
+const accounts = ref<AcceptPlan['accounts']>([])
+const arriveOptions = ref<AcceptPlan['arriveOptions']>([])
+const vehicles = ref<AcceptPlan['vehicles']>({})
+const entries = ref<PreEntry[]>([])
+const notes = ref<string[]>([])
+const orgs = ref<OrgChoice[]>([])
 const loading = ref(false)
-const submitting = ref(false)
-const aborted = ref(false)
-const intervalMs = ref(500)
-const progress = reactive({ done: 0, total: 0 })
+const error = ref('')
+const showAll = ref(false)
+const intervalMs = ref<number | undefined>(500)
+/** 正在单独改的那一条 */
+const editing = shallowRef<PreEntry | null>(null)
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** 还没接、而且有它的调度账号 */
+const editable = (e: PreEntry) => e.hasAccount && e.state !== 'ok'
+const todo = computed(() => entries.value.filter(editable))
+const ready = computed(() => todo.value.filter((e) => e.vehId && e.jisId && e.minutes))
+const others = computed(() => entries.value.filter((e) => !e.hasAccount).length)
+const count = (state: PreEntry['state']) => entries.value.filter((e) => e.hasAccount && e.state === state).length
+const badAccounts = computed(() => accounts.value.filter((a) => !a.ok).map((a) => a.loginName))
 
-const visible = computed(() => (showAll.value ? entries.value : entries.value.filter((e) => e.hasAccount)))
+const groups = computed(() => props.orders
+  .map((o) => ({ ...o, entries: entries.value.filter((e) => e.caseId === o.caseId && (showAll.value || e.hasAccount)) }))
+  .filter((g) => g.entries.length))
 
-const stat = computed(() => ({
-  ok: entries.value.filter((e) => e.status === 'ok').length,
-  fail: entries.value.filter((e) => e.status === 'fail').length,
-  todo: entries.value.filter((e) => e.status === 'pending' || e.status === 'fail').length,
-}))
+const vehs = (orgId: number): DispatchableVeh[] => vehicles.value[orgId] ?? []
+const vehLabel = (v: DispatchableVeh) => `${v.jisName || v.jisId} · ${v.vehNo}`
+const arriveLabel = (minutes?: number) => arriveOptions.value.find((o) => Number(o.key) === minutes)?.label ?? `${minutes} 分钟`
+
+/** 平台给的是北京时间 */
+const isPast = (time: string) => new Date(`${time.replace(' ', 'T')}+08:00`).getTime() < Date.now()
+
+// ── 读名单 ──
+
+/** 每次读加一：关掉再开、连点重试时，先前那次的结果就不用了 */
+let asked = 0
 
 watch(() => props.modelValue, (open) => {
-  if (!open) return
-  progress.done = progress.total = 0
-  if (!arriveOptions.value.length) preDispatchApi.arriveOptions().then((v) => (arriveOptions.value = v || [])).catch(() => {})
-  preDispatchApi.accounts().then((v) => (accounts.value = v || [])).catch(() => {})
-  load()
+  asked++
+  loading.value = false
+  if (open) void load()
 })
 
-/** 拉每单的预派单名单 → 明细；再按公司拉一次可派的技师 + 车，铺上默认值 */
 async function load() {
+  const at = ++asked
   loading.value = true
-  loadErrors.value = []
-  const next: PreDispatchEntry[] = []
+  error.value = ''
+  entries.value = []
+  editing.value = null
   try {
-    for (const o of props.orders) {
-      try {
-        const list = await preDispatchApi.info(o.caseId)
-        if (!list?.length) loadErrors.value.push(`${o.caseId}：平台上还没有预派单记录`)
-        for (const r of list || []) {
-          const accepted = !!r.jisId
-          next.push({
-            caseId: o.caseId,
-            orgId: r.caseToOrgId,
-            orgName: r.caseToOrgName,
-            deadline: r.acceptOrderStopTime || '',
-            hasAccount: r.hasAccount,
-            vehId: accepted ? r.vehId : undefined,
-            jisId: r.jisId || '',
-            jisName: r.jisName || '',
-            vehNo: r.vehNo || '',
-            minutes: accepted ? r.maybeArriveMinutes : undefined,
-            status: accepted ? 'ok' : r.hasAccount ? 'pending' : 'skip',
-            message: accepted
-              ? `平台上已接单（${r.reportAcctName || ''} ${r.reportTime || ''}）`.replace('（ ）', '')
-              : r.hasAccount ? '' : '没有这家的调度账号',
-          })
-        }
-      } catch (e) {
-        loadErrors.value.push(`${o.caseId}：${e instanceof Error ? e.message : String(e)}`)
-      }
+    const plan = await multiOrderApi.acceptPlan(props.orders.map((o) => o.caseId))
+    if (at !== asked) return
+    accounts.value = plan.accounts
+    arriveOptions.value = plan.arriveOptions
+    vehicles.value = plan.vehicles
+    entries.value = plan.entries
+    notes.value = plan.notes
+    orgs.value = choices()
+    for (const o of orgs.value) {
+      fillVeh(o)
+      fillMinutes(o)
     }
-    entries.value = next
-    next.filter((e) => e.status === 'ok').forEach((e) => emit('result', { ...e }))
-    await loadVehicles()
-    buildOrgDefaults()
-    applyDefaults()
+    emit('loaded')
+  } catch (e) {
+    if (at === asked) error.value = (e as Error).message || '网络错误'
   } finally {
-    loading.value = false
+    if (at === asked) loading.value = false
   }
 }
 
-async function loadVehicles() {
-  const orgs = new Map<number, string>()
-  for (const e of entries.value) if (e.hasAccount && !orgs.has(e.orgId)) orgs.set(e.orgId, e.caseId)
-  for (const [orgId, caseId] of orgs) {
-    if (vehiclesByOrg[orgId]?.length) continue
-    try {
-      vehiclesByOrg[orgId] = (await preDispatchApi.vehicles(orgId, caseId)) || []
-    } catch {
-      vehiclesByOrg[orgId] = []
-    }
-  }
-}
+// ── 按公司统一选 ──
 
-function buildOrgDefaults() {
-  let saved: Record<string, { vehId: number | 'rr'; minutes: number | 'random' }> = {}
+function saved(): Record<string, Partial<OrgChoice>> {
   try {
-    saved = JSON.parse(localStorage.getItem(DEFAULTS_KEY) || '{}')
-  } catch { /* 用默认 */ }
-  const byOrg = new Map<number, OrgDefault>()
-  for (const e of entries.value) {
-    if (!e.hasAccount) continue
-    const d = byOrg.get(e.orgId)
-    if (d) {
-      d.count++
+    return JSON.parse(localStorage.getItem(CHOICE_KEY) || '{}')
+  } catch {
+    return {} // 存的内容坏了就用默认值
+  }
+}
+
+/** 有单要接的公司；上次的选择还能用就沿用 */
+function choices(): OrgChoice[] {
+  const last = saved()
+  const out = new Map<number, OrgChoice>()
+  for (const e of todo.value) {
+    const had = out.get(e.orgId)
+    if (had) {
+      had.count++
       continue
     }
-    const s = saved[e.orgId]
-    const vehOk = s && (s.vehId === 'rr' || (vehiclesByOrg[e.orgId] || []).some((v) => v.vehId === s.vehId))
-    byOrg.set(e.orgId, {
-      orgId: e.orgId,
-      orgName: e.orgName,
-      count: 1,
-      vehId: vehOk ? s.vehId : 'rr',
-      minutes: s?.minutes ?? 'random',
+    const { vehId, minutes } = last[e.orgId] ?? {}
+    out.set(e.orgId, {
+      orgId: e.orgId, orgName: e.orgName, count: 1,
+      vehId: vehs(e.orgId).some((v) => v.vehId === vehId) ? vehId! : 'rr',
+      minutes: arriveOptions.value.some((o) => Number(o.key) === minutes) ? minutes! : 'random',
     })
   }
-  orgDefaults.value = [...byOrg.values()]
+  return [...out.values()]
 }
 
-watch(orgDefaults, (v) => {
-  try {
-    const out: Record<number, { vehId: number | 'rr'; minutes: number | 'random' }> = {}
-    for (const d of v) out[d.orgId] = { vehId: d.vehId, minutes: d.minutes }
-    localStorage.setItem(DEFAULTS_KEY, JSON.stringify(out))
-  } catch { /* 存不了就算了 */ }
-}, { deep: true })
+function remember(o: OrgChoice) {
+  localStorage.setItem(CHOICE_KEY, JSON.stringify({ ...saved(), [o.orgId]: { vehId: o.vehId, minutes: o.minutes } }))
+}
 
-/** 按公司默认值填待提交 / 失败的明细；轮流分配在同一家公司内按订单顺序换技师 */
-function applyDefaults() {
-  const turn = new Map<number, number>()
-  for (const e of entries.value) {
-    if (!editable(e)) continue
-    const d = orgDefaults.value.find((x) => x.orgId === e.orgId)
-    const vehs = vehiclesByOrg[e.orgId] || []
-    if (!d) continue
-    let veh: DispatchableVeh | undefined
-    if (d.vehId === 'rr') {
-      const i = turn.get(e.orgId) ?? 0
-      veh = vehs.length ? vehs[i % vehs.length] : undefined
-      turn.set(e.orgId, i + 1)
-    } else {
-      veh = vehs.find((v) => v.vehId === d.vehId)
-    }
-    setVeh(e, veh)
-    e.minutes = d.minutes === 'random' ? randomMinutes() : d.minutes
+function setVeh(e: PreEntry, v?: DispatchableVeh) {
+  Object.assign(e, { vehId: v?.vehId, jisId: v?.jisId ?? '', jisName: v?.jisName ?? '', vehNo: v?.vehNo ?? '' })
+}
+
+function fillVeh(o: OrgChoice) {
+  const list = vehs(o.orgId)
+  todo.value.filter((e) => e.orgId === o.orgId).forEach((e, i) =>
+    setVeh(e, o.vehId === 'rr' ? list[i % list.length] : list.find((v) => v.vehId === o.vehId)))
+  remember(o)
+}
+
+function fillMinutes(o: OrgChoice) {
+  const all = arriveOptions.value.map((m) => Number(m.key))
+  for (const e of todo.value) {
+    if (e.orgId === o.orgId) e.minutes = o.minutes === 'random' ? all[Math.floor(Math.random() * all.length)] : o.minutes
   }
-}
-
-function randomMinutes(): number | undefined {
-  const opts = arriveOptions.value
-  return opts.length ? Number(opts[Math.floor(Math.random() * opts.length)].key) : undefined
-}
-
-function setVeh(e: PreDispatchEntry, v: DispatchableVeh | undefined) {
-  e.vehId = v?.vehId
-  e.jisId = v?.jisId || ''
-  e.jisName = v?.jisName || ''
-  e.vehNo = v?.vehNo || ''
-}
-
-function onPickVeh(e: PreDispatchEntry) {
-  setVeh(e, (vehiclesByOrg[e.orgId] || []).find((v) => v.vehId === e.vehId))
-}
-
-function editable(e: PreDispatchEntry) {
-  return e.status === 'pending' || e.status === 'fail'
-}
-
-async function submit() {
-  const targets = entries.value.filter(editable)
-  const missing = targets.find((e) => !e.vehId || !e.jisId || !e.minutes)
-  if (missing) {
-    ElMessage.warning(`订单 ${missing.caseId} / 公司 ${missing.orgId} 还没选技师或预计到达`)
-    return
-  }
-  submitting.value = true
-  aborted.value = false
-  progress.done = 0
-  progress.total = targets.length
-  try {
-    for (const e of targets) {
-      if (aborted.value) break
-      e.status = 'sending'
-      e.message = ''
-      try {
-        e.message = await preDispatchApi.submit({
-          caseId: e.caseId,
-          orgId: e.orgId,
-          jisId: e.jisId,
-          vehId: e.vehId!,
-          maybeArriveMinutes: e.minutes!,
-        }) || ''
-        e.status = 'ok'
-      } catch (err) {
-        e.status = 'fail'
-        e.message = err instanceof Error ? err.message : String(err)
-      }
-      emit('result', { ...e })
-      progress.done++
-      if (intervalMs.value > 0 && progress.done < progress.total) await sleep(intervalMs.value)
-    }
-  } finally {
-    submitting.value = false
-  }
-  const fail = targets.filter((e) => e.status === 'fail').length
-  const tail = aborted.value ? '（已停止）' : ''
-  if (fail) ElMessage.warning(`预派单完成${tail}：成功 ${progress.done - fail} 条，失败 ${fail} 条`)
-  else ElMessage.success(`预派单完成${tail}：成功 ${progress.done} 条`)
-}
-
-function vehLabel(v: DispatchableVeh) {
-  return `${v.jisName || v.jisId} · ${v.vehNo}`
-}
-
-function arriveLabel(minutes: number) {
-  return arriveOptions.value.find((o) => Number(o.key) === minutes)?.label ?? `${minutes} 分钟`
-}
-
-function vehNoOf(caseId: string): string {
-  return props.orders.find((o) => o.caseId === caseId)?.vehNo ?? ''
-}
-
-function isPast(time: string) {
-  const t = new Date(time.replace(' ', 'T')).getTime()
-  return !Number.isNaN(t) && t < Date.now()
-}
-
-/** 同一单的几家公司挨着排，订单列合并成一格 */
-function spanByCase({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) {
-  if (columnIndex !== 0) return { rowspan: 1, colspan: 1 }
-  const list = visible.value
-  const id = list[rowIndex].caseId
-  if (rowIndex > 0 && list[rowIndex - 1].caseId === id) return { rowspan: 0, colspan: 0 }
-  let n = 1
-  while (rowIndex + n < list.length && list[rowIndex + n].caseId === id) n++
-  return { rowspan: n, colspan: 1 }
-}
-
-function statusText(s: PreDispatchEntry['status']) {
-  return { pending: '待提交', sending: '提交中', ok: '已接单', fail: '失败', skip: '无账号' }[s]
-}
-
-function tagType(s: PreDispatchEntry['status']) {
-  return ({ pending: 'info', sending: 'warning', ok: 'success', fail: 'danger', skip: 'info' } as const)[s]
-}
-
-function close(value: boolean) {
-  if (!value && submitting.value) {
-    ElMessage.warning('正在提交，先点「停止」')
-    return
-  }
-  emit('update:modelValue', value)
+  remember(o)
 }
 </script>
 
 <style scoped>
-.pd-sub {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-bottom: 12px;
-  line-height: 1.6;
-}
-.pd-accounts {
-  margin-top: 6px;
-}
-.pd-section + .pd-section {
-  margin-top: 16px;
-}
-.pd-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.pd-muted,
-.pd-stat {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.pd-stat {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.pd-warn {
-  color: var(--el-color-danger);
-}
-.pd-errors {
-  font-size: 12px;
-  color: var(--el-color-warning);
-  margin-bottom: 6px;
-}
-.pd-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+.pd-intro { margin: 0 0 12px; font-size: 13px; line-height: 1.7; color: var(--rc-text-2); }
+.pd-loading { display: flex; align-items: center; gap: 8px; margin: 24px 0; font-size: 14px; color: var(--rc-text-2); }
+.pd-error { margin-bottom: 10px; font-size: 13px; color: var(--rc-danger); }
+.pd-notes { margin-bottom: 12px; padding: 8px 12px; font-size: 13px; line-height: 1.7; color: var(--rc-text); background: var(--rc-warning-soft); border-radius: var(--rc-radius-sm); }
+.pd-muted { font-size: 12px; color: var(--rc-text-2); }
+.pd-warn { font-size: 12px; color: var(--rc-warning); }
+
+.pd-orgs { margin-bottom: 16px; padding: 12px; background: var(--rc-surface-2); border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); }
+.pd-line { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; padding: 6px 0; font-size: 13px; line-height: 1.5; color: var(--rc-text); }
+.pd-org { flex: 1 1 200px; display: flex; flex-direction: column; }
+.pd-choice { flex: 1 1 400px; display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.pd-choice .el-button { margin: 0; }
+.pd-tech { flex: 1 1 180px; }
+.pd-minutes { flex: 1 1 130px; }
+.pd-taken { color: var(--rc-text-2); }
+.pd-row-msg { flex-basis: 100%; margin: 0; font-size: 12px; color: var(--rc-danger); }
+
+.pd-list-head { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.pd-list { max-height: 44vh; overflow-y: auto; border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); }
+.pd-order { padding: 8px 12px; content-visibility: auto; contain-intrinsic-size: auto 110px; }
+.pd-order + .pd-order { border-top: 1px solid var(--rc-border); }
+.pd-order header { display: flex; align-items: baseline; gap: 10px; color: var(--rc-text); }
+
+.pd-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; }
+.pd-footer .el-button { margin: 0; }
+.pd-left { margin-right: auto; text-align: left; }
+.pd-interval { width: 70px; }
+
+@media (max-width: 768px) {
+  .pd-list { max-height: none; }
 }
 </style>

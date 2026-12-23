@@ -3,10 +3,10 @@ package com.rescue.agent;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.service.AmapService;
 import com.rescue.service.CaseFileService;
+import com.rescue.service.PreDispatchService;
 import com.rescue.util.ExternalRetCode;
 import com.rescue.util.PlatformTime;
 import lombok.extern.slf4j.Slf4j;
@@ -63,7 +63,7 @@ public class OrderOperations {
 
     private final ExternalOrderController orders;
     private final ExternalCaller caller;
-    private final PreDispatchController preDispatch;
+    private final PreDispatchService preDispatch;
     private final OrderDispatch dispatch;
     private final AmapService amap;
     private final RestTemplate http;
@@ -109,7 +109,7 @@ public class OrderOperations {
     @Autowired
     public OrderOperations(ExternalOrderController orders,
                            ExternalCaller caller,
-                           PreDispatchController preDispatch,
+                           PreDispatchService preDispatch,
                            OrderDispatch dispatch,
                            AmapService amap,
                            RestTemplate http,

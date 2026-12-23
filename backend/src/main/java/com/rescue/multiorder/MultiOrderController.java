@@ -26,6 +26,7 @@ public class MultiOrderController {
 
     private final MultiOrderService service;
     private final BatchSimulation batches;
+    private final PreAcceptService accepts;
 
     public record SaveRequest(long rev, List<Map<String, Object>> rows) {
     }
@@ -36,6 +37,12 @@ public class MultiOrderController {
     /** {@code options} 见 {@link SimOptions} */
     public record SimulateRequest(List<String> caseIds, List<String> techs, Integer rescueOrgId, double speedKmh, int intervalSeconds,
                                   double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, Map<String, Object> options) {
+    }
+
+    public record PlanRequest(List<String> caseIds) {
+    }
+
+    public record AcceptRequest(List<PreAcceptService.Entry> entries, Integer intervalMs) {
     }
 
     @GetMapping("/{page}")
@@ -72,6 +79,27 @@ public class MultiOrderController {
             return service.simulate(me.getName(), page, new BatchSimulation.Params(q.caseIds(), q.techs(), q.rescueOrgId(), q.speedKmh(),
                     q.intervalSeconds(), q.randomDestKm(), q.autoTechnicianFlow(), q.uploadPhotos(), null, null, 0, o));
         });
+    }
+
+    /** 预派单弹窗要的东西：各单预派给了哪几家、各家能派的技师、预计到达的选项（只读平台，单多时要几秒） */
+    @PostMapping("/predispatch/accept/plan")
+    public ApiResponse<Map<String, Object>> acceptPlan(@RequestBody PlanRequest q, Authentication me) {
+        return run(() -> {
+            require(q.caseIds() != null && !q.caseIds().isEmpty(), "没有要预派单的订单");
+            require(q.caseIds().stream().allMatch(id -> id != null && id.matches("\\d{6,20}")), "订单号格式不对");
+            return accepts.plan(me.getName(), q.caseIds());
+        });
+    }
+
+    /** 替各家救援公司接单，在后台一条一条报 */
+    @PostMapping("/predispatch/accept")
+    public ApiResponse<Map<String, Object>> accept(@RequestBody AcceptRequest q, Authentication me) {
+        return run(() -> service.accept(me.getName(), q.entries(), q.intervalMs() == null ? 500 : q.intervalMs()));
+    }
+
+    @PostMapping("/predispatch/accept/stop")
+    public ApiResponse<Map<String, Object>> stopAccepting(Authentication me) {
+        return run(() -> service.stopAccepting(me.getName()));
     }
 
     /** 能选来跑模拟的技师（第一次要登录几个账号，可能要几秒） */
