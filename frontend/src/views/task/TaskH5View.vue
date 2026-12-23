@@ -273,7 +273,11 @@ async function startSim() {
 }
 
 async function stopSim() {
-  await ElMessageBox.confirm('确定停止当前 H5 模拟任务吗？', '停止', { type: 'warning' }).catch(() => undefined)
+  try {
+    await ElMessageBox.confirm('确定停止当前 H5 模拟任务吗？', '停止', { type: 'warning' })
+  } catch {
+    return
+  }
   try {
     await taskApi.stop(taskId.value)
     stopPolling()
@@ -296,6 +300,7 @@ async function pollStatus() {
   if (!taskId.value) return
   try {
     const s = await taskApi.getStatus(taskId.value)
+    if (!poll) return // 等结果时已经点了停止，这份是旧的
     status.value = s
     if (s.state === 'completed' || s.state === 'stopped') stopPolling()
   } catch { /* ignore transient */ }

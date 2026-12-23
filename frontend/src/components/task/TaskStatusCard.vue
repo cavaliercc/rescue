@@ -8,7 +8,7 @@
 
     <CanvasProgress
       :percentage="status.progress"
-      :status="state === 'paused' ? 'warning' : state === 'completed' ? 'success' : 'active'"
+      :status="state === 'paused' || state === 'stopped' ? 'warning' : state === 'completed' ? 'success' : 'active'"
       class="mb-4"
     />
 

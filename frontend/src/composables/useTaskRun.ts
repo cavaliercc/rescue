@@ -16,10 +16,16 @@ const RESET_DELAY_MS = 1500
 export function useTaskRun(on: { completed: () => void; reset: () => void }) {
   const state = ref<TaskState>('idle')
   const status = ref<TaskStatus | null>(null)
-  const isIdle = computed(() => state.value === 'idle')
+  /** 没有任务在跑，可以改配置、开始新任务。在别处被停掉的任务留着显示「已停止」，也算 */
+  const isIdle = computed(() => state.value === 'idle' || state.value === 'stopped')
   const taskId = () => status.value?.taskId || ''
 
+  /** 页面上每操作一次任务就变：查进度的途中变过，那次查到的就是旧的，不能拿来盖掉新状态 */
+  let changes = 0
+
   function clear() {
+    changes++
+    misses.value = 0
     state.value = 'idle'
     status.value = null
   }
@@ -54,14 +60,17 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
   }
 
   async function poll() {
+    const at = changes
     try {
       const next = await taskApi.getStatus(taskId())
+      if (at !== changes) return
       status.value = next
       state.value = next.state
       misses.value = 0
       fetchLogs()
 
       if (next.state === 'completed') {
+        changes++
         stopPolling()
         on.completed()
         ElMessage.success('任务已完成，页面已重置')
@@ -69,7 +78,7 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
       }
       if (next.state === 'stopped') stopPolling()
     } catch {
-      misses.value++
+      if (at === changes) misses.value++
     }
   }
 
@@ -89,7 +98,7 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
       if (running.state !== 'running' && running.state !== 'paused') return
       status.value = running
       state.value = running.state
-      if (running.state === 'running') startPolling()
+      startPolling()
       fetchLogs()
     } catch {
       // 没有在跑的任务
@@ -106,6 +115,7 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
     starting.value = true
     try {
       const result = await taskApi.start(params)
+      changes++
       // 先记下任务编号，轮询才查得到这个任务
       status.value = { taskId: result.taskId } as TaskStatus
       state.value = 'running'
@@ -121,11 +131,13 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
 
   async function control(action: () => Promise<void>) {
     controlling.value = true
+    changes++
     try {
       await action()
     } catch (e) {
       ElMessage.error((e as Error).message)
     } finally {
+      changes++
       controlling.value = false
     }
   }
@@ -143,13 +155,16 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
   })
 
   async function stop() {
-    await ElMessageBox.confirm('确定要停止当前任务吗？进度将清零。', '停止任务', {
-      type: 'warning',
-      confirmButtonText: '停止',
-      cancelButtonText: '取消',
-      confirmButtonClass: 'el-button--danger',
-    }).catch(() => undefined)
-
+    try {
+      await ElMessageBox.confirm('确定要停止当前任务吗？进度将清零。', '停止任务', {
+        type: 'warning',
+        confirmButtonText: '停止',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      })
+    } catch {
+      return
+    }
     await control(async () => {
       await taskApi.stop(taskId())
       stopPolling()

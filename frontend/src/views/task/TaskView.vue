@@ -225,7 +225,7 @@
           show-icon
         />
 
-        <TaskStatusCard v-if="run.status && !run.isIdle" :status="run.status" :state="run.state" />
+        <TaskStatusCard v-if="run.status" :status="run.status" :state="run.state" />
         <TaskLogTable :logs="run.logs" :total="run.logTotal" />
       </div>
     </div>
