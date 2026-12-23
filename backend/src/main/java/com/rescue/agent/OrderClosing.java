@@ -161,6 +161,10 @@ public class OrderClosing {
         if (!id.matches("\\d{6,20}")) throw new IllegalArgumentException("订单号格式不对：" + caseId);
         Map<String, Object> order = OrderSimulation.unwrap(orders.queryOrder(id), "查订单");
         if (order == null) throw new IllegalStateException("平台上查不到订单 " + id);
+        return planOf(kind, id, order, reason, remark, subReason);
+    }
+
+    private Plan planOf(Kind kind, String id, Map<String, Object> order, String reason, String remark, String subReason) {
         int status = OrderSimulation.statusOf(order);
         String statusName = OrderSimulation.str(order.get("caseStatusName"));
         if (status == 36 || status == 38 || status == 40) {
@@ -232,6 +236,15 @@ public class OrderClosing {
         if (fresh.kind() != Kind.RETRACT && fresh.kind() != Kind.CANCEL_ORDER && !fresh.workId().equals(plan.workId())) {
             throw new IllegalStateException("这单的救援任务变了（" + plan.workId() + " → " + fresh.workId() + "），请重新发起");
         }
+        return execute(fresh);
+    }
+
+    /** 不出确认卡、直接整单取消（页面上整批确认过了）；{@code order} 是刚从平台查到的订单。返回做了什么，最后一条是平台现在的状态 */
+    public List<?> cancelNow(String caseId, Map<String, Object> order, String remark) {
+        return (List<?>) execute(planOf(Kind.CANCEL_ORDER, caseId, order, null, remark, null)).get("done");
+    }
+
+    private Map<String, Object> execute(Plan fresh) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("caseId", fresh.caseId());
         String path;

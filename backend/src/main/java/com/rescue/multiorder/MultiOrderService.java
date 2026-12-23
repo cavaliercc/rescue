@@ -2,12 +2,9 @@ package com.rescue.multiorder;
 
 import com.rescue.agent.ActionLog;
 import com.rescue.agent.BatchSimulation;
-import com.rescue.agent.OrderCreation;
 import com.rescue.agent.PendingActions;
-import com.rescue.agent.RescueAgentTools;
-import com.rescue.controller.ExternalAuthController;
-import com.rescue.controller.ExternalOrderController;
-import com.rescue.dto.ApiResponse;
+import com.rescue.multiorder.OrderSubmitter.Outcome;
+import com.rescue.multiorder.OrderSubmitter.Result;
 import com.rescue.util.PlatformTime;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,7 +21,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,7 +35,7 @@ import java.util.concurrent.Executors;
  *       和提交时间 {@code sentAt}，其余原样存取；</li>
  *   <li>{@code rev} 每改一次 +1。页面带着手上的版本来存，对不上说明别处改过，不写、把新的回给它；</li>
  *   <li>发单期间行归后端改，页面不能存。每单发出去<b>之前</b>先落库标成 sending，重启后就知道哪单结果不明；</li>
- *   <li>没收到平台结果（超时 / 重启）的单，按车牌到平台查一遍再下结论，免得重发出重复单；</li>
+ *   <li>没收到平台结果（超时 / 重启）的单，按车牌到平台查一遍再下结论（{@link OrderSubmitter}），免得重发出重复单；</li>
  *   <li>模拟交给 {@link BatchSimulation#startFromPage}，这里只记批次号，状态现查。</li>
  * </ul>
  */
@@ -58,11 +54,8 @@ public class MultiOrderService {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final MultiOrderStore store;
-    private final ExternalOrderController orders;
-    private final ExternalAuthController auth;
+    private final OrderSubmitter submitter;
     private final BatchSimulation batches;
-    /** 没收到结果后，每隔多久去平台查一次（刚建的单要一会儿才查得到；平台慢的时候可能过一阵才建成） */
-    private final long[] recheckDelaysMs;
     private ActionLog actionLog = ActionLog.NOOP;
     private final Map<String, Sheet> sheets = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
@@ -71,18 +64,10 @@ public class MultiOrderService {
         return t;
     });
 
-    @Autowired
-    public MultiOrderService(MultiOrderStore store, ExternalOrderController orders, ExternalAuthController auth, BatchSimulation batches) {
-        this(store, orders, auth, batches, 3_000, 8_000, 15_000);
-    }
-
-    MultiOrderService(MultiOrderStore store, ExternalOrderController orders, ExternalAuthController auth, BatchSimulation batches,
-                      long... recheckDelaysMs) {
+    public MultiOrderService(MultiOrderStore store, OrderSubmitter submitter, BatchSimulation batches) {
         this.store = store;
-        this.orders = orders;
-        this.auth = auth;
+        this.submitter = submitter;
         this.batches = batches;
-        this.recheckDelaysMs = recheckDelaysMs;
     }
 
     @Autowired(required = false)
@@ -288,6 +273,7 @@ public class MultiOrderService {
         String lastWhy = null;
         int same = 0;
         try {
+            LocalDate since = LocalDate.parse(job.startedAt.substring(0, 10));
             for (String key : List.copyOf(job.bodies.keySet())) {
                 Map<String, Object> body = job.bodies.get(key);
                 boolean interrupted;
@@ -301,25 +287,19 @@ public class MultiOrderService {
                         store.progress(saved(s), true); // 先落库再发；写不进去就停，不冒险
                     }
                 }
-                Outcome r;
-                try {
-                    r = interrupted ? recheck(s, body, job, "提交时后端重启了") : submit(s, body, job);
-                } catch (RuntimeException e) {
-                    // 已经发出去了，出的什么错都不能当成「没提交」
-                    log.error("[multi-order] 提交 {} 后出错", key, e);
-                    r = new Outcome(false, null, "提交后出错（" + e.getMessage() + "），单可能已经建成，重发前先按车牌查一下", true);
-                }
+                Outcome r = interrupted ? submitter.lookUp(body, since, known(s), "提交时后端重启了")
+                        : submitter.submit(body, since, known(s));
                 synchronized (s) {
                     apply(s, job, key, r);
-                    same = r.ok ? 0 : r.message.equals(lastWhy) ? same + 1 : 1;
-                    lastWhy = r.ok ? null : r.message;
+                    same = r.built() ? 0 : r.message().equals(lastWhy) ? same + 1 : 1;
+                    lastWhy = r.built() ? null : r.message();
                     if (!job.bodies.isEmpty() && !job.stop) {
-                        if (r.halt) {
+                        if (r.result() == Result.SILENT) {
                             job.stop = true;
                             job.message = "没拿到平台的结果，剩下 " + job.bodies.size() + " 单先不提交";
                         } else if (same >= SAME_FAILURE_LIMIT) {
                             job.stop = true;
-                            job.message = "连续 " + same + " 单都因为「" + r.message + "」失败，剩下 " + job.bodies.size() + " 单没有提交";
+                            job.message = "连续 " + same + " 单都因为「" + r.message() + "」失败，剩下 " + job.bodies.size() + " 单没有提交";
                         }
                     }
                     progress(s);
@@ -351,10 +331,10 @@ public class MultiOrderService {
     }
 
     private void apply(Sheet s, Job job, String key, Outcome r) {
-        mark(s, key, r.ok ? "ok" : "fail", r.caseId, r.message);
+        mark(s, key, r.built() ? "ok" : "fail", r.caseId(), r.message());
         job.bodies.remove(key);
         job.done++;
-        if (r.ok) job.ok++;
+        if (r.built()) job.ok++;
         else job.fail++;
     }
 
@@ -367,91 +347,13 @@ public class MultiOrderService {
         s.rev++;
     }
 
-    /** {@code halt}：平台整个没响应，后面的也别发了 */
-    private record Outcome(boolean ok, String caseId, String message, boolean halt) {
-        Outcome(boolean ok, String caseId, String message) {
-            this(ok, caseId, message, false);
-        }
-    }
-
-    private Outcome submit(Sheet s, Map<String, Object> body, Job job) {
-        ApiResponse<Object> r;
-        try {
-            r = orders.createOrder(body, auth.getCachedToken());
-            if (r != null && r.getCode() != 200 && r.getCode() != ExternalOrderController.NO_ANSWER
-                    && OrderCreation.looksLikeTokenProblem(r.getMsg())) {
-                r = orders.createOrder(body, auth.getCachedToken(true));
-            }
-        } catch (RuntimeException e) {
-            // createOrder 自己兜住了异常，走到这里的是登录没成功：单没有发出去
-            return new Outcome(false, null, "登录平台失败：" + e.getMessage());
-        }
-        if (r == null || r.getCode() == ExternalOrderController.NO_ANSWER) {
-            return recheck(s, body, job, r == null ? "平台没有响应" : r.getMsg());
-        }
-        if (r.getCode() != 200) return new Outcome(false, null, Objects.toString(r.getMsg(), "提交失败"));
-        String caseId = OrderCreation.caseIdOf(r.getData());
-        return new Outcome(true, caseId.isEmpty() ? null : caseId, caseId.isEmpty() ? "已提交，但返回里没有订单号" : "");
-    }
-
-    /**
-     * 没收到平台的结果，单可能已经建成：按来源 + 车牌（列表里有同车牌的再比手机号、地址）到平台上查，
-     * 这个列表里已经有的单不算。
-     */
-    private Outcome recheck(Sheet s, Map<String, Object> body, Job job, String why) {
-        Set<String> known = new HashSet<>();
+    /** 列表里已经有的单号：到平台上找没收到结果的单时要排除 */
+    private static Set<String> known(Sheet s) {
+        Set<String> out = new HashSet<>();
         synchronized (s) {
-            for (Map<String, Object> r : s.rows) if (!text(r.get("caseId")).isEmpty()) known.add(text(r.get("caseId")));
+            for (Map<String, Object> r : s.rows) if (!text(r.get("caseId")).isEmpty()) out.add(text(r.get("caseId")));
         }
-        Map<String, Object> q = new LinkedHashMap<>();
-        q.put("beginDate", job.startedAt.substring(0, 10));
-        q.put("endDate", LocalDate.now(PlatformTime.ZONE).toString());
-        q.put("caseFromOrgId", body.get("caseFromOrgId"));
-        q.put("startRow", 0);
-        q.put("maxSize", 200);
-        List<String> similar = new ArrayList<>();
-        for (long delay : recheckDelaysMs) {
-            similar.clear();
-            try {
-                Thread.sleep(delay);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            ApiResponse<Object> resp;
-            try {
-                resp = orders.queryOrderManage(q);
-            } catch (RuntimeException e) {
-                resp = null;
-            }
-            if (resp == null || resp.getCode() != 200) {
-                return new Outcome(false, null, "没收到平台的结果（" + why + "），也查不了订单列表。单可能已经建成，重发前先按车牌查一下", true);
-            }
-            List<String> hits = new ArrayList<>();
-            for (Object o : RescueAgentTools.rowsOf(resp.getData())) {
-                if (!(o instanceof Map<?, ?> m) || known.contains(text(m.get("caseId")))) continue;
-                if (!same(m, body, "vehNo", true) || !same(m, body, "userPhone", false)) continue;
-                (same(m, body, "rescueAddress", false) ? hits : similar).add(text(m.get("caseId")));
-            }
-            if (hits.size() == 1) return new Outcome(true, hits.get(0), "平台没返回结果，按车牌查到已经建成");
-            if (hits.size() > 1) {
-                return new Outcome(false, null, "没收到平台的结果，平台上有 " + hits.size() + " 张同样的单（" + String.join("、", hits)
-                        + "），请核对后再决定要不要重发");
-            }
-        }
-        // 地址可能被平台改写过：不能说「没建成」，让人自己看
-        if (!similar.isEmpty()) {
-            return new Outcome(false, null, "没收到平台的结果，平台上有同车牌的单（" + String.join("、", similar) + "），但救援地址不一样，请核对后再决定要不要重发");
-        }
-        return new Outcome(false, null, "没收到平台的结果（" + why + "），按车牌没查到新单，可以重新提交");
-    }
-
-    /** {@code must=false}：平台那边没给这个字段就不比 */
-    private static boolean same(Map<?, ?> found, Map<String, Object> body, String field, boolean must) {
-        String a = text(found.get(field));
-        String b = text(body.get(field));
-        // 手机号平台可能打码（138****0000），打码的不比
-        if (a.isEmpty() || a.contains("*")) return !must;
-        return a.equals(b);
+        return out;
     }
 
     /** 后端重启前没发完的接着发：正在提交的那单先到平台查有没有建成，其余照常发 */

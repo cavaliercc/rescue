@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~440; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
+mvn test                              # Run all tests (~490; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -82,7 +82,9 @@ controller/  → REST endpoints (see API Routes); ExternalCaller auto-fills the 
 agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
               one class per tool family (Order*/Batch*/Report*/Vehicle*/Xpeng*), PendingActions (Proposal → confirm),
               TechBusy (technician occupancy), JdbcActionLog (操作记录), BatchSimulation (batch queue, also used by the 多订单发起 page)
-multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent in a background thread (survives restarts)
+multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent in a background thread (survives restarts);
+              OrderSubmitter = the one safe way to create a platform order (no answer → look it up by plate, never re-send blindly)
+reportrun/   → 报备用例批量 / 新增报备: create + dispatch + report in the background, results kept in report_run, cancel test orders
 ```
 
 **Important**: every route needs the login JWT (`Authorization: Bearer …`) except the ones listed in `SecurityConfig`: `POST /api/auth/login`, `GET /api/health`, `POST /api/callback/order`. Everything else answers a JSON 401, or 503 when the token is fine but the user lookup fails (database down), so an outage does not log people out. `SecurityConfigTest` requests every `@RestController` route without a token; a new open route must be added in both places. The JWT is separate from the SOS platform token (`X-Esb-Token`). On the frontend `api/http.ts` attaches it, so call the backend through `http` only; `fetch` (agent chat stream), `<img src>` and `window.open` do not carry it.
@@ -94,7 +96,7 @@ src/router/     → index.ts is the page list: every path, its Chinese title and
 src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar menu is maintained separately from the router
 src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
 src/icons.ts    → global icon registry: an icon used as a tag or by string name must be listed here, or it renders blank
-src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useOrderGenerator, useReportOptions
+src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useReportRuns (server-side report runs), useOrderGenerator, useReportOptions
 src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages; ORDER_STATUSES)
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```

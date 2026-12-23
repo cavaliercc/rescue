@@ -4,7 +4,6 @@ import com.rescue.dto.ApiResponse;
 import com.rescue.entity.ReportCategory;
 import com.rescue.entity.ReportRecord;
 import com.rescue.entity.ReportScene;
-import com.rescue.service.ProblemReportRecordService;
 import com.rescue.service.ReportSceneService;
 import com.rescue.service.ReportSimulationService;
 import com.rescue.service.TaskService;
@@ -32,7 +31,6 @@ public class ReportController {
 
     private final ReportSceneService sceneService;
     private final ReportSimulationService simulationService;
-    private final ProblemReportRecordService problemReportRecordService;
     private final TaskService taskService;
     private final RestTemplate restTemplate;
     private final ExternalAuthController externalAuthController;
@@ -132,20 +130,6 @@ public class ReportController {
             req.setWorkId(taskService.getActiveWorkIdByCaseId(req.getCaseId()));
         }
         return ApiResponse.ok(simulationService.simulate(req));
-    }
-
-    /**
-     * 不经本地场景、直接往平台提交一条问题报备：分类 / 场景名取自平台的
-     * listCategoryByCompanyIdForApp 树，所以本地没有同名场景也能报。返回值是平台结果说明
-     * （「已提交…」/「平台回成功但没查到新记录…」/「失败…」），不写 report_record。
-     */
-    @PostMapping("/platform-submit")
-    public ApiResponse<String> platformSubmit(@RequestBody ProblemReportRecordService.Submission sub) {
-        if (sub.getScenePath() == null || sub.getScenePath().isBlank()) {
-            // 平台只有 分类 / 场景 两级，secondName 已不参与匹配
-            sub.setScenePath(String.valueOf(sub.getFirstName()) + " / " + sub.getSceneName());
-        }
-        return ApiResponse.ok(problemReportRecordService.submit(sub));
     }
 
     @GetMapping("/records")

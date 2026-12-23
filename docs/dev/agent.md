@@ -340,7 +340,7 @@
   后端起来后（`ApplicationReadyEvent`，任务已由 TaskService 恢复）`resumeSaved` 读回最近 20 批，没结束的接着排：已启动的单接着等它的任务，
   没启动的照常启动；重启那一刻正在派单 / 调度 / 启动（STARTING）的单在本系统找得到活跃任务就认领，找不到就记失败、**不重做**（免得重复派单）。页面 `components/agent/BatchProgressCard.vue`
   每 5 s 拉一次。随机终点的路线在启动时才规划（预览要逐单查高德太慢），所以批量的确认卡没有里程，里程写在每单的状态里。
-- **`submit_report`**（`ReportFiling`）= 「新增报备」页 platform-submit 的同一条路（`ProblemReportRecordService.submitWithRecord`，
+- **`submit_report`**（`ReportFiling`）= 「新增报备」页提交报备的同一条路（`ProblemReportRecordService.submitWithRecord`，
   救援公司账号提交、不写 `report_record`）。`plan()` 只读：查单 → **订单必须已派给 `agent.simulate.rescue-org-id`（1057，报备账号所属）**，
   没派 / 派给别家直接拒（平台会回「订单已改派」）→ `ProblemReportRecordService.catalog(caseFromOrgId, rescueType)`
   （新加的只读方法，复用 5 分钟树缓存，带补贴子类型名）→ 选场景：精确名（可带分类）> 唯一包含匹配 > 多个就列候选；

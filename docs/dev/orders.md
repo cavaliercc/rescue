@@ -28,7 +28,7 @@
 - 高德按账号限并发：前后端调高德都**排队发（间隔 200 ms），撞上 `…QPS_HAS_EXCEEDED_THE_LIMIT` 等一下再试**（`utils/amap.ts restGet`、`AmapService.get`，同一个 key）。
   之前几位技师同时开跑会一起规划路线，撞上限的那单直接失败。连续 3 单没生成出来就停。
 - 条件跟着行走（`row.cond`）：改了条件，没提交的行跟着改（项目、来源、备注…），地址和目的地要「重新生成」才变。条件存 `localStorage.multiOrderCond`
-  （地市连名字和中心点一起存；`caseFromOrgId` 报备用例批量也在读）。
+  （地市连名字和中心点一起存；`caseFromOrgId` 模拟报备配置页的「随机规则」弹窗也在读）。
 
 ### 待发列表（服务器）
 
@@ -42,9 +42,10 @@
 
 `POST /{page}/send` `{rev, rows, bodies{key→建单请求体}, intervalMs}`，一单一单发：
 
-- **先把行记成 `sending` 落库，再调平台**。平台没给结果（`createOrder` 回 `NO_ANSWER` = 504：读超时、5xx、空响应）或后端在这时重启，就**按车牌 / 手机 / 地址去
+- **先把行记成 `sending` 落库，再调平台**。平台没给结果（`createOrder` 回 `NO_ANSWER` = 504：读超时、5xx、空响应）或后端在这时重启，就**按来源 + 车牌（再比手机、地址）去
   `queryOrderManage` 找**（3 / 8 / 15 s 各找一次，排除已知单号）：找到就认回单号，没找到才标「可以重新提交」；车牌手机对得上、
-  地址不一样（平台可能改写）的让人核对，不替人下结论。平台订单删不掉，不能盲目重发。
+  地址不一样（平台可能改写）的让人核对，不替人下结论。平台订单删不掉，不能盲目重发。这一段在 `OrderSubmitter`，报备用例批量 / 新增报备也用它。
+- `createOrder` 回 `NOT_SENT` = 503 表示**单没发出去**（没连上、连接超时、4xx 没受理），重发没有风险；平台明确拒绝这一单的仍是 500。
 - 平台整个没反应 → 剩下的不发；连续 3 单同样的失败 → 停，原因写在 `job.message`。令牌失效会重登一次。
 - `POST /{page}/stop`：手上这一单发完就停。后端重启后没发完的接着发（`resumeSending`）。
 - 做完记一条操作记录（工具名 `multi_order_send`，「多订单发起 N 单（后台发单）」），不在这个页面时右上角提醒，点了回这个页面。
@@ -60,7 +61,7 @@
 - **两种身份别混**：派单 / 调度用坐席 token，签收 / 到达 / 开始 / 完成用该技师自己的 App token（或客服代点），由后端按技师配好，页面不再选令牌。
 - 旧页面里有、现在没有的：「坐席 + 手填技师ID」、启动间隔、页面自己的 ESB Token（单任务模拟页仍可手填技师）。
 
-测试：`MultiOrderServiceTest`、`BatchFromPageTest`、`ExternalOrderControllerCreateTest`。2026-12-23 用假平台 + 临时后端 + 浏览器实测：发单途中 `kill -9` 后端，6 单不多不少；
+测试：`MultiOrderServiceTest`、`OrderSubmitterTest`、`BatchFromPageTest`、`ExternalOrderControllerCreateTest`。2026-12-23 用假平台 + 临时后端 + 浏览器实测：发单途中 `kill -9` 后端，6 单不多不少；
 提交后立刻关页面照样发完；模拟途中 `kill -9` 后接着跑完，每单只调度一次；两个页面同时改不互相覆盖。
 
 ## 一体化事故订单发起（ClaimOrderView `/order-claim`）

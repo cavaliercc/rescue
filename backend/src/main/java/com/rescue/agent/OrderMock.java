@@ -10,7 +10,7 @@ import java.util.Set;
  * 建单造数：救援项目字典 + 随机车主信息。{@code frontend/src/constants/rescue.ts} 与 {@code frontend/src/utils/mock.ts}
  * 的后端版（表是照抄的，两边改动要同步）。
  */
-final class OrderMock {
+public final class OrderMock {
 
     private OrderMock() {
     }
@@ -152,14 +152,14 @@ final class OrderMock {
     }
 
     /** 随机民用车牌：前缀 + 1 位字母 + 4 位数字，例：苏AB0065 */
-    static String randomPlate(String prefix, Random r) {
+    public static String randomPlate(String prefix, Random r) {
         StringBuilder sb = new StringBuilder(prefix).append(pick(PLATE_CHARS, r));
         for (int i = 0; i < 4; i++) sb.append(pick(DIGITS, r));
         return sb.toString();
     }
 
     /** 随机中文姓名（2~3 字） */
-    static String randomName(Random r) {
+    public static String randomName(Random r) {
         int len = r.nextDouble() < 0.6 ? 2 : 1;
         StringBuilder sb = new StringBuilder().append(pick(SURNAMES, r));
         for (int i = 0; i < len; i++) sb.append(pick(GIVEN_NAMES, r));
@@ -167,7 +167,7 @@ final class OrderMock {
     }
 
     /** 随机手机号：1 + [3-9] + 9 位数字 */
-    static String randomPhone(Random r) {
+    public static String randomPhone(Random r) {
         StringBuilder sb = new StringBuilder("1").append(pick("3456789", r));
         for (int i = 0; i < 9; i++) sb.append(pick(DIGITS, r));
         return sb.toString();
@@ -177,7 +177,7 @@ final class OrderMock {
      * 随机事故案件号：C0211 + 4 位 + 年份 + 6 位（与一体化事故订单页 ClaimOrderView 的报案号同格式）。
      * 平台事故单（rescueType=0）建单必填 accidentNo，否则回「事故必填事故案件号」。
      */
-    static String randomAccidentNo(Random r, int year) {
+    public static String randomAccidentNo(Random r, int year) {
         StringBuilder sb = new StringBuilder("C0211");
         for (int i = 0; i < 4; i++) sb.append(pick(DIGITS, r));
         sb.append(year);

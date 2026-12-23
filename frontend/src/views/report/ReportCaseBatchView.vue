@@ -6,52 +6,73 @@
         <h2 class="rb-title">报备用例批量</h2>
       </div>
       <div class="rb-head-right">
-        <el-button size="small" :icon="Download" :disabled="!parsed" @click="download">下载结果</el-button>
+        <el-select
+          v-if="runs.length > 1" :model-value="currentId" size="small" aria-label="看哪一次的结果"
+          class="rb-history" @change="open"
+        >
+          <el-option v-for="r in runs" :key="r.id" :label="runLabel(r)" :value="r.id" />
+        </el-select>
+        <el-button size="small" :icon="Download" :disabled="!run?.sources" :loading="downloading" @click="download">下载结果</el-button>
       </div>
     </div>
 
     <div class="rc-card rb-card">
       <div class="rb-hint">
         上传《报备来源用例》这种表（要有「{{ SUMMARY_SHEET }}」「{{ DETAIL_SHEET }}」两个工作表）：
-        每个来源建一单并派给救援公司，再按明细逐个场景模拟报备；订单号和结果写回原表的新列，点「下载结果」拿回来。
-        已有订单号的来源不再重跑，所以下载的结果表可以再上传接着跑。
+        每个来源建一单并派给救援公司，再按明细逐个场景模拟报备。都在服务器上跑，关掉页面、换台电脑都不影响，
+        跑完右上角会提醒；停下以后能从停的那条接着跑。点「下载结果」拿到写好订单号和结果的原表，最近 10 次的结果都留着。
+        表里已有订单号的来源不再重跑。
+      </div>
+      <div v-if="error" class="rb-error">
+        <span>{{ loaded ? '没取到最新进度' : '没读出来' }}：{{ error }}</span>
+        <el-button size="small" @click="load">重试</el-button>
       </div>
       <el-form inline label-width="auto" class="rb-form">
         <el-form-item label="用例文件">
           <el-upload
             :auto-upload="false" :show-file-list="false" accept=".xlsx"
-            :on-change="onFile" :disabled="running"
+            :on-change="onFile" :disabled="busy || uploading"
           >
-            <el-button :icon="Upload" :disabled="running">选择 xlsx</el-button>
+            <el-button :icon="Upload" :disabled="busy" :loading="uploading">选择 xlsx</el-button>
           </el-upload>
-          <span v-if="fileName" class="rb-file">{{ fileName }}</span>
+          <span v-if="run" class="rb-file">{{ run.fileName }}</span>
         </el-form-item>
         <el-form-item label="救援机构ID">
-          <el-input-number v-model="rescueOrgId" :min="1" :controls="false" :disabled="running" style="width: 110px" />
+          <el-input-number v-model="rescueOrgId" :min="1" :controls="false" :disabled="busy" style="width: 110px" />
         </el-form-item>
         <el-form-item label="同步到平台">
-          <el-switch v-model="syncPlatform" :disabled="running" />
+          <el-switch v-model="syncPlatform" :disabled="busy" />
         </el-form-item>
         <el-form-item>
-          <el-button v-if="!running" type="primary" :disabled="!pendingCount" @click="run">
-            开始（{{ pendingCount }} 个来源）
-          </el-button>
-          <el-button v-else type="danger" plain @click="stopped = true">停止</el-button>
+          <div class="rb-actions">
+            <el-button v-if="busy" type="danger" plain :disabled="run?.job?.state === 'stopping'" @click="stop">
+              {{ run?.job?.state === 'stopping' ? '正在停…' : '停止' }}
+            </el-button>
+            <template v-else>
+              <el-button v-if="todo || !run?.job" type="primary" :disabled="!todo || !rescueOrgId" @click="start(false)">
+                {{ run?.job ? '继续' : '开始' }}（{{ todo }} 个来源）
+              </el-button>
+              <el-button v-else-if="createFailed" type="primary" :disabled="!rescueOrgId" @click="start(true)">重试建单失败的（{{ createFailed }} 个）</el-button>
+              <el-button v-if="cancellable" type="danger" plain @click="cancelOrders">取消这批测试单（{{ cancellable }} 单）</el-button>
+            </template>
+          </div>
         </el-form-item>
       </el-form>
 
-      <div v-if="parsed" class="rb-stats">
+      <div v-if="run?.sources" class="rb-stats">
         <span>来源 {{ sources.length }}</span>
         <span>已建单 {{ stats.created }}</span>
         <span class="rb-stat--danger">建单失败 {{ stats.createFail }}</span>
         <span>报备用例 {{ stats.details }}</span>
         <span class="rb-stat--success">平台已提交 {{ stats.submitted }}</span>
         <span class="rb-stat--warning">未落库 / 平台无场景 {{ stats.soft }}</span>
+        <span v-if="stats.unclear" class="rb-stat--warning">结果不明，要到平台核对 {{ stats.unclear }}</span>
         <span class="rb-stat--danger">失败 {{ stats.fail }}</span>
+        <span v-if="stats.cancelled">已取消 {{ stats.cancelled }}</span>
       </div>
 
       <!-- 消融实验归因汇总面板：按维度逐项剥离平台配置限制，量化真实功能通过率 -->
-      <div v-if="parsed && (ablation.createFailReasons.length || ablation.detailFailReasons.length)" class="rb-ablation">
+      <div v-if="run?.sources && (ablation.createFailReasons.length || ablation.detailFailReasons.length)" class="rb-ablation">
         <div class="rb-ablation-head">
           <div class="rc-panel-title">
             失败归因消融分析
@@ -88,16 +109,19 @@
           </div>
         </div>
       </div>
-      <el-progress
-        v-if="running || progress.done"
-        :percentage="progress.total ? Math.round((progress.done / progress.total) * 100) : 0"
-        :format="() => `${progress.done} / ${progress.total}`"
-      />
+      <div v-if="busy && run?.job">
+        <div class="rb-job">{{ jobText }}</div>
+        <el-progress
+          :percentage="run.job.total ? Math.round((run.job.done / run.job.total) * 100) : 0"
+          :format="() => `${run?.job?.done} / ${run?.job?.total}`"
+        />
+      </div>
+      <el-alert v-if="run?.job?.message" type="warning" show-icon :closable="false" :title="run.job.message" />
       <el-alert v-if="!syncPlatform" type="warning" show-icon :closable="false"
         title="关着「同步到平台」只在本系统模拟，平台上不会有报备记录" />
     </div>
 
-    <div v-if="parsed" class="rc-card rb-card">
+    <div v-if="run?.sources" class="rc-card rb-card">
       <el-table :data="sources" row-key="rowNo" size="small" max-height="calc(100vh - 360px)">
         <el-table-column type="expand">
           <template #default="{ row }">
@@ -108,8 +132,8 @@
               <el-table-column prop="inputType" label="录入类型" width="90" />
               <el-table-column label="平台" width="110">
                 <template #default="{ row: d }">
-                  <el-tag v-if="d.state === 'running'" size="small" type="info">提交中…</el-tag>
-                  <el-tag v-else-if="d.platformResult || d.localResult" size="small"
+                  <el-tag v-if="d.state === 'running'" size="small" type="info" disable-transitions>提交中…</el-tag>
+                  <el-tag v-else-if="d.platformResult || d.localResult" size="small" disable-transitions
                     :type="d.platformResult ? platformVerdict(d.platformResult).type : d.state === 'fail' ? 'danger' : 'info'">
                     {{ d.platformResult ? platformVerdict(d.platformResult).label : d.state === 'fail' ? '失败' : '仅本地' }}
                   </el-tag>
@@ -128,52 +152,77 @@
         </el-table-column>
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
-            <el-tag size="small" :type="STATE_TAG[row.state as CaseSource['state']].type">
-              {{ STATE_TAG[row.state as CaseSource['state']].label }}
-            </el-tag>
+            <el-tag size="small" :type="stateTag(row).type" disable-transitions>{{ stateTag(row).label }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="caseId" label="订单号" width="140" />
         <el-table-column label="平台已提交" width="96">
           <template #default="{ row }">
-            {{ row.details.filter((d: CaseDetail) => d.platformResult.startsWith('已提交')).length }} / {{ row.details.length }}
+            {{ row.details.filter((d: RunDetail) => d.platformResult.startsWith('已提交')).length }} / {{ row.details.length }}
           </template>
         </el-table-column>
-        <el-table-column prop="createResult" label="建单派单" min-width="260" show-overflow-tooltip />
+        <el-table-column label="建单派单" min-width="260" show-overflow-tooltip>
+          <template #default="{ row }">{{ createText(row) }}</template>
+        </el-table-column>
       </el-table>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import { ElMessage, type UploadFile } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { Download, Upload } from '@element-plus/icons-vue'
-import { reportApi, type ReportCategory, type ReportScene } from '@/api/report'
 import {
-  DETAIL_SHEET, SUMMARY_SHEET, agentAssign, createOrderWithFallback, exportWorkbook, operatorToken,
-  parseWorkbook, platformVerdict, simulateReport,
-  type CaseDetail, type CaseSource, type ParsedWorkbook,
-} from '@/utils/reportCaseRunner'
+  createText, isActive, isCancellable, isRunnable, platformVerdict, reportRunApi,
+  type ReportRun, type RunDetail, type RunSource,
+} from '@/api/reportRun'
+import { useReportRuns } from '@/composables/useReportRuns'
+import { DETAIL_SHEET, SUMMARY_SHEET, exportWorkbook, parseWorkbook } from '@/utils/reportCaseSheet'
 
-const STATE_TAG: Record<CaseSource['state'], { label: string; type: 'info' | 'warning' | 'success' | 'danger' | 'primary' }> = {
+type Tag = { label: string; type: 'info' | 'warning' | 'success' | 'danger' | 'primary' }
+const STATE_TAG: Record<RunSource['state'], Tag> = {
   pending: { label: '待执行', type: 'info' },
   running: { label: '执行中', type: 'primary' },
+  part: { label: '没跑完', type: 'warning' },
   ok: { label: '完成', type: 'success' },
   fail: { label: '建单失败', type: 'danger' },
   skip: { label: '已有订单', type: 'warning' },
 }
+function stateTag(s: RunSource): Tag {
+  return s.cancelState === 'ok' ? { label: '已取消', type: 'info' } : STATE_TAG[s.state]
+}
 
-const parsed = ref<ParsedWorkbook | null>(null)
-const fileName = ref('')
-const sources = computed<CaseSource[]>(() => parsed.value?.sources ?? [])
-const rescueOrgId = ref(1057)
+const { runs, currentId, current: run, loaded, error, load, open, command } = useReportRuns('cases', onFinished)
+const sources = computed<RunSource[]>(() => run.value?.sources ?? [])
+const rescueOrgId = ref<number | undefined>(1057)
 const syncPlatform = ref(true)
-const running = ref(false)
-const stopped = ref(false)
-const progress = reactive({ done: 0, total: 0 })
+const uploading = ref(false)
+const downloading = ref(false)
 
-const pendingCount = computed(() => sources.value.filter((s) => s.state === 'pending').length)
+/** 正在看的这次在跑（或在取消测试单） */
+const busy = computed(() => isActive(run.value))
+const todo = computed(() => sources.value.filter(isRunnable).length)
+const createFailed = computed(() => sources.value.filter((s) => s.state === 'fail').length)
+const cancellable = computed(() => sources.value.filter(isCancellable).length)
+
+const jobText = computed(() => {
+  const job = run.value?.job
+  if (job?.state === 'stopping') return '正在停：手上这一步做完就停'
+  return job?.type === 'cancel' ? '正在取消测试单' : '正在跑'
+})
+
+function runLabel(r: ReportRun) {
+  const state = isActive(r) ? '正在跑，' : r.job ? '' : '还没开始，'
+  return `${r.createdAt.slice(5, 16)} ${r.fileName}（${state}已建 ${r.created} / ${r.total} 单）`
+}
+
+// 换一次来看：带出那次用的救援公司；还没跑过的沿用表单上填的
+watch(currentId, () => {
+  if (!run.value?.rescueOrgId) return
+  rescueOrgId.value = run.value.rescueOrgId
+  syncPlatform.value = run.value.syncPlatform
+})
 
 const stats = computed(() => {
   const all = sources.value
@@ -181,10 +230,12 @@ const stats = computed(() => {
   const verdicts = details.filter((d) => d.platformResult).map((d) => platformVerdict(d.platformResult).label)
   return {
     created: all.filter((s) => s.caseId).length,
+    cancelled: all.filter((s) => s.cancelState === 'ok').length,
     createFail: all.filter((s) => s.state === 'fail').length,
     details: details.length,
     submitted: verdicts.filter((v) => v === '已提交').length,
     soft: verdicts.filter((v) => v === '未落库' || v === '平台无此场景').length,
+    unclear: verdicts.filter((v) => v === '结果不明').length,
     // 平台给了结果的按平台归类；没走到平台（本地模拟就报错）的单独算失败，别和上面重复计
     fail: verdicts.filter((v) => v === '平台失败').length
       + details.filter((d) => d.state === 'fail' && !d.platformResult).length,
@@ -259,125 +310,107 @@ const ablation = computed(() => {
   }
 })
 
+function toBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+    reader.onerror = () => reject(reader.error ?? new Error('读不了这个文件'))
+    reader.readAsDataURL(file)
+  })
+}
+
 async function onFile(file: UploadFile) {
   if (!file.raw) return
+  uploading.value = true
   try {
-    parsed.value = await parseWorkbook(await file.raw.arrayBuffer())
-    fileName.value = file.name
-    progress.done = 0
-    progress.total = 0
-    const n = sources.value.length
-    if (!n) ElMessage.warning(`「${SUMMARY_SHEET}」里没有来源`)
-    else ElMessage.success(`读到 ${n} 个来源、${sources.value.reduce((a, s) => a + s.details.length, 0)} 条报备用例`)
-  } catch (e) {
-    parsed.value = null
-    fileName.value = ''
-    ElMessage.error('解析失败：' + (e instanceof Error ? e.message : String(e)))
-  }
-}
-
-/** 本地场景按「一级 / 二级 / 场景」名字定位——模拟报备跑的是本地场景，平台编号由后端按名字再去匹配 */
-async function loadSceneIndex(): Promise<Map<string, ReportScene>> {
-  const cfg = await reportApi.config()
-  const cats = new Map<number, ReportCategory>(cfg.categories.map((c) => [c.id, c]))
-  const index = new Map<string, ReportScene>()
-  for (const s of cfg.scenes) {
-    const l2 = cats.get(s.categoryId)
-    const l1 = l2?.parentId != null ? cats.get(l2.parentId) : undefined
-    index.set([l1?.name ?? '', l2?.name ?? '', s.name].join('\u0000'), s)
-  }
-  return index
-}
-
-async function runSource(src: CaseSource, token: string, scenes: Map<string, ReportScene>) {
-  src.state = 'running'
-  try {
-    const order = await createOrderWithFallback(src.orgId, src.orgName, token, () => stopped.value)
-    Object.assign(src, {
-      caseId: order.caseId, vehNo: order.vehNo, rescueType: order.rescueType, categoryName: order.categoryName,
-    })
-    const kind = `${order.city}·${order.rescueType === 0 ? '事故' : '故障'}${order.categoryName}`
-    try {
-      await agentAssign(order.caseId, rescueOrgId.value, token)
-      src.createResult = `已建单（${kind}），已派给 ${rescueOrgId.value}`
-    } catch (e) {
-      src.createResult = `已建单（${kind}），派单失败：${(e as Error).message}`
+    const parsed = await parseWorkbook(await file.raw.arrayBuffer())
+    if (!parsed.length) {
+      ElMessage.warning(`「${SUMMARY_SHEET}」里没有来源`)
+      return
     }
+    const body = { fileName: file.name, file: await toBase64(file.raw), sources: parsed }
+    const saved = await command(() => reportRunApi.upload(body))
+    if (!saved) return
+    currentId.value = saved.id
+    ElMessage.success(`读到 ${parsed.length} 个来源、${parsed.reduce((a, s) => a + s.details.length, 0)} 条报备用例`)
+    void load() // 上一张没跑过的表服务器不留了
   } catch (e) {
-    src.state = 'fail'
-    src.createResult = '建单失败：' + (e as Error).message
+    ElMessage.error('解析失败：' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function start(retryFailed: boolean) {
+  if (!run.value || !rescueOrgId.value) return
+  const id = run.value.id
+  const body = { rescueOrgId: rescueOrgId.value, syncPlatform: syncPlatform.value, retryFailed }
+  await command(() => reportRunApi.start(id, body))
+}
+
+async function stop() {
+  const id = currentId.value
+  await command(() => reportRunApi.stop(id))
+}
+
+async function cancelOrders() {
+  const id = currentId.value
+  const n = cancellable.value
+  try {
+    await ElMessageBox.confirm(
+      `在平台上把这 ${n} 张测试单取消掉，取消后不能恢复。已完成或空驶的、备注看不出是测试单的、本系统正在模拟的会跳过。`,
+      '取消测试单', { type: 'warning', confirmButtonText: `取消这 ${n} 单`, cancelButtonText: '先留着' },
+    )
+  } catch {
     return
   }
-
-  for (const d of src.details) {
-    if (stopped.value) break
-    const scene = scenes.get([d.first, d.second, d.scene].join('\u0000'))
-    if (!scene?.id) {
-      d.state = 'skip'
-      d.localResult = '跳过：本地没有这个场景'
-      continue
-    }
-    d.state = 'running'
-    try {
-      const rec = await simulateReport({
-        caseId: src.caseId, sceneId: scene.id, syncPlatform: syncPlatform.value, caseFromOrgId: src.orgId,
-        rescueType: src.rescueType, vehNo: src.vehNo, rescueCategoryName: src.categoryName,
-      })
-      d.localResult = `已模拟 #${rec.id}：${rec.systemReply ?? ''}`
-      d.platformResult = rec.platformResult ?? ''
-      d.state = !d.platformResult || d.platformResult.startsWith('已提交') ? 'ok' : 'fail'
-    } catch (e) {
-      d.state = 'fail'
-      d.localResult = '失败：' + (e as Error).message
-    }
-  }
-  src.state = 'ok'
+  await command(() => reportRunApi.cancelOrders(id))
 }
 
-async function run() {
-  const targets = sources.value.filter((s) => s.state === 'pending')
-  if (!targets.length) return
-  running.value = true
-  stopped.value = false
-  progress.done = 0
-  progress.total = targets.length
-  try {
-    const [token, scenes] = await Promise.all([operatorToken(), loadSceneIndex()])
-    for (const src of targets) {
-      if (stopped.value) break
-      await runSource(src, token, scenes)
-      progress.done++
-    }
-    // 停在半路的那个来源：订单建了就算完成（剩下的场景留空），没建成的放回待执行
-    for (const s of targets) if (s.state === 'running') s.state = s.caseId ? 'ok' : 'pending'
-    ElMessage.success(stopped.value ? '已停止，记得下载结果' : '执行完成，记得下载结果')
-  } catch (e) {
-    ElMessage.error('启动失败：' + (e instanceof Error ? e.message : String(e)))
-  } finally {
-    running.value = false
-  }
+function onFinished(r: ReportRun) {
+  const job = r.job!
+  if (job.message) ElMessage.warning(job.message)
+  else if (job.done < job.total) ElMessage.success('已停止，剩下的可以接着做')
+  else ElMessage.success(job.type === 'cancel' ? '这批测试单都处理完了' : '跑完了，可以下载结果')
 }
 
 async function download() {
-  if (!parsed.value) return
-  const blob = await exportWorkbook(parsed.value)
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = fileName.value.replace(/\.xlsx$/i, '') + '-结果.xlsx'
-  a.click()
-  URL.revokeObjectURL(a.href)
+  const r = run.value
+  if (!r?.sources) return
+  downloading.value = true
+  try {
+    const original = Uint8Array.from(atob(await reportRunApi.file(r.id)), (c) => c.charCodeAt(0))
+    const blob = await exportWorkbook(original.buffer, r.sources)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = (r.fileName ?? '').replace(/\.xlsx$/i, '') + '-结果.xlsx'
+    a.click()
+    URL.revokeObjectURL(a.href)
+  } catch (e) {
+    ElMessage.error('下载失败：' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    downloading.value = false
+  }
 }
 </script>
 
 <style scoped>
 .rb { display: flex; flex-direction: column; gap: 16px; height: 100%; overflow: auto; }
-.rb-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.rb-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .rb-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
-.rb-head-right { display: flex; align-items: center; gap: 8px; }
+.rb-head-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .rb-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 .rb-hint { font-size: 12px; color: var(--rc-text-dim, #888); line-height: 1.7; }
 .rb-form :deep(.el-form-item) { margin-bottom: 0; }
 .rb-file { margin-left: 8px; font-size: 12px; color: var(--rc-text-dim, #888); }
+.rb-history { width: 380px; min-width: 0; }
+.rb-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.rb-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.rb-error {
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px; font-size: 13px;
+  border-radius: var(--rc-radius-sm); color: var(--rc-danger); background: var(--rc-danger-soft);
+}
+.rb-job { margin-bottom: 4px; font-size: 12px; color: var(--rc-text-2); }
 .rb-stats { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
 .rb-stat--success { color: var(--el-color-success); }
 .rb-stat--warning { color: var(--el-color-warning); }

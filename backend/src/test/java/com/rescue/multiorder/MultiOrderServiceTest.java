@@ -124,7 +124,7 @@ class MultiOrderServiceTest {
     }
 
     private MultiOrderService service() {
-        return new MultiOrderService(store, orders, auth, batches, 1, 1);
+        return new MultiOrderService(store, new OrderSubmitter(orders, auth, 1, 1), batches);
     }
 
     private static List<Map<String, Object>> rows(String... plates) {
