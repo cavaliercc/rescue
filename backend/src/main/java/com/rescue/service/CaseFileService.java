@@ -93,7 +93,7 @@ public class CaseFileService {
 
         String esbToken = (token == null || token.isBlank()) ? externalAuthController.getCachedToken() : token;
         if (esbToken == null || esbToken.isBlank()) {
-            throw new IllegalStateException("获取外部认证 token 失败");
+            throw new IllegalStateException(externalAuthController.operatorLoginFailure());
         }
 
         // 必传照片按救援项目而定：调度技师时报的 realRescueCategory 已经把订单的项目覆盖成

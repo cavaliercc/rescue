@@ -54,14 +54,14 @@ token with the `workflow` scope (`gh auth refresh -h github.com -s workflow`).
 protection on a private repo needs GitHub Pro. Changes to `main` go through a PR, not a direct push.
 
 ### Environment
-- Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, dev secret, `https://sos.jsecode.com`); login JWTs last `JWT_EXPIRATION_MS` (default 30 days — it was 24 h and the 自然语言控制 page kept bouncing people back to `/welcome` with a 401)
+- Backend reads `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `EXTERNAL_RESCUE_BASE_URL` from env (defaults: `postgres`/`postgres`, a random key per start, `https://sos.jsecode.com`); login JWTs last `JWT_EXPIRATION_MS` (default 30 days — it was 24 h and the 自然语言控制 page kept bouncing people back to `/welcome` with a 401)
 - Optional HTTP proxy for external calls: `HTTP_PROXY_HOST` / `HTTP_PROXY_PORT` (configured in `RestTemplateConfig`; connect timeout 10 s, read timeout 30 s)
 - Frontend reads `VITE_API_BASE_URL` from `frontend/.env`; it is left **empty** on purpose, so `/api` stays same-origin (nginx reverse proxy in Docker, Vite `server.proxy` → `localhost:8080` in dev). `VITE_AMAP_KEY` / `VITE_AMAP_SECURITY_CODE` (JS API) and `VITE_AMAP_SERVICE_KEY` (REST, a different key type) live there too
 - AI助手 needs `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` (plus `AGENT_*` defaults) — passed through `docker-compose.yml` from the repo-root `.env`
 - Group-chat notifications (optional): `NOTIFY_WEBHOOK_URL` / `NOTIFY_WEBHOOK_SECRET` — Feishu / DingTalk / WeCom bot; the URL is a credential, never log it
-- Platform accounts (`EXTERNAL_RESCUE_LOGIN_NAME` / `_PASSWORD` for the operator, plus `_SUPPLIER_*`, `_CS_*` 客服, `_ADMIN_*`, `_COST_ACCOUNTS`, `_APP_TECHS` = other rescue companies' App technicians), `XPENG_USERID` / `_SEQNO` / `_FLOWINTIME` / `_TOKEN` (小鹏报案接口 head, see agent.md「小鹏多项目拆单」), `CLAIM_BASE_URL` (intranet claim API) and `AMAP_SERVICE_KEY` (backend route planning, same key as `VITE_AMAP_SERVICE_KEY`) are also env-driven — the full list is the `backend.environment` block of `docker-compose.yml` / `application.yml`
-- In Docker only variables listed in that `backend.environment` block reach the app. `JWT_EXPIRATION_MS`, `HTTP_PROXY_*`, `EXTERNAL_RESCUE_APP_*`
-  (except `_APP_TECHS`), `AGENT_MAX_ROUNDS` and a few others exist only in `application.yml`: setting them in `.env` does nothing
+- Platform accounts (`EXTERNAL_RESCUE_LOGIN_NAME` / `_PASSWORD` for the operator, plus `_SUPPLIER_*`, `_CS_*` 客服, `_ADMIN_*`, `_COST_ACCOUNTS`, `_APP_*` = the two App technicians 胡伟 / 陈123456, `_APP_TECHS` = other rescue companies' App technicians), `XPENG_USERID` / `_SEQNO` / `_FLOWINTIME` / `_TOKEN` (小鹏报案接口 head, see agent.md「小鹏多项目拆单」), `CLAIM_BASE_URL` (intranet claim API) and `AMAP_SERVICE_KEY` (backend route planning, same key as `VITE_AMAP_SERVICE_KEY`) are also env-driven — the full list is the `backend.environment` block of `docker-compose.yml` / `application.yml`
+- In Docker only variables listed in that `backend.environment` block reach the app. `JWT_EXPIRATION_MS`, `HTTP_PROXY_*`, `EXTERNAL_RESCUE_APP_VERSION`
+  (and the other App client details), `AGENT_MAX_ROUNDS` and a few others exist only in `application.yml`: setting them in `.env` does nothing
   until they are added to compose. `JWT_SECRET` has no compose default and must be set in `.env`
 - Uploaded / auto-generated photos live in `./photo` (mounted to `/app/photo` in Docker)
 - PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin` (README's `admin123` / table DDL are from the original template and are otherwise out of date)

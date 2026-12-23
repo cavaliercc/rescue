@@ -92,7 +92,7 @@ public class ReportController {
     @GetMapping("/customers")
     public ApiResponse<List<Map<String, Object>>> customers() {
         String token = externalAuthController.getCachedToken();
-        if (token == null || token.isBlank()) return ApiResponse.fail("获取外部认证 token 失败");
+        if (token == null || token.isBlank()) return ApiResponse.fail(externalAuthController.operatorLoginFailure());
         HttpHeaders headers = new HttpHeaders();
         headers.set("esb-token", token);
         try {
