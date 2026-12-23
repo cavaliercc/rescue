@@ -264,6 +264,53 @@ class OrderSimulationTest {
         assertTrue(String.join("", r.done()).contains("已把订单从「深圳星际（3497）」收回"), r.done().toString());
     }
 
+    private static OrderSimulation.Params fromPage(Map<String, Object> options) {
+        return new OrderSimulation.Params(CASE, "hu", null, 60, 30, 5, true, true, 20, null, 0, SimOptions.of(options));
+    }
+
+    @Test
+    void thePageOnlyTakesAnOrderBackFromAnotherCompanyWhenToldTo() {
+        sim.setClosing(mock(OrderClosing.class));
+        order(20, "1", true);
+        rescueTask(null, null);
+        Map<String, Object> o = new HashMap<>(orders.queryOrder(CASE).getData());
+        o.put("caseToOrgId", 1030);
+        o.put("caseToOrgName", "三盟");
+        when(orders.queryOrder(CASE)).thenReturn(ApiResponse.ok(o));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> sim.plan(fromPage(Map.of())));
+        assertTrue(e.getMessage().contains("在「三盟（1030）」手里") && e.getMessage().contains("别家已签收的单"), e.getMessage());
+        assertTrue(sim.plan(fromPage(Map.of("takeBack", true))).retractFirst());
+
+        // 只是平台自动派过去、还没签收的：直接改派，不用开开关
+        o.put("caseStatus", 10);
+        assertFalse(sim.plan(fromPage(Map.of())).retractFirst());
+    }
+
+    @Test
+    void pageOptionsGoIntoTheDispatchAndTheTask() {
+        order(0, "3", true);
+        when(orders.queryRescueTaskListByCaseId(CASE)).thenReturn(ApiResponse.ok(List.of()))
+                .thenReturn(ApiResponse.ok(List.of(Map.of("rescueTaskId", "W9", "dispatchJisId", "101"))));
+        Map<String, Object> report = Map.of("reportEnabled", true, "reportCategoryId", 1101, "reportSubType", 2, "reportMile", 12.5,
+                "reportTrigger", "arrived", "reportSyncPlatform", true);
+        sim.run(fromPage(Map.of("dispatchCategory", 7, "vehId", "88", "companyName", "测试救援", "report", report)));
+
+        ArgumentCaptor<DispatchTechnicianRequest> d = ArgumentCaptor.forClass(DispatchTechnicianRequest.class);
+        verify(cases).dispatchTechnician(eq(CASE), d.capture(), eq("operator-token"));
+        assertEquals("7", d.getValue().getRealRescueCategory(), "页面显式选了别的项目才覆盖");
+        assertEquals("88", String.valueOf(d.getValue().getRescueVehId()));
+        ArgumentCaptor<TaskStartRequest> req = ArgumentCaptor.forClass(TaskStartRequest.class);
+        verify(tasks).start(req.capture(), anyList());
+        assertEquals("测试救援", req.getValue().getCompanyName());
+        assertTrue(req.getValue().getReportEnabled());
+        assertEquals(1101L, req.getValue().getReportCategoryId());
+        assertEquals(2, req.getValue().getReportSubType());
+        assertEquals(12.5, req.getValue().getReportMile());
+        assertEquals("arrived", req.getValue().getReportTrigger());
+        assertTrue(req.getValue().getReportSyncPlatform());
+    }
+
     @Test
     void previewDoesNotLogInAgainOnceTheTechnicianIsKnown() {
         order(0, "3", true);

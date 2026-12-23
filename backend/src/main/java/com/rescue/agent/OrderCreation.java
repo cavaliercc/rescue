@@ -377,14 +377,14 @@ public class OrderCreation {
         return r != null && r.getCode() == 200;
     }
 
-    private static boolean looksLikeTokenProblem(String msg) {
+    public static boolean looksLikeTokenProblem(String msg) {
         if (msg == null) return false;
         String m = msg.toLowerCase();
         return m.contains("token") || msg.contains("登录") || msg.contains("令牌") || m.contains("401");
     }
 
     /** 与前端 extractCaseId 一致：addOrderForDidi 的订单号在返回顶层，字段名兼容几种写法 */
-    static String caseIdOf(Object data) {
+    public static String caseIdOf(Object data) {
         if (data == null) return "";
         if (data instanceof String || data instanceof Number) return String.valueOf(data);
         if (data instanceof Map<?, ?> m) {

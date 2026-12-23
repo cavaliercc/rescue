@@ -37,6 +37,7 @@
 import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { agentApi, AgentAuthError, type BatchStatus } from '@/api/agent'
+import { countText as countsOf, FLOW, ITEM_BADGE, ITEM_LABEL } from '@/constants/batch'
 
 /**
  * AI助手里「确认执行」启动的批量模拟：每 5 s 拉一次批次进度，结束（finished / stopped）或连续失败 3 次就停；
@@ -46,22 +47,9 @@ const props = defineProps<{ batchId: string }>()
 const emit = defineEmits<{ authLost: [] }>()
 
 const POLL_MS = 5000
-const FLOW = [
-  { key: 'signed', label: '签收' },
-  { key: 'arrived', label: '到达' },
-  { key: 'started', label: '开始' },
-  { key: 'completed', label: '完成' },
-] as const
 const STATE_LABEL: Record<string, string> = { running: '批量进行中', stopping: '停止中', stopped: '已停止', finished: '已结束' }
 const STATE_BADGE: Record<string, string> = {
   running: 'rc-badge--running', stopping: 'rc-badge--paused', stopped: 'rc-badge--idle', finished: 'rc-badge--running',
-}
-const ITEM_LABEL: Record<string, string> = {
-  waiting: '排队中', starting: '启动中', running: '模拟中', done: '已跑完', failed: '失败', skipped: '已跳过',
-}
-const ITEM_BADGE: Record<string, string> = {
-  waiting: 'rc-badge--idle', starting: 'rc-badge--paused', running: 'rc-badge--running',
-  done: 'rc-badge--running', failed: 'rc-badge--danger', skipped: 'rc-badge--idle',
 }
 
 const status = ref<BatchStatus | null>(null)
@@ -69,14 +57,7 @@ const error = ref('')
 const stopping = ref(false)
 const state = computed(() => status.value?.state || '')
 const ended = computed(() => state.value === 'finished' || state.value === 'stopped')
-const countText = computed(() => {
-  const c = status.value?.counts || {}
-  const parts = [
-    c.done ? `跑完 ${c.done}` : '', c.running ? `模拟中 ${c.running}` : '', c.starting ? `启动中 ${c.starting}` : '',
-    c.waiting ? `排队 ${c.waiting}` : '', c.failed ? `失败 ${c.failed}` : '', c.skipped ? `跳过 ${c.skipped}` : '',
-  ].filter(Boolean)
-  return `${status.value?.items.length ?? 0} 单：${parts.join('，')}`
-})
+const countText = computed(() => `${status.value?.items.length ?? 0} 单：${countsOf(status.value?.counts || {})}`)
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let failures = 0

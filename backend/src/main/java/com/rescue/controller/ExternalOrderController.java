@@ -7,14 +7,17 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import org.springframework.web.util.UriUtils;
 
+import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -139,6 +142,12 @@ public class ExternalOrderController {
         return ApiResponse.ok(info);
     }
 
+    /**
+     * 建单没收到平台的结果（超时 / 连接断了 / 5xx）：单<b>可能已经建成</b>，和平台明确拒绝不是一回事。
+     * 平台订单删不掉，重发前要先按车牌查一下（见 {@code MultiOrderService}）。
+     */
+    public static final int NO_ANSWER = 504;
+
     @SuppressWarnings("unchecked")
     @PostMapping("/order/create")
     public ApiResponse<Object> createOrder(
@@ -154,7 +163,7 @@ public class ExternalOrderController {
             ResponseEntity<Map> resp = restTemplate.exchange(
                 url, HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
             Map<String, Object> respBody = resp.getBody();
-            if (respBody == null) return ApiResponse.fail("外部接口无响应");
+            if (respBody == null) return ApiResponse.fail(NO_ANSWER, "外部接口无响应");
             Object retCode = respBody.get("retCode");
             if (!isRetCodeSuccess(retCode)) {
                 log.warn("Create order rejected: retCode={} retMsg={} org={} category={} county={} vehNo={}",
@@ -171,10 +180,16 @@ public class ExternalOrderController {
             String msg = cause instanceof SocketTimeoutException
                     ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
                     : "外部服务不可达: " + e.getMessage();
-            return ApiResponse.fail(msg);
+            // 压根没连上的，平台肯定没收到
+            boolean neverSent = cause instanceof ConnectException || cause instanceof UnknownHostException;
+            return neverSent ? ApiResponse.fail(msg) : ApiResponse.fail(NO_ANSWER, msg);
+        } catch (HttpClientErrorException e) {
+            // 4xx：平台没受理（令牌过期等）
+            log.error("Create order refused: {}", e.getMessage());
+            return ApiResponse.fail("创建失败: " + e.getMessage());
         } catch (Exception e) {
             log.error("Create order failed: {}", e.getMessage());
-            return ApiResponse.fail("创建失败: " + e.getMessage());
+            return ApiResponse.fail(NO_ANSWER, "创建失败: " + e.getMessage());
         }
     }
 

@@ -39,13 +39,16 @@ Auth 一列是服务端实际的校验：除标 No 的三个，都要带本系�
 | GET/POST | `/api/external/claim/ping` `/allot-order` | **JWT** | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
 | POST/GET | `/api/external/order/query` `/order/by-key` `/order/sample-image` `/rms/task-list/{caseId}` `/oms/acct/list` `/caseFile/autoUpload` `/caseFile/uploadImage` | **JWT** | 其余订单/任务/照片代理（`ExternalOrderController`，经 `ExternalCaller` 自动补坐席 token） |
 | GET/POST | `/api/external/pre-dispatch/accounts` `/info/{caseId}` `/vehicles` `/arrive-options` `/submit` | **JWT** | 多任务预派单（见「多任务预派单」） |
+| GET / PUT | `/api/multi-order/{page}` | **JWT** | 多订单发起（`page=order`）/ 多任务预派单（`predispatch`）的待发列表 + 后台进度（`?since=rev`）；存列表带 `rev`，回 `conflict=true` 表示别处改过、没存 |
+| POST | `/api/multi-order/{page}/send` `/{page}/stop` `/{page}/simulate` | **JWT** | 后台发单、停止发单、批量模拟（见 orders.md「多订单发起」） |
+| GET | `/api/multi-order/techs` | **JWT** | 能选来跑批量模拟的技师 |
 | GET/POST | `/api/external/vehicle/**` | **JWT** | 供应商车辆管理代理（见「供应商车辆管理」） |
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | **JWT** | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |
 | POST | `/api/agent/chat` | **JWT** | 自然语言控制：一轮对话（见「自然语言控制」） |
 | POST | `/api/agent/chat/stream` | **JWT** | 同上，SSE 推送进度（阶段 / 工具开始 / 工具结束），最后一条是整轮回复 |
 | GET | `/api/agent/config` | **JWT** | 大模型是否已配置 + 工具清单 |
-| GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟跑完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
+| GET | `/api/agent/notices` | **JWT** | 后台结算 / 批量模拟 / 多订单发完的提醒（`?after=` 毫秒；页面每 30 s 拉，见 agent.md「后台提醒」） |
 | GET / POST | `/api/agent/actions` `/actions/{id}/confirm` `/actions/{id}/cancel` | **JWT** | 待确认操作（`Proposal`）列表、确认执行、取消 |
 | POST | `/api/agent/notify/test` | **JWT** | 往群机器人发一条测试通知，没配置 / 对方拒收回原因 |
 | GET / POST / DELETE | `/api/agent/conversations` `/conversations/{id}` | **JWT** | 历史对话（按登录账号）；保存带 `rev`，回 `conflict=true` 表示别处改过、没存 |

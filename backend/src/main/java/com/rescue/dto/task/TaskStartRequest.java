@@ -3,6 +3,7 @@ package com.rescue.dto.task;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 @Data
 public class TaskStartRequest {
@@ -58,6 +59,20 @@ public class TaskStartRequest {
     private Integer reportSubType;
     private Double reportMile;
     private Boolean reportSyncPlatform;
+
+    /** 从请求体里读模拟报备的参数（键名和字段名一致）；单任务启动和多订单发起页的批量模拟共用 */
+    public void readReport(Map<String, Object> body) {
+        reportEnabled = Boolean.TRUE.equals(body.get("reportEnabled"));
+        reportSceneId = body.get("reportSceneId") instanceof Number n ? n.longValue() : null;
+        reportCategoryId = body.get("reportCategoryId") instanceof Number n ? n.longValue() : null;
+        reportRandom = Boolean.TRUE.equals(body.get("reportRandom"));
+        reportTrigger = (String) body.get("reportTrigger");
+        reportRemark = (String) body.get("reportRemark");
+        reportInputValue = (String) body.get("reportInputValue");
+        reportSubType = body.get("reportSubType") instanceof Number n ? n.intValue() : null;
+        reportMile = body.get("reportMile") instanceof Number n ? n.doubleValue() : null;
+        reportSyncPlatform = Boolean.TRUE.equals(body.get("reportSyncPlatform"));
+    }
 
     @Data
     public static class CoordPoint {
