@@ -22,9 +22,10 @@ function held<T>() {
   return { promise, answer, fail }
 }
 const later = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms) }
+const callbacks = () => ({ sent: vi.fn(), accepted: vi.fn(), simulated: vi.fn() })
 
 async function openPage(first: OrderListView = view(1, { rows: [row('a'), row('b')] })) {
-  const on = { sent: vi.fn(), simulated: vi.fn() }
+  const on = callbacks()
   api.view.mockResolvedValueOnce(first)
   const page = withSetup(() => useMultiOrderList('order', on))
   await flushPromises()
@@ -107,7 +108,7 @@ describe('存', () => {
 
   it('还没加载成功时不存，免得拿空列表盖掉服务器上的', async () => {
     api.view.mockRejectedValue(new Error('连不上'))
-    const { result: list } = withSetup(() => useMultiOrderList('order', { sent: vi.fn(), simulated: vi.fn() }))
+    const { result: list } = withSetup(() => useMultiOrderList('order', callbacks()))
     await flushPromises()
     list.touch()
     await later(10_000)
