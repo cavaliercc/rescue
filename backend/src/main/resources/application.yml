@@ -28,7 +28,8 @@ mybatis-plus:
 
 app:
   jwt:
-    secret: ${JWT_SECRET:rescue-secret-key-change-in-production-min-256-bits-long}
+    # 签登录令牌的密钥，至少 32 个字符，值放 .env；不填就每次启动临时生成（重启后要重新登录）
+    secret: ${JWT_SECRET:}
     # 登录有效期（毫秒），默认 30 天
     expiration: ${JWT_EXPIRATION_MS:2592000000}
 
@@ -38,7 +39,7 @@ external:
   xpeng:
     org-id: ${XPENG_ORG_ID:4098}
     path: ${XPENG_PATH:/api/order/appApi/insurer/xiaopeng}
-    userid: ${XPENG_USERID:xp-didi}
+    userid: ${XPENG_USERID:}
     seqno: ${XPENG_SEQNO:}
     flowintime: ${XPENG_FLOWINTIME:}
     token: ${XPENG_TOKEN:}
@@ -47,9 +48,10 @@ external:
     base-url: ${CLAIM_BASE_URL:http://10.9.131.107:9096}
   rescue:
     base-url: ${EXTERNAL_RESCUE_BASE_URL:https://sos.jsecode.com}
+    # 下面各账号的密码、设备标识都不写默认值，一律放 .env（NoBuiltInCredentialsTest 会查）
     auth:
       login-name: ${EXTERNAL_RESCUE_LOGIN_NAME:admin@1000}
-      password: ${EXTERNAL_RESCUE_PASSWORD:M456@321}
+      password: ${EXTERNAL_RESCUE_PASSWORD:}
       verify-code: ${EXTERNAL_RESCUE_VERIFY_CODE:1234}
     # 救援公司（供应商）后台账号，用来提交问题报备（平台只认订单当前救援公司的账号），值放 .env
     supplier-auth:
@@ -67,21 +69,21 @@ external:
     supplier-accounts: ${EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS:}
     # 核算链（settle_order）上供应商核算员 / 客户核算员的账号：账号:密码;账号:密码 —— 机构和角色登录后自动识别
     cost-accounts: ${EXTERNAL_RESCUE_COST_ACCOUNTS:}
+    # 两位 App 技师（胡伟 / 陈123456）：账号、密码（明文，或抄来的 SM2 密文）、appUUID、deviceToken 四样都要，缺了登录不了
     app-login:
-      login-name: ${EXTERNAL_RESCUE_APP_LOGIN_NAME:18912979138}
-      password: ${EXTERNAL_RESCUE_APP_PASSWORD:db6b77055bdb9f2c2cdcb93e324d1b1ac05432fa13d51ffc3e63f1481ff6572eb792fbd0c782706c803c61c2dbecb5ab95df1d7e68fb78a46c827b0cda5564c2a6f19d7df931deddd718e45783cf2acf42a47894d035a280b6915bca524fd4c3abaf8c100679c3ec}
-      # 第二位技师（陈123456）凭证；password 同为已 SM2 加密密文，直接透传。
-      login-name-2: ${EXTERNAL_RESCUE_APP_LOGIN_NAME_2:28115477107}
-      password-2: ${EXTERNAL_RESCUE_APP_PASSWORD_2:40ee95a86a0afd0045e5523836a7b661f7d9dbaea9756fa99db7959024538fe5d90ff6de1102c0beac390264f4c48c4bc5612df88013ac31828fd58e808262173bd016afd90a94d5a6c94b7ea1d91324e6124db124e6507f6064eb97fb0c7d484b727eb96da9dd62}
+      login-name: ${EXTERNAL_RESCUE_APP_LOGIN_NAME:}
+      password: ${EXTERNAL_RESCUE_APP_PASSWORD:}
+      login-name-2: ${EXTERNAL_RESCUE_APP_LOGIN_NAME_2:}
+      password-2: ${EXTERNAL_RESCUE_APP_PASSWORD_2:}
       app-name: ${EXTERNAL_RESCUE_APP_NAME:didisosAndroidApp}
-      app-uuid: ${EXTERNAL_RESCUE_APP_UUID:f0e9459e-1b92-4a5c-acfa-b6c1c8370b79}
+      app-uuid: ${EXTERNAL_RESCUE_APP_UUID:}
       # 平台按 appUUID/deviceToken 维护 App 会话：两位技师共用一套时，
       # 后登录的会把先登录的挤下线（技师接口报 -999 无效的token凭证），故第二位用独立设备标识。
-      app-uuid-2: ${EXTERNAL_RESCUE_APP_UUID_2:8fa275f9-29cb-4143-af40-9fbd791463a4}
-      device-token-2: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN_2:20529ec2-9b9b-4090-9df6-d83d95fa8893}
+      app-uuid-2: ${EXTERNAL_RESCUE_APP_UUID_2:}
+      device-token-2: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN_2:}
       app-version: ${EXTERNAL_RESCUE_APP_VERSION:3.9.11}
       client-name: ${EXTERNAL_RESCUE_APP_CLIENT_NAME:HONOR(KOZ-AL00)}
-      device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:601354ac-75fa-4ce5-b936-9e383897da71}
+      device-token: ${EXTERNAL_RESCUE_APP_DEVICE_TOKEN:}
       os-version: ${EXTERNAL_RESCUE_APP_OS_VERSION:10}
       # 其他 App 技师（别的救援公司的）：账号,appUUID,deviceToken[,密码明文];… 密码不填用坐席默认密码，登录时现取公钥加密。
       # 每位技师要有自己固定的 appUUID / deviceToken（共用会互相挤下线）。值放 .env

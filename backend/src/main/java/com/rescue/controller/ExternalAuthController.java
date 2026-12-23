@@ -47,7 +47,7 @@ public class ExternalAuthController {
     @Value("${external.rescue.auth.login-name:admin@1000}")
     private String defaultLoginName;
 
-    @Value("${external.rescue.auth.password:M456@321}")
+    @Value("${external.rescue.auth.password:}")
     private String defaultPassword;
 
     @Value("${external.rescue.auth.verify-code:1234}")
@@ -94,7 +94,7 @@ public class ExternalAuthController {
     @Value("${external.rescue.auth.token-ttl-minutes:60}")
     private long tokenTtlMinutes;
 
-    // 救援技师 App 登录参数（/api/auth/v2/appLogin）；password 为已 SM2 加密的密文，直接透传无需再加密。
+    // 救援技师 App 登录参数（/api/auth/v2/appLogin），值放 .env；password 填明文，或从 App 登录请求里抄来的 SM2 密文（原样发）
     @Value("${external.rescue.app-login.login-name:}")
     private String appLoginName;
     @Value("${external.rescue.app-login.password:}")
@@ -134,6 +134,8 @@ public class ExternalAuthController {
 
     /** 按 loginName 缓存登录结果，命中且未过期时直接返回，避免每次走 3 步登录（慢且易因大响应体截断）。 */
     private final Map<String, CachedLogin> tokenCache = new ConcurrentHashMap<>();
+    /** 账号 → 最近一次登录失败的原因，登录成功就清掉 */
+    private final Map<String, String> loginProblems = new ConcurrentHashMap<>();
 
     /** 单个账号的缓存项：登录结果（token + user）及写入时刻。 */
     private static final class CachedLogin {
@@ -211,6 +213,12 @@ public class ExternalAuthController {
         String manual = manualTokens.get(ManualTokenService.OPERATOR);
         if (manual != null) return manual;
         return cachedToken(defaultLoginName, defaultPassword, forceRefresh);
+    }
+
+    /** 坐席令牌拿不到时给人看的话：带上登录失败的原因（没配密码 / 密码不对 / 连不上平台） */
+    public String operatorLoginFailure() {
+        return "平台坐席账号登录失败：" + loginProblems.getOrDefault(defaultLoginName, "平台没有回令牌")
+                + "。也可以在顶栏「令牌」里手动填写 esb-token";
     }
 
     /** 默认运营坐席账号名（通常为 admin@1000） */
@@ -481,7 +489,12 @@ public class ExternalAuthController {
             }
         }
         ApiResponse<Map<String, Object>> resp = doLogin(loginName, password);
-        return resp == null || resp.getData() == null || resp.getData().get("token") == null ? null : resp.getData();
+        if (resp.getData() == null) {
+            loginProblems.put(loginName, resp.getMsg());
+            return null;
+        }
+        loginProblems.remove(loginName);
+        return resp.getData();
     }
 
     private String cachedToken(String loginName, String password, boolean forceRefresh) {
@@ -491,7 +504,7 @@ public class ExternalAuthController {
 
     /**
      * 救援技师 App 登录（{@code POST /api/auth/v2/appLogin}），返回技师 token。
-     * 与运营端登录不同：单次 POST，password 已是 SM2 密文，后端不再加密、不缓存。
+     * 与运营端登录不同：单次 POST，不缓存；密码是明文的现取公钥加密，已经是密文的原样发。
      * {@code tech} 选择技师：{@code hu}=胡伟（默认），{@code chen}=陈123456，或 {@code app-login.techs} 里配的账号（如 dd@1035）。
      */
     @PostMapping("/app-login")
@@ -511,15 +524,19 @@ public class ExternalAuthController {
      * 维护 App 会话，共用会让后登录的把先登录的挤下线。
      */
     record TechAccount(String loginName, String password, String appUuid, String deviceToken, boolean plainPassword) {
+        /** SM2 密文是一长串十六进制（1 个字符的密码也有 194 位） */
         TechAccount(String loginName, String password, String appUuid, String deviceToken) {
-            this(loginName, password, appUuid, deviceToken, false);
+            this(loginName, password, appUuid, deviceToken, !password.matches("[0-9a-fA-F]{194,}"));
+        }
+
+        boolean complete() {
+            return !loginName.isBlank() && !password.isBlank() && !appUuid.isBlank() && !deviceToken.isBlank();
         }
     }
 
     private TechAccount techAccount(String tech) {
         if ("chen".equalsIgnoreCase(tech)) {
-            return new TechAccount(appLoginName2, appPassword2,
-                    blankTo(appUuid2, appUuid), blankTo(appDeviceToken2, appDeviceToken));
+            return new TechAccount(appLoginName2, appPassword2, appUuid2, appDeviceToken2);
         }
         if (tech != null && !"hu".equalsIgnoreCase(tech)) {
             TechAccount extra = parseAppTechs(extraAppTechs, defaultPassword).get(tech.trim().toLowerCase());
@@ -550,13 +567,12 @@ public class ExternalAuthController {
         return out;
     }
 
-    private static String blankTo(String value, String fallback) {
-        return (value == null || value.isBlank()) ? fallback : value;
-    }
-
-    /** 用指定技师凭证执行 App 登录。password 须为已 SM2 加密的密文。 */
+    /** 用指定技师凭证执行 App 登录 */
     @SuppressWarnings("unchecked")
     private ApiResponse<Map<String, Object>> doAppLogin(TechAccount account) {
+        if (!account.complete()) {
+            return ApiResponse.fail("技师登录失败: 这位 App 技师的账号没配全（账号、密码、appUUID、deviceToken），在 .env 里填好 EXTERNAL_RESCUE_APP_* 再重启后端");
+        }
         try {
             String password = account.password();
             if (account.plainPassword()) {
@@ -609,6 +625,11 @@ public class ExternalAuthController {
     /** 执行外部 3 步登录，成功后写入缓存。 */
     @SuppressWarnings("unchecked")
     private ApiResponse<Map<String, Object>> doLogin(String loginName, String password) {
+        // 没密码就别去试：平台可能会记失败次数、锁账号
+        if (password == null || password.isBlank()) {
+            log.warn("平台账号 {} 没有配密码，不登录", loginName);
+            return ApiResponse.fail("没有配平台账号 " + loginName + " 的密码，在 .env 里填好（见 .env.example）再重启后端");
+        }
         try {
             // 1) 取验证码 requestId
             Map<String, Object> codeResp = getForMap(baseUrl + "/api/auth/fetchVerifyCode");

@@ -30,7 +30,7 @@ public class ExternalCaller {
     public <T> ApiResponse<T> call(String failLabel, Attempt<T> attempt) {
         String token = externalAuthController.getCachedToken();
         if (token == null || token.isBlank()) {
-            return ApiResponse.fail("获取外部认证 token 失败，请检查外部认证配置；自动登录不可用时可在顶栏「令牌」里手动填写 esb-token");
+            return ApiResponse.fail(externalAuthController.operatorLoginFailure());
         }
         return run(failLabel, token, Role.OPERATOR, attempt);
     }
@@ -76,7 +76,7 @@ public class ExternalCaller {
                 case ADMIN -> externalAuthController.getAdminToken(true);
             };
             if (fresh == null || fresh.isBlank()) {
-                return ApiResponse.fail("刷新外部认证 token 失败");
+                return ApiResponse.fail(role == Role.OPERATOR ? externalAuthController.operatorLoginFailure() : "刷新外部认证 token 失败");
             }
             try {
                 return attempt.run(fresh);
