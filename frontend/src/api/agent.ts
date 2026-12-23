@@ -72,6 +72,16 @@ export interface BatchItem {
   completed?: boolean
   photoMessage?: string
   stopAfter?: string | null
+  /** 技师流程某一步被平台拒绝的原因 */
+  flowError?: string
+  /** 模拟报备（多订单发起页的批量才有） */
+  reportEnabled?: boolean
+  reportMessage?: string
+  reportDone?: boolean
+  reportReply?: string
+  reportPlatformResult?: string
+  reportCustomerNotified?: boolean
+  reportCsIntervene?: boolean
 }
 
 export interface BatchStatus {

@@ -10,9 +10,9 @@
 
 `supplierDispatch` carries **`realRescueCategory`（实际救援项目）and the platform overwrites the case's
 救援项目 with it**, so it must always be the case's own `rescueCategory` read back from the order
-(`MultiOrderView.dispatchCategoryOf` falls back to the queried `detail`, `TaskView.resolveRescueCategory` uses
-`orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select is
-the deliberate override: 保持订单原项目 (`sim.dispatchCategory === ''`, the default) keeps each row's own
+(`OrderSimulation` reads it off the queried order, `TaskView.resolveRescueCategory` uses
+`orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select
+(`SimOptions.dispatchCategory`) is the deliberate override: 保持订单原项目 (the default) keeps each order's own
 project, picking a category means intentionally rewriting it on the platform. Both used to send a fixed value — the batch page sent
 the page-level 生成条件, `TaskView` a hard-coded `'1'` — which silently turned 搭电/换胎 cases into 拖车 on dispatch.
 `agentAssign` only sends caseId + rescueOrgId and never touches the project.
@@ -76,7 +76,7 @@ F12 复制的 `esb-token`。两个槽位：`operator`（坐席，`getCachedToken
 令牌存在 `app_setting` 表（`ManualTokenService` 启动时 `CREATE TABLE IF NOT EXISTS`，老库不用手工迁移），重启不丢；
 后端会清洗粘贴值（去引号 / `esb-token:` 前缀 / `Bearer `），状态接口只回首尾几位。前端保存 / 清除后会同步
 `localStorage.esb_token` 并发 `esb-token-changed` 事件（`stores/externalToken.ts` 的 `onEsbTokenChanged`）：
-单任务模拟 / H5 / 订单发起 / 多订单页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
+单任务模拟 / H5 / 订单发起页各自缓存了一份令牌放进 `X-Esb-Token`，头令牌比后端手动令牌优先，所以它们要跟着换。
 ⚠️ 手动令牌只解决「登录拿不到令牌」：2026-11-20 前后这台服务器上的后端连 `sos.jsecode.com:443` 都 connect timeout，
 网络不通时令牌填了也没用，`verify` 会直说「连不上平台」。2026-11-29 实测已恢复（自动登录 + 查单正常）。
 
@@ -107,7 +107,7 @@ have their own codes, but none could be observed — no order sat in one of thos
 (完成 is `36`), so treat the remaining numbers as unknown and read the real value off an in-flight order
 rather than trusting a remembered one.
 
-What the code actually branches on: `TaskView.vue` and `MultiOrderView.vue` treat `< 10` as "needs
+What the code actually branches on: `TaskView.vue` and `OrderSimulation` treat `< 10` as "needs
 agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
 sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
 status *shown* to the user comes from `caseStatusName`, not from a local lookup table.

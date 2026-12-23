@@ -1494,7 +1494,7 @@ public class RescueAgentTools {
     }
 
     /** 平台订单列表有时是数组，有时包在 list/records/rows 里（与 OrderQueryView 的兼容逻辑一致） */
-    static List<Object> rowsOf(Object data) {
+    public static List<Object> rowsOf(Object data) {
         if (data instanceof List<?> l) return new ArrayList<>(l);
         if (data instanceof Map<?, ?> m) {
             for (String k : List.of("list", "records", "rows", "data")) {

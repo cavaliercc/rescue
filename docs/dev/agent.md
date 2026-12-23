@@ -55,7 +55,7 @@
   流式对话在 `agent-sse` 线程里执行写操作，要用 `DelegatingSecurityContextRunnable` 带上登录用户：2026-12-22 前没带，`currentUser()` 是空，
   免确认下的批量模拟 / 后台结算发起人记成空，「跑完提醒」一直没弹过（线上 10 条「后台跑完」记录全是这样；旧记录不补）。
   预检拒绝的照样拒（技师被占、订单已结束…）。2026-11-30 用真实模型 + 假单号任务验证：开着「暂停任务」直接暂停，关着照常出确认卡。
-- **`simulate_order`**（`OrderSimulation`）= 多订单发起 `simulateRow` 的服务端版（单技师）。`plan()` 只读预检：
+- **`simulate_order`**（`OrderSimulation`，单技师）。`plan()` 只读预检：
   只收 **caseStatus ≤ 22** 的单（25 救援中 / 36 / 38 空驶 / 40 一律拒，自动流程从 jisSign 开始，>22 必然失败）、
   要有救援坐标、该单和该技师都不能已有活跃任务（`TaskService.activeTaskIds`）；**已调度的单只能用派单技师**
   （指定别人就拒）；未调度的单用指定技师，没指定挑第一位空闲的（先 hu / chen，再 1057 别的技师）。
@@ -104,7 +104,7 @@
   没有单号没法预检，所以建单前只查公司名、技师名、有没有批量在跑。**后一步失败不抛异常**（订单已建、删不掉）：操作记录仍是 done，
   `followed=false`，原因写在 `done` 里。结果顶层带 `taskId` / `batchId`，页面照常挂进度卡。建单的 `done` 原样保留（`cancel_orders` 靠「订单号 xxx」找单）。
   报备、结算、车速、H5 这些 `then` 里没有，要用就还是分两步。
-- **`create_orders`**（`OrderCreation`）= 多订单发起 `buildRow` + `bodyOf` + `submitAll` 的服务端版。`plan()` 不碰平台：
+- **`create_orders`**（`OrderCreation`）= 多订单发起 `buildRow` + `bodyOf` 的服务端版。`plan()` 不碰平台：
   `AmapService.district` 按名字找地市（省级只认直辖市，说「江苏」会让用户说到地市）→ 中心 `spreadKm`（默认 10）内
   `randomPoint` 撒点 + `regeoDetail` 拿地址 / adcode（最多 4 次）→ 拖吊类（`OrderMock.CATEGORIES_NEED_DEST`，与
   `constants/rescue.ts` 一致）按 `mileageKm` ±10% 走 `pickDestination` → 随机车牌（前缀按撒点的省 / 市推）/ 车主 / 电话。
@@ -329,7 +329,7 @@
 - **签收失败立刻停**：`simulate_order` 启动后若自动流程的签收没成（典型是平台回「技师已经有执行中的任务」——技师在平台上还挂着别的单，
   本系统查不到），马上停掉任务并把平台原话报给用户，不再空跑 GPS。`TaskService` 记下每个 jis* 最近一次的失败原因（`flowError`，只在内存），
   任务状态和进度卡都会显示。
-- **`simulate_orders`**（`BatchSimulation`，2~10 单）= 多订单发起「轮转 + 分波次」的服务端版，但**按技师各自排队**而不是整波等：
+- **`simulate_orders`**（`BatchSimulation`，2~10 单）：**按技师各自排队**（多订单发起页的批量模拟也走它，入口 `startFromPage`，差别见 orders.md「批量模拟」）：
   每位技师一条队列、一个后台线程（等 `activeTaskIds(null, jisId)` 空 → `OrderSimulation.run` → 轮询到任务 completed/stopped → 下一单），
   各位技师并行，谁先跑完谁先接。**不点名技师**时用 `sim.candidates()` 全部（hu / chen + 1057 绑了车的技师，其他人走 KEFU 客服代点），
   本系统手上有任务的先不排（全都有任务才排他们、排队等），已调度单的派单技师一定在内；确认卡写明哪几位由客服代点。预览对每单 `check(p, false)`（不要求技师此刻空闲，会排队等），**任一单不行整批不出卡**并列出原因；
@@ -482,12 +482,12 @@
   机器人开了加签再填 `NOTIFY_WEBHOOK_SECRET`；钉钉若用「自定义关键词」，关键词填「救援辅助系统」。和下面的后台提醒是同一批事，在 `JdbcActionLog.finished` 里发，不分发起人；
   用户自己撤销的不发。内容 = 标题 + 总结 + 最多 5 条没成功的单 / 用例 + 发起人。异步，失败隔 3 秒再试一次，再不行只打日志 `[notify]`。
   webhook 地址就是凭证，日志和报错都不带。配置后页面右上角有「测试通知」。没做定时建单（平台订单删不掉）。
-- **后台提醒**（2026-12-03 起）：后台做完的事——后台结算（`OrderSettlement` 的「（后台等待后执行）」）和批量模拟跑完
-  （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）——都记一条操作记录，
+- **后台提醒**（2026-12-03 起）：后台做完的事——后台结算（`OrderSettlement` 的「（后台等待后执行）」）、批量模拟跑完
+  （`BatchSimulation.recordFinish`，「批量模拟 BATCH_x N 单（后台跑完）」，每单一行 + 总结，全部失败记 failed）、多订单发完（`MultiOrderService`）——都记一条操作记录，
   标题里带 `ActionLog.BACKGROUND_MARK`「（后台」。`GET /api/agent/notices?after=毫秒` 回自己发起的、`after` 之后结束的（早的在前）和新的 `now`；
   不带 `after` 只回 `now`（不把旧的翻出来）；`now` 往回留 5 s 余量，所以可能重复，页面按 id 去重。
-  前端 `utils/agentNotices.ts` 由 `MainLayout` 启动，每 30 s 拉一次：右上角弹 `ElNotification`（失败的不自动关，点一下去 `/agent`），
-  并发 `agent-notice` 事件——AI助手页开着时在对话里记一条「【后台】标题\n完成 / 失败 / 已撤销：…」（系统提示里说明它是真实结果）。
+  前端 `utils/agentNotices.ts` 由 `MainLayout` 启动，每 30 s 拉一次：右上角弹 `ElNotification`（失败的不自动关，点一下去 `/agent`；标题以页面名「多订单发起」「多任务预派单」开头的去那个页面，正看着它就不弹），
+  AI助手发起的再发 `agent-notice` 事件——AI助手页开着时在对话里记一条「【后台】标题\n完成 / 失败 / 已撤销：…」（系统提示里说明它是真实结果）。
   拉到的位置和看过的 id 存 `localStorage`（`agentNoticeAfter` / `agentNoticeSeen`），多个标签页只弹一次、刷新不重弹。
   2026-12-03 临时环境 + 浏览器实测：排上结算再撤销，30 s 内右上角弹「后台已撤销」，对话里多一条【后台】；刷新页面不再弹。
 - **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，

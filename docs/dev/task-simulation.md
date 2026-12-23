@@ -55,7 +55,7 @@ genH5Link 拿 `h5Id` → 查救援任务号 `workId`（传照片用；`uploadPho
 自动到达/开始/完成。jisComplete 要的 `rescueCategory` 从 `getOrderInfo` 的 `rescueCategoryList` 取一次后缓存。
 
 **非拖车单（无目的地）跑路线**：搭电/换胎/送油等项目在平台上没有目的地，预览路线时就近随机一个终点——
-和多订单发起同一套做法，`pickDestination` 已抽到 `utils/amap.ts` 两处共用（按「随机终点里程」默认 5 km 从救援点
+和多订单发起造目的地同一套做法，`pickDestination` 已抽到 `utils/amap.ts` 两处共用（按「随机终点里程」默认 5 km 从救援点
 反推、驾车路径校正到 ±15%）。终点只进 GPS 轨迹和 `/api/task/start` 的 `destination`，**不回传平台**（那单在平台上
 依旧无目的地）；预览按钮只要有救援起点就能点，随机终点在路线信息上标「随机终点」tag。订单自带目的地（拖车）时照旧用真实终点。
 

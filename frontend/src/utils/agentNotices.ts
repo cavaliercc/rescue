@@ -3,8 +3,8 @@ import type { Router } from 'vue-router'
 import { agentApi, AgentAuthError, type AgentNotice } from '@/api/agent'
 
 /**
- * 后台做完的事（后台结算、批量模拟跑完）主动提醒：MainLayout 挂上后每 30 s 拉一次 /api/agent/notices，
- * 有新的就在右上角弹一条（点一下去 AI助手页），同时发 `agent-notice` 事件，AI助手页开着时把它记进对话。
+ * 后台做完的事（后台结算、批量模拟跑完、多订单发完）主动提醒：MainLayout 挂上后每 30 s 拉一次 /api/agent/notices，
+ * 有新的就在右上角弹一条（点一下去发起它的页面），AI助手发起的同时发 `agent-notice` 事件，AI助手页开着时把它记进对话。
  * 上次拉到的位置和看过的 id 存 localStorage：多开几个标签页也只弹一次，刷新后不会把旧的再弹一遍。
  */
 const AFTER_KEY = 'agentNoticeAfter'
@@ -31,7 +31,17 @@ function claim(id: string): boolean {
   return true
 }
 
+/** 不是 AI助手发起的，标题以页面名开头（后端 MultiOrderService.LABELS） */
+const PAGES: Array<[title: string, path: string]> = [
+  ['多订单发起', '/order-multi'],
+  ['多任务预派单', '/order-predispatch'],
+]
+
 function show(n: AgentNotice, router: Router) {
+  const page = PAGES.find(([title]) => n.title.startsWith(title))?.[1]
+  // 正看着那个页面：进度和结果都在眼前，不用再弹
+  if (page && router.currentRoute.value.path === page && !document.hidden) return
+  const target = page ?? '/agent'
   ElNotification({
     title: n.status === 'done' ? '后台完成' : n.status === 'partial' ? '跑完，有未通过' : n.status === 'failed' ? '后台失败' : '后台已撤销',
     message: `${n.title}\n${n.text}`,
@@ -39,10 +49,10 @@ function show(n: AgentNotice, router: Router) {
     duration: n.status === 'failed' || n.status === 'partial' ? 0 : 15_000,
     customClass: 'agent-notice',
     onClick: () => {
-      if (router.currentRoute.value.path !== '/agent') router.push('/agent')
+      if (router.currentRoute.value.path !== target) router.push(target)
     },
   })
-  window.dispatchEvent(new CustomEvent<AgentNotice>(NOTICE_EVENT, { detail: n }))
+  if (!page) window.dispatchEvent(new CustomEvent<AgentNotice>(NOTICE_EVENT, { detail: n }))
 }
 
 async function poll(router: Router) {

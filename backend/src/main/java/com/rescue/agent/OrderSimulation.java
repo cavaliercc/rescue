@@ -132,10 +132,18 @@ public class OrderSimulation {
      *                  null / completed 走完全程
      * @param maxRouteKm 只跑前 N km（&gt; 0 时）：轨迹在 N km 处截断，技师流程压在这段里走完，平台上的目的地不动；
      *                   没目的地的单直接按 N km 找随机终点。0 = 跑全程
+     * @param options 多订单发起页才有的参数；AI助手发起的是 null
      */
     public record Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
                          double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur,
-                         String stopAfter, double maxRouteKm) {
+                         String stopAfter, double maxRouteKm, SimOptions options) {
+        public Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
+                      double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur,
+                      String stopAfter, double maxRouteKm) {
+            this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos,
+                    estArrDur, stopAfter, maxRouteKm, null);
+        }
+
         public Params(String caseId, String tech, Integer rescueOrgId, double speedKmh, int intervalSeconds,
                       double randomDestKm, boolean autoTechnicianFlow, boolean uploadPhotos, int estArrDur) {
             this(caseId, tech, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, estArrDur, null);
@@ -154,7 +162,7 @@ public class OrderSimulation {
 
         Params withTech(String t) {
             return new Params(caseId, t, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow,
-                    uploadPhotos, estArrDur, stopAfter, maxRouteKm);
+                    uploadPhotos, estArrDur, stopAfter, maxRouteKm, options);
         }
 
         /** 走到停止点大约占全程的比例（签收 0%，到达 25%，开始 50%，与 TaskService 的触发点一致） */
@@ -418,6 +426,10 @@ public class OrderSimulation {
         boolean needAssign = needAssign(order, orgId);
         boolean needDispatch = status < 22;
         if (retractFirst(order, needAssign)) {
+            if (p.options() != null && !p.options().takeBack()) {
+                throw new IllegalStateException("这单在「" + reassignFrom(order, true) + "」手里（" + str(order.get("caseStatusName"))
+                        + "），收回后才能派给 " + orgId + "，对方的救援任务会取消；确定要收回，就在「更多调度选项」里打开「别家已签收的单」再试");
+            }
             requireRetract(caseId, order, orgId);
             needDispatch = true;
             firstTask = null; // 那是别家的任务 / 技师，和本系统无关
@@ -470,8 +482,9 @@ public class OrderSimulation {
             warnings.add("平台刚拒绝过调度给 " + tech.name() + "（因违规被禁止接单），这次多半还会失败");
         }
         if (tech.app() && p.autoTechnicianFlow() && !p.dispatchOnly() && taskService.isAutoOnDuty()) warnings.add(AUTO_DUTY_NOTE);
-        String vehId = defaultVehId;
-        String vehNote = vehId.isEmpty() ? "不指定" : vehId + "（配置）";
+        boolean pickedVeh = p.options() != null && p.options().vehId() != null;
+        String vehId = pickedVeh ? p.options().vehId() : defaultVehId;
+        String vehNote = vehId.isEmpty() ? "不指定" : vehId + (pickedVeh ? "（指定）" : "（配置）");
         if (needDispatch && vehId.isEmpty()) {
             String[] v = vehicleOf(ownerOrg, caseId, tech.jisId());
             if (v != null) {
@@ -824,9 +837,16 @@ public class OrderSimulation {
         return TECHS.contains(key) ? identity(key) : resolve(key);
     }
 
+    private final Object loginLock = new Object();
+
     private Tech identity(String key) {
         Tech cached = identities.get(key);
-        return cached != null ? cached : login(key);
+        if (cached != null) return cached;
+        // 批量检查是几单一起查的：别让同一位技师同时登录两次，后一次会挤掉前一次的 token
+        synchronized (loginLock) {
+            cached = identities.get(key);
+            return cached != null ? cached : login(key);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -899,8 +919,9 @@ public class OrderSimulation {
                 DispatchTechnicianRequest d = new DispatchTechnicianRequest();
                 d.setRescueJsId(tech.jisId());
                 d.setRescueVehId(plan.vehId().isEmpty() ? null : Integer.valueOf(plan.vehId()));
-                // 平台用它覆盖订单的救援项目，必须是订单自己的
-                d.setRealRescueCategory(str(plan.order().get("rescueCategory")));
+                // 平台用它覆盖订单的救援项目，必须是订单自己的；页面上显式选了别的项目才按选的报
+                Integer other = p.options() == null ? null : p.options().dispatchCategory();
+                d.setRealRescueCategory(other != null ? String.valueOf(other) : str(plan.order().get("rescueCategory")));
                 d.setEstArrDur(p.estArrDur());
                 try {
                     rescueCases.dispatchTechnician(caseId, d, operatorToken);
@@ -939,6 +960,10 @@ public class OrderSimulation {
             String orgName = techOrgNames.get(tech.key());
             boolean otherOrg = tech.app() && techOrgs.containsKey(tech.key()) && techOrgs.get(tech.key()) != defaultRescueOrgId;
             req.setCompanyName(otherOrg && orgName != null && !orgName.isBlank() ? orgName : companyName.isEmpty() ? null : companyName);
+            if (p.options() != null) {
+                if (p.options().companyName() != null) req.setCompanyName(p.options().companyName());
+                if (p.options().report() != null) req.readReport(p.options().report());
+            }
             req.setEsbToken(tech.token());
             req.setChannel(tech.app() ? "APP" : TaskService.CHANNEL_KEFU);
             req.setLinkGroup(group.isEmpty() ? null : group);

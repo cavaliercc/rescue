@@ -34,6 +34,7 @@
   --rc-surface-2: #f7f9fd;
   --rc-surface-3: #eef2f9;
   --rc-surface-glass: rgba(255, 255, 255, 0.72);
+  --rc-table-solid: #ffffff;
   --rc-border: #dfe5ef;
   --rc-border-strong: #c7d0de;
   --rc-border-glow: rgba(37, 99, 235, 0.35);
@@ -122,6 +123,7 @@ html.dark {
   --rc-surface-2: rgba(22, 32, 52, 0.88);
   --rc-surface-3: rgba(28, 40, 64, 0.92);
   --rc-surface-glass: rgba(12, 18, 32, 0.55);
+  --rc-table-solid: #0e1524;
   --rc-border: rgba(255, 255, 255, 0.08);
   --rc-border-strong: rgba(255, 255, 255, 0.14);
   --rc-border-glow: rgba(34, 211, 238, 0.35);
@@ -462,6 +464,15 @@ html.dark .rc-eyebrow {
   --el-table-tr-bg-color: transparent;
   background: transparent !important;
 }
+/* 表格底色是透明的，固定列要自己垫一层实色，不然横向滚动时会和底下的字叠在一起 */
+.el-table td.el-table__cell[class*='el-table-fixed-column'] {
+  background: linear-gradient(var(--rc-cell-tint, transparent), var(--rc-cell-tint, transparent)), var(--rc-table-solid) !important;
+}
+.el-table th.el-table__cell[class*='el-table-fixed-column'] {
+  background: linear-gradient(var(--rc-surface-3), var(--rc-surface-3)), var(--rc-table-solid) !important;
+}
+.el-table--striped tr.el-table__row--striped { --rc-cell-tint: var(--el-fill-color-lighter); }
+.el-table tr.el-table__row:hover { --rc-cell-tint: var(--rc-primary-soft); }
 
 .el-button {
   font-weight: 600;
@@ -498,8 +509,8 @@ html.dark .el-message-box {
 
 /* 手机（iPhone Air 视口 420×912，断点覆盖到 768） */
 @media (max-width: 768px) {
-  .oq-head, .co-head, .mo-head, .rs-head, .sv-head, .pv-head, .rp-head, .tv-head,
-  .sv-head-ops, .rs-head-right, .mo-head-right, .sv-sup {
+  .oq-head, .co-head, .rs-head, .sv-head, .pv-head, .rp-head, .tv-head,
+  .sv-head-ops, .rs-head-right, .sv-sup {
     flex-wrap: wrap;
     align-items: flex-start;
   }
@@ -670,17 +681,16 @@ html.dark .el-message-box {
     min-height: 100%;
     overflow: visible;
   }
-  .oq-table-card, .mo-table-card, .sv-body, .pv-body, .rs-scene-card, .rs-records-card {
+  .oq-table-card, .sv-body, .pv-body, .rs-scene-card, .rs-records-card {
     flex: none;
     overflow: visible;
   }
   .oq-table-card .el-table,
-  .mo-table-card .el-table,
   .sv-body .el-table,
   .pv-body .el-table {
     flex: none !important;
   }
-  .rc-panel-title, .mo-cond-head, .oq-table-head, .mo-table-head {
+  .rc-panel-title, .oq-table-head {
     flex-wrap: wrap;
     align-items: flex-start;
     row-gap: 6px;

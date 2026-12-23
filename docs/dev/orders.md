@@ -1,85 +1,67 @@
 # 订单类页面：多订单发起 / 一体化事故订单 / 多任务预派单
 
-> 从 CLAUDE.md 拆出（2026-12-03），内容原样保留；CLAUDE.md 里只留要点和索引。
+> CLAUDE.md 里只留要点和索引。
 
 ## 多订单发起 (MultiOrderView, `/order-multi`)
 
-Batch version of 订单发起: pick a 地市 + 条数 + 里程 and it generates that many orders with
-auto-filled rescue addresses and destinations, then submits them one by one. All generation runs
-in the browser against the AMap **web service** key (`VITE_AMAP_SERVICE_KEY`) — no backend change;
-submission reuses `POST /api/external/order/create` per row.
+按 地市 + 条数 + 里程 一次造一批订单 → 提交到平台 → 批量模拟。2026-12-23 起**列表存在服务器上，提交和模拟都在后台跑**：
+刷新、关页面、换设备、后端重启都不影响（之前全在浏览器里跑，刷新就断、列表也没了）。只有「生成」还在浏览器里做（要连着调高德），边生成边存。
 
-Per row:
-1. **救援地址** — random point inside `撒点半径` (default 10 km) of the selected city's center, then
-   `regeo` → real formatted address + `adcode`, which becomes `rescueCountyCode`. Retries up to 4 points.
-2. **目的地** — target km = `里程` × (1 ± `里程浮动`). Starts from a straight-line offset of
-   `target / 1.3` on a random bearing, then calls driving-route planning and rescales until the actual
-   driving distance is within ±15% of target (max 4 tries, keeps the closest; a bearing with no drivable
-   route is rotated away; a bearing that stays far off after 4 tries is abandoned for another one, up to 3 bearings).
-   The displayed 里程 is the **driving** distance, not straight-line.
-   **事故单**（救援类型 = 事故，`rescueType=0`）：平台必填事故案件号，否则回「事故必填事故案件号，accidentNo」——
-   `bodyOf` 给每单随机一个 `accidentNo`（`utils/mock.ts randomAccidentNo`：`C0211` + 4 位 + 年份 + 6 位，与一体化事故订单页的报案号同格式；
-   AI助手建单走 `OrderMock.randomAccidentNo`，同一算法）。2026-12-03 起，之前事故单在这页和 AI助手里都建不出来。
-3. **车主信息** — `随机车主信息` on (default) gives each row its own random plate/name/phone; the plate prefix comes
-   from `utils/mock.ts`'s city table (苏A/浙B/…, fallback 省简称+A) and stays editable. Off = fixed form values.
+| 在哪 | 做什么 |
+|---|---|
+| `views/order/MultiOrderView.vue` | 页面：条件、列表（桌面表格 / 手机卡片）、按钮、进度条 |
+| `composables/useOrderGenerator.ts` | 条件表单 + 造一行（`buildRow`）+ 建单请求体（`bodyOf`） |
+| `composables/useMultiOrderList.ts` | 列表和服务器同步：攒 0.8 s 存一次、按版本防覆盖、后台有活时轮询 |
+| `components/order/BatchSimDialog.vue` + `composables/useReportOptions.ts` | 批量模拟弹窗（技师 / 路线 / 报备） |
+| 后端 `com.rescue.multiorder` | `MultiOrderController`（`/api/multi-order`）→ `MultiOrderService`（发单）→ `MultiOrderStore`（表 `multi_order_list`，启动时建） |
+| 后端 `BatchSimulation.startFromPage` | 批量模拟，和 AI助手 `simulate_orders` 同一套引擎 |
 
-Preview-then-submit: rows land in a table (per-row 重新生成 / 删除), then 提交 sends them sequentially with
-`发单间隔` between calls; each row shows 成功/失败 + caseId, failed rows can be re-submitted. Generation and
-submission both honour the 停止 button. Conditions (not the city, which depends on lazy-loaded district data)
-persist to `localStorage.multiOrderCond`.
+### 生成（浏览器）
 
-**Simulating an order this page did not create**: the 待发列表 header has an order-number box — paste one or
-several caseIds (comma/space separated) and each is pulled through `GET /api/external/order/{caseId}` and added
-as an 已有订单 row carrying the platform's own 车牌/车主/救援地址/目的地. Such rows never take part in 发单
-(`sendable()` only picks pending/failed ones); an order with no destination is still selectable (the simulation
-randomises a terminus for it, see below) and says so in the 发单 column, while one with no rescue coordinates
-cannot be simulated at all. Ids that fail to resolve stay in the box so they can be retried.
+1. **救援地址**：选定地市中心 `撒点半径`（默认 10 km）内随机一点 → 逆地理拿真实地址和 `adcode`（= `rescueCountyCode`），最多换 4 个点。
+2. **目的地**：目标里程 = `里程` × (1 ± `里程浮动`)，`utils/amap.ts pickDestination` 按驾车路线校正到 ±15%；显示的是驾车里程。
+   路线算出来是 0 km 的点不要（起终点贴到同一个路口，模拟必然「路线太短」）。救援项目不在 `CATEGORIES_NEED_DEST`（搭电、换胎、送油…）时目的地开关自动关，
+   这种单平台上就没有目的地，模拟时后端随机一个终点（只用来生成轨迹，不回传平台）。
+3. **车主**：默认每单随机车牌 / 姓名 / 手机（`utils/mock.ts`），关掉就用填的。**事故单**（`rescueType=0`）平台必填 `accidentNo`，`bodyOf` 给每单随机一个，
+   与 AI助手的 `OrderMock.randomAccidentNo` 同一格式。
 
-Import also reads back **who the case is already dispatched to** (`dispatchJisId` from
-`queryRescueTaskListByCaseId`) and shows it on the row. That technician is then binding: the wave planner hands
-such a row exactly that technician instead of the round-robin pick, and a batch that includes a row whose
-technician has no token is refused up front (`X 已派给 胡伟，请把「令牌来源」切到这位技师`) rather than failing
-later at jisSign with 技师编号不符. Rows already past 已派单 also skip agent-assign/dispatch entirely.
+- 高德按账号限并发：前后端调高德都**排队发（间隔 200 ms），撞上 `…QPS_HAS_EXCEEDED_THE_LIMIT` 等一下再试**（`utils/amap.ts restGet`、`AmapService.get`，同一个 key）。
+  之前几位技师同时开跑会一起规划路线，撞上限的那单直接失败。连续 3 单没生成出来就停。
+- 条件跟着行走（`row.cond`）：改了条件，没提交的行跟着改（项目、来源、备注…），地址和目的地要「重新生成」才变。条件存 `localStorage.multiOrderCond`
+  （地市连名字和中心点一起存；`caseFromOrgId` 报备用例批量也在读）。
 
-**Batch simulation**: successfully created rows (they need a caseId and rescue coordinates — `canSimulate`) can
-be ticked in the table and run through the same flow `TaskView.vue` does one-at-a-time — 模拟选中 N 单 opens a params dialog
-(令牌来源 / 救援机构ID / 调度项目 / 技师ID / 技师姓名 / 车辆ID / 公司名 / 预计到达 / 速度 / 上报间隔 / 启动间隔 / 随机终点里程 / 自动技师流程),
-then per row sequentially: `ensureDestination` → `queryOrder` → `agent-assign` if `caseStatus < 10` → `dispatch` if `caseStatus < 22`
-→ `queryTaskListByCaseId` for the workId → `planDrivingRoute` + `resampleRoute` at `speed/3.6 × interval`
-→ `POST /api/task/start` (carrying `uploadPhotos` from the 救援中上传照片 switch, on by default). The photos
-themselves are **not** uploaded by the page: the backend uploads them step by step after 到达/开始 (see 救援中分步上传).
-The row shows a 过程中传照片 marker plus the task's `photoMessage`. `autoTechnicianFlow` is only sent when a workId was found (the backend requires it).
-The 模拟 column shows 准备中/模拟中/启动失败 + taskId, and once a batch has started, the page polls
-`/api/task/status/all` every 5 s (stopping as soon as nothing is running) to light up 签收/到达/开始/完成 per
-row alongside the task state and progress. That matters because the technician steps fire asynchronously in the
-backend and a failure only reaches the log — a row sitting at 已跑完 100% with four dark nodes is the tell. Dialog defaults are
-seeded from `localStorage.task_form_config` (written by 单任务模拟) and saved to `localStorage.multiOrderSim`.
+### 待发列表（服务器）
 
-**Orders with no destination**: 救援项目 outside `CATEGORIES_NEED_DEST` (搭电, 换胎, 送油 …) auto-switch the
-目的地 toggle off, so the created order genuinely has no `expdest*` — and GPS simulation needs a route.
-`ensureDestination` therefore invents one at simulation time: it reuses `pickDestination` to pick a point
-随机终点里程 (default 5 km) away from the rescue point, driving-route-corrected like any generated destination.
-It runs **before** agent-assign/dispatch so a failure to find one leaves the case untouched rather than stranded
-at 已调度, the terminus is only ever sent to `/api/task/start` (never back to the platform, where the case stays
-destination-less), and the row marks it with a 随机终点 tag so the 里程 column is not mistaken for a real one.
+`GET /api/multi-order/{page}?since=rev`（`page` = `order` / `predispatch`，每个登录用户各一份）→ `{rev, rows?, job?, sim, simBatch?, otherBatch?}`；行没变就不带 `rows`。
 
-**Two identities, do not mix them up**: 派单/调度 are operator actions and go out with the 坐席 token from
-`/api/external/auth/login`, but 技师签收/到达/开始/完成 must go out with that technician's **App** token
-(`/api/external/auth/app-login?tech=hu|chen`) — the external platform checks the signer against the dispatched
-jisId and answers `登录的技师编号与派发的技师编号不符，不能签收！` otherwise, which strands the case at
-caseStatus=30 while GPS reporting happily continues. So 令牌来源 picks the token stored on the task (used by the
-auto technician flow and by `uploadAppCurPosition`), selecting a technician overwrites 技师ID/姓名 from the
-app-login response (`acctId`/`realName`) and locks those fields, and 自动技师流程 + 坐席 is refused up front.
+- 行上后端只认 `key / status / caseId / message` 和自己写的 `sentAt`（提交时间），其余字段原样存取。`status`：`pending` 待提交、`sending` 提交中、`ok` 已建成、`fail` 失败。最多 500 行。
+- `PUT /{page}` `{rev, rows}`：版本对不上回 `conflict:true` + 最新内容、不写；页面换成最新的并提示「在别的页面改过」。后台发单时不能改列表。
+- **添加已有订单**：填订单号，`order/query` 查到的加成 `imported` 行（不参与提交）；没查到的留在输入框里。
 
-**轮转（多技师）** is the fourth 令牌来源 option and the one to use for a real batch: it app-logs-in every
-technician in `TECH_OPTIONS` (hu, chen) and hands row *i* technician *i % n* — that technician's jisId goes into
-the dispatch **and** their App token onto the task, so signer and dispatchee always match. Because of the
-one-task-per-technician rule a batch is split into **waves** of `activeTechs.length` rows: a wave is started,
-then the page waits (polling, with the queue hint under the progress bar) until none of its tasks is still
-running before releasing the next one — one technician and five orders simply means five waves, run back to
-back. 停止 breaks out of the wait, and a wave that never finishes is abandoned after an hour. Adding a third
-technician means adding credentials under `external.rescue.app-login.*` (**with their own uuid/device-token**),
-a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
+### 后台发单（`MultiOrderService`）
+
+`POST /{page}/send` `{rev, rows, bodies{key→建单请求体}, intervalMs}`，一单一单发：
+
+- **先把行记成 `sending` 落库，再调平台**。平台没给结果（`createOrder` 回 `NO_ANSWER` = 504：读超时、5xx、空响应）或后端在这时重启，就**按车牌 / 手机 / 地址去
+  `queryOrderManage` 找**（3 / 8 / 15 s 各找一次，排除已知单号）：找到就认回单号，没找到才标「可以重新提交」；车牌手机对得上、
+  地址不一样（平台可能改写）的让人核对，不替人下结论。平台订单删不掉，不能盲目重发。
+- 平台整个没反应 → 剩下的不发；连续 3 单同样的失败 → 停，原因写在 `job.message`。令牌失效会重登一次。
+- `POST /{page}/stop`：手上这一单发完就停。后端重启后没发完的接着发（`resumeSending`）。
+- 做完记一条操作记录（工具名 `multi_order_send`，「多订单发起 N 单（后台发单）」），不在这个页面时右上角提醒，点了回这个页面。
+
+### 批量模拟
+
+`POST /{page}/simulate` `{caseIds, techs, rescueOrgId, speedKmh, intervalSeconds, randomDestKm, autoTechnicianFlow, uploadPhotos, options}` → `BatchSimulation.startFromPage`，最多 200 单，立刻返回，后台先逐单检查（4 单一起查）、再分技师、开跑。`GET /techs` 是能选的技师（App 账号 / 客服代点、是否被占）。
+
+- 技师怎么分、怎么排队、重启后怎么接着跑：和 AI助手一样，见 agent.md 的 `simulate_orders`。**同一时间只能跑一批**，AI助手或另一个页面占着时本页会写明是谁。
+- 和 AI助手不同的地方：**一单不行只记那一单失败**，其余照跑（AI助手是整批不出确认卡）；每单可以带页面上的选项 `SimOptions`（调度项目、车辆、预计到达、公司名、报备…）；
+  **别家已签收 / 已调度的单默认不动**、记失败，打开「别家已签收的单 → 收回来再派」才收回（对方的救援任务会取消）。
+- 后端重启那一刻正在派单的那一单不自动重做（怕派两次），提示「再点一次「模拟」就会接着跑」；失败 / 跳过的单都可以再勾选重跑。
+- **两种身份别混**：派单 / 调度用坐席 token，签收 / 到达 / 开始 / 完成用该技师自己的 App token（或客服代点），由后端按技师配好，页面不再选令牌。
+- 旧页面里有、现在没有的：「坐席 + 手填技师ID」、启动间隔、页面自己的 ESB Token（单任务模拟页仍可手填技师）。
+
+测试：`MultiOrderServiceTest`、`BatchFromPageTest`、`ExternalOrderControllerCreateTest`。2026-12-23 用假平台 + 临时后端 + 浏览器实测：发单途中 `kill -9` 后端，6 单不多不少；
+提交后立刻关页面照样发完；模拟途中 `kill -9` 后接着跑完，每单只调度一次；两个页面同时改不互相覆盖。
 
 ## 一体化事故订单发起（ClaimOrderView `/order-claim`）
 
@@ -100,8 +82,8 @@ a `tech` value in `ExternalAuthController`, and an entry in `TECH_OPTIONS`.
 ## 多任务预派单（MultiPreDispatchView `/order-predispatch`）
 
 就是多订单发起页（`MultiOrderView` 以 `mode="predispatch"` 复用，套一层包装组件是因为 `MainLayout` 的 `<keep-alive>`
-按组件缓存，同一组件挂两个路由会共用实例）：建单 / 导入订单号照旧，表格最后一列换成「预派单」，
-「模拟选中」换成「预派单选中」→ `components/order/PreDispatchDialog.vue`。
+按组件缓存，同一组件挂两个路由会共用实例），列表是单独一份（`page=predispatch`）：建单 / 添加已有订单照旧，「模拟进度」列换成「预派单」，
+「模拟」按钮换成「预派单」→ `components/order/PreDispatchDialog.vue`。接单结果记在行上（`row.pre`），刷新还在；接单这一步仍是弹窗里逐条提交，要开着页面。
 
 平台建单后**自动把订单预派给若干家救援公司**（实测 1069 南京单一次预派 9 家，各有 10 分钟接单窗口），
 名单从 `rms/searchRescuePreAssignInfo` 查；各家调度在截止前**接单**：`rms/modifyRescuePreAssignInfo`

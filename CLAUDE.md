@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~340; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
+mvn test                              # Run all tests (~430; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -81,7 +81,8 @@ util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password
 controller/  → REST endpoints (see API Routes); ExternalCaller auto-fills the cached operator token for SOS proxies
 agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
               one class per tool family (Order*/Batch*/Report*/Vehicle*/Xpeng*), PendingActions (Proposal → confirm),
-              TechBusy (technician occupancy), JdbcActionLog (操作记录)
+              TechBusy (technician occupancy), JdbcActionLog (操作记录), BatchSimulation (batch queue, also used by the 多订单发起 page)
+multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent in a background thread (survives restarts)
 ```
 
 **Important**: every route needs the login JWT (`Authorization: Bearer …`) except the ones listed in `SecurityConfig`: `POST /api/auth/login`, `GET /api/health`, `POST /api/callback/order`. Everything else answers a JSON 401, or 503 when the token is fine but the user lookup fails (database down), so an outage does not log people out. `SecurityConfigTest` requests every `@RestController` route without a token; a new open route must be added in both places. The JWT is separate from the SOS platform token (`X-Esb-Token`). On the frontend `api/http.ts` attaches it, so call the backend through `http` only; `fetch` (agent chat stream), `<img src>` and `window.open` do not carry it.
@@ -93,6 +94,7 @@ src/router/     → index.ts is the page list: every path, its Chinese title and
 src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar menu is maintained separately from the router
 src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
 src/icons.ts    → global icon registry: an icon used as a tag or by string name must be listed here, or it renders blank
+src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useOrderGenerator, useReportOptions
 src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```
@@ -139,7 +141,7 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 - **两种身份别混**：派单 / 调度用坐席 token；技师签收 / 到达 / 开始 / 完成必须用**该技师自己的 App token**（否则「技师编号不符」）。
   没 App 账号的技师走 KEFU 通道（客服账号「调度介入」）。一个技师同一时间只能有一个执行中任务；每个 App 技师要有自己的 `appUUID` / `deviceToken`。
 - **`supplierDispatch` 的 `realRescueCategory` 会覆盖订单救援项目**，必须传订单原项目。
-- **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
+- **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射（报备字段走 `readReport`，`SimOptions` 共用）；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
   `AmapService` ↔ `utils/amap.ts`（同一算法）。
 - **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
   改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
@@ -148,6 +150,8 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
   漏转或重复转都会偏几百米。H5 通道的步骤位置仍发 GCJ-02（`gpsType=gcj02`），客服介入原样传订单坐标。
 - **自动上班**（`TASK_AUTO_ON_DUTY`，默认开）：App 通道自动流程会替没上班的技师上班、结束后恢复；上班期间平台可能派真实订单给他。
   报车辆位置的接口会连带改技师上班状态，调用前先查 `VehicleDuty`。
+- **平台没给结果的建单不能直接重发**（`createOrder` 回 504）：先按车牌 / 手机查有没有建成，见 orders.md「后台发单」。
+- **高德调用**都走 `AmapService.get` / `utils/amap.ts restGet`（排队 + 超限重试），不要直接 `fetch`。
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow

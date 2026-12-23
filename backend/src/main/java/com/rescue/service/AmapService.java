@@ -29,22 +29,37 @@ public class AmapService {
     static final double MILEAGE_TOLERANCE = 0.15;
     /** 随机终点最多换几个方向（每个方向最多 4 次规划） */
     static final int DEST_ROUNDS = 3;
-    /** 高德 Web 服务有 QPS 限制，连续调用之间留个间隔 */
-    private static final long GAP_MS = 120;
+    /**
+     * 高德按账号限并发：不管几个线程在用，两次请求至少隔开这么久（批量模拟几位技师同时开跑，会一起来规划路线）；
+     * 仍撞上限（页面和这里用同一个 key）就等一下再试，见 {@link #get}
+     */
+    private static final long GAP_MS = 200;
+    private static final long BUSY_WAIT_MS = 600;
+    private static final int TRIES = 4;
 
     private final String key;
     private final RestTemplate http;
     private final Random random;
+    private final long gapMs;
+    private final long busyWaitMs;
+    /** 下一次请求最早什么时候能发 */
+    private long nextAt;
 
     @Autowired
     public AmapService(@Value("${amap.service-key:}") String key) {
-        this(key, defaultHttp(), new Random());
+        this(key, defaultHttp(), new Random(), GAP_MS, BUSY_WAIT_MS);
     }
 
     AmapService(String key, RestTemplate http, Random random) {
+        this(key, http, random, 0, 0);
+    }
+
+    private AmapService(String key, RestTemplate http, Random random, long gapMs, long busyWaitMs) {
         this.key = key == null ? "" : key.trim();
         this.http = http;
         this.random = random;
+        this.gapMs = gapMs;
+        this.busyWaitMs = busyWaitMs;
     }
 
     private static RestTemplate defaultHttp() {
@@ -89,6 +104,42 @@ public class AmapService {
         return !key.isEmpty();
     }
 
+    /** 所有接口都从这里走：排队发，撞上并发上限等一下再试；别的失败原样返回，由调用方判断 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> get(URI uri) {
+        for (int attempt = 1; ; attempt++) {
+            waitTurn();
+            Map<String, Object> data = http.getForObject(uri, Map.class);
+            if (attempt == TRIES || data == null || !tooFrequent(data)) return data;
+            log.info("[amap] 撞上并发上限（{}），第 {} 次重试", data.get("info"), attempt);
+            sleep(busyWaitMs * attempt);
+        }
+    }
+
+    private void waitTurn() {
+        long wait;
+        synchronized (this) {
+            long now = System.currentTimeMillis();
+            long at = Math.max(now, nextAt);
+            nextAt = at + gapMs;
+            wait = at - now;
+        }
+        sleep(wait);
+    }
+
+    /** CUQPS / CKQPS / CQPS_HAS_EXCEEDED_THE_LIMIT、ACCESS_TOO_FREQUENT：过一会儿就好，和当天用量超限（DAILY…）不是一回事 */
+    private static boolean tooFrequent(Map<String, Object> data) {
+        String info = String.valueOf(data.get("info"));
+        return info.contains("QPS_HAS_EXCEEDED") || info.contains("ACCESS_TOO_FREQUENT");
+    }
+
+    private static String why(Map<String, Object> data) {
+        if (data == null) return "高德没有响应";
+        if (tooFrequent(data)) return "高德地图请求太多，过一会儿再试";
+        String info = String.valueOf(data.get("info"));
+        return info.contains("DAILY_QUERY_OVER_LIMIT") ? "高德地图今天的调用次数用完了" : info;
+    }
+
     /** 驾车路径规划（policy=0），把各 step 的 polyline 拼成一条点序列 */
     @SuppressWarnings("unchecked")
     public Route planDriving(Point origin, Point destination) {
@@ -100,9 +151,9 @@ public class AmapService {
                 .queryParam("policy", 0)
                 .queryParam("output", "JSON")
                 .build().encode().toUri();
-        Map<String, Object> data = http.getForObject(uri, Map.class);
+        Map<String, Object> data = get(uri);
         if (data == null || !"1".equals(String.valueOf(data.get("status")))) {
-            throw new IllegalStateException("路径规划失败：" + (data == null ? "无响应" : data.get("info")));
+            throw new IllegalStateException("路径规划失败：" + why(data));
         }
         Map<String, Object> route = (Map<String, Object>) data.get("route");
         List<Map<String, Object>> paths = route == null ? null : (List<Map<String, Object>>) route.get("paths");
@@ -140,7 +191,7 @@ public class AmapService {
                 .queryParam("radius", 1000)
                 .queryParam("output", "JSON")
                 .build().encode().toUri();
-        Map<String, Object> data = http.getForObject(uri, Map.class);
+        Map<String, Object> data = get(uri);
         if (data == null || !"1".equals(String.valueOf(data.get("status")))) return null;
         Map<String, Object> regeo = (Map<String, Object>) data.get("regeocode");
         if (regeo == null) return null;
@@ -181,7 +232,7 @@ public class AmapService {
                 .queryParam("output", "JSON");
         if (!city.isEmpty()) ub.queryParam("city", city);
         URI uri = ub.build().encode().toUri();
-        Map<String, Object> data = http.getForObject(uri, Map.class);
+        Map<String, Object> data = get(uri);
         if (data == null || !"1".equals(String.valueOf(data.get("status")))) return null;
         Object raw = data.get("geocodes");
         if (!(raw instanceof List<?> list) || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) return null;
@@ -210,9 +261,9 @@ public class AmapService {
                 .queryParam("subdistrict", 0)
                 .queryParam("extensions", "base")
                 .build().encode().toUri();
-        Map<String, Object> data = http.getForObject(uri, Map.class);
+        Map<String, Object> data = get(uri);
         if (data == null || !"1".equals(String.valueOf(data.get("status")))) {
-            throw new IllegalStateException("行政区查询失败：" + (data == null ? "无响应" : data.get("info")));
+            throw new IllegalStateException("行政区查询失败：" + why(data));
         }
         Object list = data.get("districts");
         if (!(list instanceof List<?> ds) || ds.isEmpty() || !(ds.get(0) instanceof Map<?, ?> d0)) return null;
@@ -252,11 +303,10 @@ public class AmapService {
                     km = planDriving(origin, candidate).distanceMeters() / 1000.0;
                 } catch (RuntimeException e) {
                     bearing = (bearing + 90 + random.nextDouble() * 90) % 360;
-                    pause();
                     continue;
                 }
-                pause();
-                if (bestPoint == null || Math.abs(km - targetKm) < Math.abs(bestKm - targetKm)) {
+                // 0 = 起终点贴到了同一个路口（景区、江边），跑不了模拟，不算候选
+                if (km > 0 && (bestPoint == null || Math.abs(km - targetKm) < Math.abs(bestKm - targetKm))) {
                     bestPoint = candidate;
                     bestKm = km;
                 }
@@ -358,9 +408,10 @@ public class AmapService {
         }
     }
 
-    private static void pause() {
+    private static void sleep(long ms) {
+        if (ms <= 0) return;
         try {
-            Thread.sleep(GAP_MS);
+            Thread.sleep(ms);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
