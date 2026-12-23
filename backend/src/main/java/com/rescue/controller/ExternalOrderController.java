@@ -15,6 +15,7 @@ import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriUtils;
 
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -144,9 +145,11 @@ public class ExternalOrderController {
 
     /**
      * 建单没收到平台的结果（超时 / 连接断了 / 5xx）：单<b>可能已经建成</b>，和平台明确拒绝不是一回事。
-     * 平台订单删不掉，重发前要先按车牌查一下（见 {@code MultiOrderService}）。
+     * 平台订单删不掉，重发前要先按车牌查一下（见 {@code OrderSubmitter}）。
      */
     public static final int NO_ANSWER = 504;
+    /** 建单没发出去：没连上，或者 4xx 平台没受理（令牌过期等）。重发没有风险，和平台拒绝这一单（500）也不是一回事 */
+    public static final int NOT_SENT = 503;
 
     @SuppressWarnings("unchecked")
     @PostMapping("/order/create")
@@ -180,13 +183,15 @@ public class ExternalOrderController {
             String msg = cause instanceof SocketTimeoutException
                     ? "外部服务连接超时，请检查服务器出站网络或配置 HTTP_PROXY_HOST/HTTP_PROXY_PORT"
                     : "外部服务不可达: " + e.getMessage();
-            // 压根没连上的，平台肯定没收到
-            boolean neverSent = cause instanceof ConnectException || cause instanceof UnknownHostException;
-            return neverSent ? ApiResponse.fail(msg) : ApiResponse.fail(NO_ANSWER, msg);
+            // 压根没连上的，平台肯定没收到。连接超时和读超时是同一个异常类，只能看原文
+            boolean neverSent = cause instanceof ConnectException || cause instanceof UnknownHostException
+                    || cause instanceof NoRouteToHostException
+                    || cause instanceof SocketTimeoutException && "connect timed out".equalsIgnoreCase(cause.getMessage());
+            return ApiResponse.fail(neverSent ? NOT_SENT : NO_ANSWER, msg);
         } catch (HttpClientErrorException e) {
             // 4xx：平台没受理（令牌过期等）
             log.error("Create order refused: {}", e.getMessage());
-            return ApiResponse.fail("创建失败: " + e.getMessage());
+            return ApiResponse.fail(NOT_SENT, "创建失败: " + e.getMessage());
         } catch (Exception e) {
             log.error("Create order failed: {}", e.getMessage());
             return ApiResponse.fail(NO_ANSWER, "创建失败: " + e.getMessage());

@@ -11,8 +11,12 @@ import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import java.io.IOException;
 import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,12 +60,16 @@ class ExternalOrderControllerCreateTest {
 
     @Test
     void neverConnectedMeansNotSent() {
-        assertEquals(500, codeWhen(new ResourceAccessException("拒绝连接", new ConnectException("Connection refused"))));
+        for (IOException e : List.of(new ConnectException("Connection refused"), new SocketTimeoutException("Connect timed out"),
+                new UnknownHostException("sos"), new NoRouteToHostException("No route to host"))) {
+            org.mockito.Mockito.reset(rest);
+            assertEquals(ExternalOrderController.NOT_SENT, codeWhen(new ResourceAccessException("连不上", e)), e.toString());
+        }
     }
 
     @Test
     void refusedRequestsWereNotAccepted() {
-        assertEquals(500, codeWhen(new HttpClientErrorException(HttpStatus.UNAUTHORIZED)));
+        assertEquals(ExternalOrderController.NOT_SENT, codeWhen(new HttpClientErrorException(HttpStatus.UNAUTHORIZED)));
     }
 
     @Test
