@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~430; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
+mvn test                              # Run all tests (~440; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -95,7 +95,7 @@ src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar 
 src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
 src/icons.ts    → global icon registry: an icon used as a tag or by string name must be listed here, or it renders blank
 src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useOrderGenerator, useReportOptions
-src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
+src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages; ORDER_STATUSES)
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```
 
@@ -136,13 +136,13 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 ### 必须记住的规则（细节见上面的文件）
 
 - **平台成功判定**只有 `retCode` 为 `0` / `1`（`ExternalRetCode.isSuccess`）；`10001` 等都是错误。`4098` = 空结果。
-- **订单状态**：0 未派单 / 10 已派单 / 20 供应商已签收 / 22 已调度 / 25 救援中 / 36 已完成 / 38 空驶 / 40 已取消。
+- **订单状态**：0 未派单 / 10 已派单 / 20 供应商已签收 / 22 已调度 / 25 救援中 / 35 救援失败 / 36 已完成 / 38 空驶 / 40 已取消。
   代码只按 `< 10` 要派单、`< 22` 要调度分支；显示一律用平台的 `caseStatusName`。平台订单删不掉，测试单用完要取消。
 - **两种身份别混**：派单 / 调度用坐席 token；技师签收 / 到达 / 开始 / 完成必须用**该技师自己的 App token**（否则「技师编号不符」）。
   没 App 账号的技师走 KEFU 通道（客服账号「调度介入」）。一个技师同一时间只能有一个执行中任务；每个 App 技师要有自己的 `appUUID` / `deviceToken`。
 - **`supplierDispatch` 的 `realRescueCategory` 会覆盖订单救援项目**，必须传订单原项目。
 - **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射（报备字段走 `readReport`，`SimOptions` 共用）；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
-  `AmapService` ↔ `utils/amap.ts`（同一算法）。
+  `OrderList.STATUSES` ↔ `constants/rescue.ts` 的 `ORDER_STATUSES`；`AmapService` ↔ `utils/amap.ts`（同一算法）。
 - **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
   改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
 - **老库迁移**：`db/*.sql` 只在全新 Postgres 卷上执行；新表 / 新列优先在启动时 `CREATE TABLE / ADD COLUMN IF NOT EXISTS`。
