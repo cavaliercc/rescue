@@ -17,6 +17,9 @@ import java.security.SecureRandom;
  * cipherMode=1 即 C1C3C2，输出为 16 进制字符串且 C1 部分 <b>不含 04 前缀</b>。
  * BouncyCastle 的 {@code SM2Engine} 在 C1C3C2 模式下输出的 C1 含 04（非压缩点）前缀，
  * 因此这里需去掉开头的 "04" 以与前端 sm-crypto 完全一致。</p>
+ *
+ * <p>C1 是随机数，去掉前缀后约 1/256 的密文仍以 "04" 开头，平台会当成带前缀的来解，回「解密异常」、登录失败
+ * （2026-12-23 实测：故意造的 3 次全失败）。遇到就换个随机数重新加密。</p>
  */
 public final class Sm2Util {
 
@@ -43,12 +46,11 @@ public final class Sm2Util {
             engine.init(true, new ParametersWithRandom(pubKeyParams, new SecureRandom()));
 
             byte[] in = plain.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            byte[] out = engine.processBlock(in, 0, in.length);
-            String hex = bytesToHex(out);
-            // BouncyCastle 输出 C1 含 04 前缀，sm-crypto 不含，去掉以对齐
-            if (hex.startsWith("04")) {
-                hex = hex.substring(2);
-            }
+            String hex;
+            do {
+                // BouncyCastle 输出 C1 含 04 前缀，sm-crypto 不含，去掉以对齐
+                hex = bytesToHex(engine.processBlock(in, 0, in.length)).substring(2);
+            } while (hex.startsWith("04"));
             return hex;
         } catch (Exception e) {
             throw new IllegalStateException("SM2 加密失败: " + e.getMessage(), e);
