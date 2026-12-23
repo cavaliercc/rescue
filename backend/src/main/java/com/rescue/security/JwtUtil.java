@@ -36,6 +36,11 @@ public class JwtUtil {
         return getClaims(token).getSubject();
     }
 
+    /** 签发时刻，秒 */
+    public long issuedAt(String token) {
+        return getClaims(token).getIssuedAt().getTime() / 1000;
+    }
+
     public boolean isTokenValid(String token) {
         try {
             Claims claims = getClaims(token);

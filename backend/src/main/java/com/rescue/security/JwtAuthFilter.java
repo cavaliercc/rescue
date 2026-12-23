@@ -45,8 +45,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         String username = jwtUtil.extractUsername(token);
         if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
-                // 只查账号还在不在：查整行会让 MyBatis 把密码哈希打进日志，而这里每个请求都要走
-                if (userService.exists(username)) {
+                // 账号还在，并且令牌是最近一次改密码之后签发的
+                if (userService.acceptsToken(username, jwtUtil.issuedAt(token))) {
                     UsernamePasswordAuthenticationToken auth =
                             new UsernamePasswordAuthenticationToken(username, null, List.of());
                     auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
