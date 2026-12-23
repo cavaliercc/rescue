@@ -31,15 +31,45 @@ export function loadAmap(): Promise<void> {
   return window._amapLoadPromise
 }
 
-export async function geocodeAddress(address: string): Promise<{ lon: string; lat: string } | null> {
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** 高德按账号限并发，两次请求至少隔开这么久（与后端 AmapService 一致） */
+const REST_GAP_MS = 200
+const REST_TRIES = 4
+let nextRestAt = 0
+
+/** 试了几次还是连不上 / 一直超限：换个点再查也没用，调用方不用接着试 */
+class AmapUnavailable extends Error {}
+
+/**
+ * 高德 Web 服务都从这里走：排队发，撞上并发上限（后端用的是同一个 key）或网络抖了一下就等一会儿再试。
+ * 别的失败原样返回，由调用方看 `status`。
+ */
+async function restGet(path: string, query: Record<string, string | number>): Promise<any> {
   const key = import.meta.env.VITE_AMAP_SERVICE_KEY || import.meta.env.VITE_AMAP_KEY
   if (!key) throw new Error('请在 .env 中配置 VITE_AMAP_SERVICE_KEY')
+  const params = new URLSearchParams({ key })
+  for (const [k, v] of Object.entries(query)) params.set(k, String(v))
 
-  const url = `https://restapi.amap.com/v3/geocode/geo?key=${key}&address=${encodeURIComponent(address)}&output=JSON`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error('地理编码请求失败')
+  for (let attempt = 1; ; attempt++) {
+    const at = Math.max(Date.now(), nextRestAt)
+    nextRestAt = at + REST_GAP_MS
+    await sleep(at - Date.now())
+    let problem: string
+    try {
+      const data = await (await fetch(`https://restapi.amap.com/v3/${path}?${params}`)).json()
+      if (data.status === '1' || !/QPS_HAS_EXCEEDED|ACCESS_TOO_FREQUENT/.test(data.info ?? '')) return data
+      problem = '高德地图请求太多，过一会儿再试'
+    } catch {
+      problem = '连不上高德地图，检查网络后再试'
+    }
+    if (attempt === REST_TRIES) throw new AmapUnavailable(problem)
+    await sleep(600 * attempt)
+  }
+}
 
-  const data = await res.json()
+export async function geocodeAddress(address: string): Promise<{ lon: string; lat: string } | null> {
+  const data = await restGet('geocode/geo', { address })
   if (data.status !== '1' || parseInt(data.count) === 0) return null
 
   const [lon, lat] = data.geocodes[0].location.split(',')
@@ -103,20 +133,11 @@ export async function planDrivingRoute(
   origin: { lon: string; lat: string },
   destination: { lon: string; lat: string },
 ): Promise<AmapRouteResult> {
-  const key = import.meta.env.VITE_AMAP_SERVICE_KEY || import.meta.env.VITE_AMAP_KEY
-  if (!key) throw new Error('请在 .env 中配置 VITE_AMAP_SERVICE_KEY')
-
-  const url =
-    `https://restapi.amap.com/v3/direction/driving` +
-    `?key=${key}` +
-    `&origin=${origin.lon},${origin.lat}` +
-    `&destination=${destination.lon},${destination.lat}` +
-    `&policy=0&output=JSON`
-
-  const res = await fetch(url)
-  if (!res.ok) throw new Error('路径规划请求失败')
-
-  const data = await res.json()
+  const data = await restGet('direction/driving', {
+    origin: `${origin.lon},${origin.lat}`,
+    destination: `${destination.lon},${destination.lat}`,
+    policy: 0,
+  })
   if (data.status !== '1') throw new Error(data.info || '路径规划失败')
 
   const path = data.route?.paths?.[0]
@@ -138,12 +159,6 @@ export async function planDrivingRoute(
 }
 
 // ── 行政区 / 逆地理编码 / 坐标推算（多订单发起用） ──────────────────
-
-function serviceKey(): string {
-  const key = import.meta.env.VITE_AMAP_SERVICE_KEY || import.meta.env.VITE_AMAP_KEY
-  if (!key) throw new Error('请在 .env 中配置 VITE_AMAP_SERVICE_KEY')
-  return key
-}
 
 /** 高德对空字段返回 []，统一压成字符串 */
 function amapStr(v: unknown): string {
@@ -176,12 +191,7 @@ function toDistrictNode(raw: any): DistrictNode {
  * 返回匹配节点本身（含 children），例：fetchDistrict('江苏省') → 省节点 + 13 个地市。
  */
 export async function fetchDistrict(keywords = '', subdistrict = 1): Promise<DistrictNode | null> {
-  const url =
-    `https://restapi.amap.com/v3/config/district?key=${serviceKey()}` +
-    `&keywords=${encodeURIComponent(keywords)}&subdistrict=${subdistrict}&extensions=base`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error('行政区查询请求失败')
-  const data = await res.json()
+  const data = await restGet('config/district', { keywords, subdistrict, extensions: 'base' })
   if (data.status !== '1') throw new Error(data.info || '行政区查询失败')
   const first = data.districts?.[0]
   return first ? toDistrictNode(first) : null
@@ -197,12 +207,7 @@ export interface RegeoResult {
 
 /** 逆地理编码：坐标 → 结构化地址（adcode 即县区代码） */
 export async function regeoPoint(lon: string, lat: string): Promise<RegeoResult | null> {
-  const url =
-    `https://restapi.amap.com/v3/geocode/regeo?key=${serviceKey()}` +
-    `&location=${lon},${lat}&extensions=base&radius=1000&output=JSON`
-  const res = await fetch(url)
-  if (!res.ok) throw new Error('逆地理编码请求失败')
-  const data = await res.json()
+  const data = await restGet('geocode/regeo', { location: `${lon},${lat}`, extensions: 'base', radius: 1000 })
   if (data.status !== '1') throw new Error(data.info || '逆地理编码失败')
 
   const regeo = data.regeocode
@@ -247,9 +252,6 @@ export function randomPointInCircle(
 const ROAD_FACTOR = 1.3
 /** 驾车里程与目标里程的允许偏差 */
 const MILEAGE_TOLERANCE = 0.15
-/** 高德 Web 服务有 QPS 限制，连续调用之间留个间隔 */
-const AMAP_GAP_MS = 120
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** 随机终点最多换几个方向（每个方向最多 4 次规划），与后端 AmapService.DEST_ROUNDS 一致 */
 const DEST_ROUNDS = 3
@@ -276,15 +278,15 @@ export async function pickDestination(
       try {
         const route = await planDrivingRoute(origin, candidate)
         actualKm = route.distance / 1000
-      } catch {
+      } catch (e) {
+        if (e instanceof AmapUnavailable) throw e
         // 该方向无可行驾车路线（跨江、越界等），换个方位角再试
         bearing = (bearing + 90 + Math.random() * 90) % 360
-        await sleep(AMAP_GAP_MS)
         continue
       }
-      await sleep(AMAP_GAP_MS)
 
-      if (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm)) {
+      // 0 = 起终点贴到了同一个路口（景区、江边），跑不了模拟，不算候选
+      if (actualKm > 0 && (!best || Math.abs(actualKm - targetKm) < Math.abs(best.km - targetKm))) {
         best = { point: candidate, km: actualKm }
       }
       if (close(actualKm)) break
@@ -300,7 +302,6 @@ export async function pickDestination(
   if (!best) throw new Error('目的地生成失败：该起点几个方向都规划不出驾车路线')
 
   const geo = await regeoPoint(best.point.lon, best.point.lat)
-  await sleep(AMAP_GAP_MS)
   if (!geo?.address || !geo.adcode) throw new Error('目的地生成失败：逆地理编码无结果')
 
   return { point: best.point, km: best.km, geo }
