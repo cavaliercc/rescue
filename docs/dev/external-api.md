@@ -36,7 +36,7 @@ required photos — step 1 before 到达, step 2 before 开始, steps 3…N befo
 that (it used to upload step 1 right after jisSign at the origin, and steps ≥3 all at jisStart): at 25 % progress it uploads
 **step 1** (e.g. 1016 到达里程照/到达现场照) at that point, then jisArrive → **step 2** (现场/人车合影/车架号…) → at 50 % jisStart →
 **step 3** (上板/施救) → at the route end **steps ≥4** (目的地里程照/到达终点照/卸车/确认书) → jisComplete.
-`TaskService.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done**; `arrivePhotosQueued` /
+`TechnicianFlow.advanceTechnicianFlow` **does not fire the next jis* until the previous photo job is done**; `arrivePhotosQueued` /
 `finishPhotosQueued` (in memory) stop re-uploading on later ticks. `fileTime` uses `PlatformTime` (Beijing; the container is UTC).
 If the route ends while photos are still uploading, the task stays `running` (≤15 min) so batch waves don't release the technician early.
 **Upload endpoint (since 2026-12-04)**: App-channel tasks (not H5 / not KEFU, `StepUpload.jisId` set) upload like the real App via
@@ -46,7 +46,7 @@ fileFromClient=Android, aiCheckPoints=""` — field names from the platform OMS 
 shown on the platform as `fileFromClient=iOS(即拍即传)`). Then, like the App, `GET oms/aiImageRecognition/caseAiImgRecognition/{caseId}/{fileId}`
 (skipped for 确认书 `3`; fileId parsed from the upload response). If the App upload is rejected/throws it **falls back to the H5 upload** below.
 **Whole-track upload after completion (since 2026-12-04)**: after a successful jisComplete on an App-channel task
-(not H5, and not KEFU: 客服执行 has no technician phone, so no positions at all), `TaskService.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
+(not H5, and not KEFU: 客服执行 has no technician phone, so no positions at all), `TechnicianFlow.uploadAppTrack` → `ExternalRescueApiService.uploadAppTrack` posts
 `POST oms/addRescueAppPosPoints` (JSON, technician token) like the real App does right after 完成: `caseId, taskId`(workId)`,
 kilomiles`(haversine over the reported route, km, 2 dp)`, posPointsSignToArrive, posPointsArriveToFinish`; each point
 `{lat, lon, type:"unknow", time, ang:-1, speed:-1}` in WGS-84 with Beijing time (report logs are server-local/UTC). The split is the

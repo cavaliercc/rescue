@@ -6,6 +6,16 @@
 
 `TaskService` runs **many concurrent tasks**, keyed by `taskId` (`TASK_<epochMillis>`) in an in-memory `ConcurrentHashMap<String, TaskContext>` and mirrored to the `rescue_task` table. Each task walks a list of route points, calling `ExternalRescueApiService.reportLocation()` once per `intervalSeconds` via a shared `ThreadPoolTaskScheduler` (`TaskSchedulerConfig`). State per task: `idle → running ↔ paused → stopped/completed`.
 
+代码分在 `com.rescue.service` 的几个类里（都由 `TaskService` 建，不是单独的 Bean）：
+
+| 类 | 管什么 |
+|---|---|
+| `TaskService` | 对外的入口（启动 / 暂停 / 继续 / 停止 / 续跑 / 查状态和日志）、逐点上报的节拍、存库和重启恢复、过程中报备 |
+| `TechnicianFlow` | 签收 → 到达 → 开始 → 完成（三种通道）、照片闸门、停止点、完工轨迹上传 |
+| `AutoDuty` | 车辆位置上报，自动上班 / 下班 |
+| `StageHooks` | 步骤钩子（「到达时报备」这类） |
+| `TaskStatuses` / `TaskContext` / `AppTrack` | 拼状态 / 内存里的一个任务 / 完工整段轨迹 |
+
 - **Persistence & restart**: `start`/`pause`/`resume`/`stop` and every report tick write status + `currentPointIndex` + serialized `logsJson`/`routePointsJson` to `rescue_task`. On boot, `@PostConstruct init()` reloads all rows with `status='running'` and reschedules them, so tasks survive a restart.
 - **taskId vs workId**: lookups (`getStatus`, `getLogs`, pause/resume/stop) accept either the internal `taskId` or the external `workId` — active tasks are searched first, then the DB. Only one active (running/paused) task is allowed per `caseId`.
 - **Auto technician flow**: when `autoTechnicianFlow=true` (requires `workId`), the task auto-fires jisSign on start, then jisArrive / jisStart / jisComplete as route progress crosses 25% / 50% / 100% (`triggerSign/Arrive/Start/Complete`, each with one retry via `tryWithRetry`). A technician can only hold **one** in-flight task on the external platform (`技师已经有执行中的任务，不能同时签收其他任务!`), so two concurrent auto-flow tasks sharing a jisId will strand all but the first at 供应商已调度 — which is why the batch page rotates technicians and caps a batch at the number of available ones.

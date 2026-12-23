@@ -1,6 +1,5 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +26,7 @@ class SwapBusyTechTest {
     private OrderSimulation sim;
     private TechBusy busy;
     private TaskService tasks;
-    private RescueAgentTools tools;
+    private SimulationTools tools;
     private final OrderSimulation.Tech hu = new OrderSimulation.Tech("hu", "101", "胡伟", null);
     private final OrderSimulation.Tech chen = new OrderSimulation.Tech("chen", "102", "陈", null);
     private final OrderSimulation.Tech wang = new OrderSimulation.Tech("555", "555", "技师王", null);
@@ -38,27 +37,11 @@ class SwapBusyTechTest {
         sim = mock(OrderSimulation.class);
         busy = mock(TechBusy.class);
         tasks = mock(TaskService.class);
-        tools = build(tasks, sim, busy);
+        tools = new SimulationTools(null, tasks, sim, null, null, busy);
         when(sim.candidates()).thenReturn(List.of(hu, chen, wang));
         when(sim.candidatesFor(anyInt())).thenReturn(List.of(hu, chen, wang));
         when(tasks.activeTaskIds(isNull(), anyString())).thenReturn(List.of());
         when(busy.blockingFor(anyString(), anyInt())).thenReturn(List.of());
-    }
-
-    /** 只填用得到的依赖，其余传 null（按类型填，构造器加参数时不用跟着改） */
-    private static RescueAgentTools build(Object... deps) {
-        try {
-            java.lang.reflect.Constructor<?> c = RescueAgentTools.class.getConstructors()[0];
-            Object[] args = new Object[c.getParameterCount()];
-            for (int i = 0; i < args.length; i++) {
-                Class<?> t = c.getParameterTypes()[i];
-                if (t == ObjectMapper.class) args[i] = new ObjectMapper();
-                for (Object d : deps) if (t.isInstance(d)) args[i] = d;
-            }
-            return (RescueAgentTools) c.newInstance(args);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private OrderSimulation.Plan plan(String tech, OrderSimulation.Tech chosen, boolean needDispatch) {
@@ -92,7 +75,7 @@ class SwapBusyTechTest {
     }
 
     private PendingActions.Proposal simulate(Map<String, Object> args) {
-        return (PendingActions.Proposal) tools.all().stream().filter(t -> t.name().equals("simulate_order")).findFirst().orElseThrow()
+        return (PendingActions.Proposal) tools.tools().stream().filter(t -> t.name().equals("simulate_order")).findFirst().orElseThrow()
                 .handler().apply(args);
     }
 

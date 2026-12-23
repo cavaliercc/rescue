@@ -23,7 +23,7 @@
 - **会话无状态**：前端（`localStorage.agentChat`）每次把 user/assistant 文本历史整段带上来；后端 `AgentService.sanitize`
   只收这两种角色的纯文本（丢掉 system 等）、最多 20 条、最后一条必须是 user。工具调用的中间消息只活在这一轮里，
   执行过的工具以 `steps`（名字 / 参数 / 成败 / 结果预览 / 耗时）回给页面折叠展示。单个工具结果喂给模型前截到 8000 字符。
-- **工具**（`RescueAgentTools`，直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
+- **工具**（一族一个类：`QueryTools`、`SimulationTools`、`OrderFlowTools` …，由 `RescueAgentTools.all()` 按固定顺序拼起来；直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
   `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order` `xpeng_check` `xpeng_run_status`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
@@ -61,7 +61,7 @@
   （指定别人就拒）；未调度的单用指定技师，没指定挑第一位空闲的（先 hu / chen，再 1057 别的技师）。
   **技师不限 hu / chen**：`OrderSimulation.candidates()` = hu / chen + `VehicleTasks.bindings()`（1057 绑了车的技师），`tech` 可以是
   key / 姓名（唯一包含也行）/ jisId。没有 App 账号的技师（`Tech.app()==false`，key=jisId）任务走 `KEFU` 通道、由客服账号代点，确认卡会写；
-  已调度给非 hu/chen 的单也照此跑。没点名技师、默认那位在平台上被别的单占着时，`RescueAgentTools.swapBusyTech` 自动换一位本地和平台都空着的
+  已调度给非 hu/chen 的单也照此跑。没点名技师、默认那位在平台上被别的单占着时，`SimulationTools.swapBusyTech` 自动换一位本地和平台都空着的
   （路线不重算，确认卡第一条 ⚠ 写明换人）。`resume_order` / `tech_busy` / `simulate_orders(techs)` 同样认这些技师；批量不点名时用 1057 所有绑了车、本系统手上没任务的技师（见下）。
   车辆默认按 `preDispatch.vehicles`（供应商账号查监控中心）找技师绑定的在线车，`AGENT_VEH_ID` 可固定。
   **别的救援公司的 App 技师**（2026-12-07 接入）：`.env` 的 `EXTERNAL_RESCUE_APP_TECHS=账号,appUUID,deviceToken[,密码];…`
@@ -490,7 +490,7 @@
   AI助手发起的再发 `agent-notice` 事件——AI助手页开着时在对话里记一条「【后台】标题\n完成 / 失败 / 已撤销：…」（系统提示里说明它是真实结果）。
   拉到的位置和看过的 id 存 `localStorage`（`agentNoticeAfter` / `agentNoticeSeen`），多个标签页只弹一次、刷新不重弹。
   2026-12-03 临时环境 + 浏览器实测：排上结算再撤销，30 s 内右上角弹「后台已撤销」，对话里多一条【后台】；刷新页面不再弹。
-- **加工具**：在 `RescueAgentTools.all()` 里加一个 `AgentTool`；会动平台的设 `write=true` 并返回 `Proposal`，
+- **加工具**：在对应的族（`ToolFamily` 的子类，如改订单的 `OrderEditTools`）里加一个 `AgentTool`，拼参数 / 读参数用 `ToolSupport`；新的族在 `RescueAgentTools.all()` 里接上；会动平台的设 `write=true` 并返回 `Proposal`，
   同时更新 `AgentService.SYSTEM_PROMPT` 的规则段。
 - **已实跑验证**（2026-11-29，临时 Postgres + 假的兼容服务 + 真实 SOS 平台）：未登录 401、其它路由仍开放；
   `task_status` / `platform_status` / `query_order`（2611032700003 → 36）/ `list_orders` / `list_customers` 都返回真实数据。

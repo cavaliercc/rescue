@@ -225,7 +225,7 @@ public class OrderDispatch {
         ApiResponse<Object> r = companies.companyList(new LinkedHashMap<>(Map.of("companyName", name)));
         if (r.getCode() != 200) throw new IllegalStateException("查救援公司失败：" + r.getMsg());
         List<Company> out = new ArrayList<>();
-        for (Object o : RescueAgentTools.rowsOf(r.getData())) {
+        for (Object o : ToolSupport.rowsOf(r.getData())) {
             if (!(o instanceof Map<?, ?> m)) continue;
             Integer cid = OrderSimulation.intOrNull(m.get("companyId") != null ? m.get("companyId") : m.get("id"));
             if (cid != null) out.add(new Company(cid, OrderSimulation.str(m.get("companyName"))));

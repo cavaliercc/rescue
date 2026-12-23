@@ -168,7 +168,7 @@ class OrderList {
         out.put("count", rows.size());
         out.put("hasMore", more);
         List<Object> slim = new ArrayList<>();
-        for (Object r : rows) slim.add(RescueAgentTools.pick(r, rowFields));
+        for (Object r : rows) slim.add(ToolSupport.pick(r, rowFields));
         out.put("rows", slim);
     }
 
@@ -189,7 +189,7 @@ class OrderList {
         }
         body.put("startRow", start);
         body.put("maxSize", size);
-        Object data = RescueAgentTools.unwrap(orders.queryOrderManage(body));
-        return new Page(RescueAgentTools.rowsOf(data), data instanceof Map<?, ?> m ? OrderSimulation.intOrNull(m.get("totalNum")) : null);
+        Object data = ToolSupport.unwrap(orders.queryOrderManage(body));
+        return new Page(ToolSupport.rowsOf(data), data instanceof Map<?, ?> m ? OrderSimulation.intOrNull(m.get("totalNum")) : null);
     }
 }

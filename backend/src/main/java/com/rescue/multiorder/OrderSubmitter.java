@@ -1,7 +1,7 @@
 package com.rescue.multiorder;
 
 import com.rescue.agent.OrderCreation;
-import com.rescue.agent.RescueAgentTools;
+import com.rescue.agent.ToolSupport;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.dto.ApiResponse;
@@ -129,7 +129,7 @@ public class OrderSubmitter {
                 return new Outcome(Result.SILENT, null, "没收到平台的结果（" + why + "），也查不了订单列表。单可能已经建成，重发前先按车牌查一下");
             }
             List<String> hits = new ArrayList<>();
-            for (Object o : RescueAgentTools.rowsOf(resp.getData())) {
+            for (Object o : ToolSupport.rowsOf(resp.getData())) {
                 if (!(o instanceof Map<?, ?> m) || known.contains(text(m.get("caseId")))) continue;
                 if (!same(m, body, "vehNo", true) || !same(m, body, "userPhone", false)) continue;
                 (same(m, body, "rescueAddress", false) ? hits : similar).add(text(m.get("caseId")));

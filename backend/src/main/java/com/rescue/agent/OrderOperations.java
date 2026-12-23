@@ -896,7 +896,7 @@ public class OrderOperations {
     TaskRow activeTask(String caseId) {
         ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
         if (resp == null || resp.getCode() != 200) return null;
-        for (Object item : RescueAgentTools.rowsOf(resp.getData())) {
+        for (Object item : ToolSupport.rowsOf(resp.getData())) {
             if (!(item instanceof Map<?, ?> t)) continue;
             Integer stObj = OrderSimulation.intOrNull(t.get("taskStatus"));
             int st = stObj == null ? -1 : stObj;

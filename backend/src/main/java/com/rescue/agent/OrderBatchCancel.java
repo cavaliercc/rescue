@@ -196,7 +196,7 @@ public class OrderBatchCancel {
             body.put("startRow", start);
             body.put("maxSize", size);
             if (fromOrg != null) body.put("caseFromOrgId", fromOrg);
-            List<Object> rows = RescueAgentTools.rowsOf(OrderSimulation.unwrap(orders.queryOrderManage(body), "查订单列表"));
+            List<Object> rows = ToolSupport.rowsOf(OrderSimulation.unwrap(orders.queryOrderManage(body), "查订单列表"));
             for (Object o : rows) {
                 if (!(o instanceof Map<?, ?> r)) continue;
                 String id = OrderSimulation.str(r.get("caseId"));

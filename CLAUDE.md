@@ -73,14 +73,15 @@ protection on a private repo needs GitHub Pro. Changes to `main` go through a PR
 entity/      → MyBatis-Plus entities (RescueCase, RescueTask, User, Report{Category,Scene,Record}) with @TableName/@TableId (Lombok @Data)
 mapper/      → BaseMapper extensions; no XML needed for basic CRUD
 service/     → Business logic; TaskService runs many concurrent tasks, persisted to the rescue_task table
+              (its parts: TechnicianFlow = the four steps + photo gate, AutoDuty = vehicle position + clock in/out, StageHooks)
 dto/         → Request/response DTOs; ApiResponse<T> wraps all responses
               (code=200 success; fail() sets a non-200 code with msg)
 config/      → SecurityConfig, CorsConfig, MyBatisPlusConfig, RestTemplateConfig, TaskSchedulerConfig
 security/    → JwtUtil (JJWT, create/validate) + JwtAuthFilter (OncePerRequestFilter)
 util/        → Sm2Util (SM2 C1C3C2 encryption for external auto-login password)
 controller/  → REST endpoints (see API Routes); ExternalCaller auto-fills the cached operator token for SOS proxies
-agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
-              one class per tool family (Order*/Batch*/Report*/Vehicle*/Xpeng*), PendingActions (Proposal → confirm),
+agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry: joins the
+              *Tools families, which only describe the tools and read their arguments), the logic in Order*/Batch*/Report*/Vehicle*/Xpeng*, PendingActions (Proposal → confirm),
               TechBusy (technician occupancy), JdbcActionLog (操作记录), BatchSimulation (batch queue, also used by the 多订单发起 page)
 multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent in a background thread (survives restarts);
               OrderSubmitter = the one safe way to create a platform order (no answer → look it up by plate, never re-send blindly)
@@ -145,7 +146,7 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 - **`supplierDispatch` 的 `realRescueCategory` 会覆盖订单救援项目**，必须传订单原项目。
 - **改字段两边都要改**：`TaskStartRequest` ↔ `TaskController` 手工映射（报备字段走 `readReport`，`SimOptions` 共用）；`OrderMock` ↔ `utils/mock.ts` / `constants/rescue.ts`；
   `OrderList.STATUSES` ↔ `constants/rescue.ts` 的 `ORDER_STATUSES`；`AmapService` ↔ `utils/amap.ts`（同一算法）。
-- **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具在 `RescueAgentTools.all()` 里加，并更新 `AgentService.SYSTEM_PROMPT`。
+- **AI助手写工具**一律先预检、返回 `Proposal`，用户确认后才执行；新增工具加在对应的族（`ToolFamily` 子类，如 `OrderEditTools`）里，并更新 `AgentService.SYSTEM_PROMPT`。
   改系统提示词或加 / 改工具前后跑一遍 AI助手回归评测 `AgentEvalTest`（真实大模型、工具全 mock，见 `docs/dev/agent.md`「回归评测」）。
 - **老库迁移**：`db/*.sql` 只在全新 Postgres 卷上执行；新表 / 新列优先在启动时 `CREATE TABLE / ADD COLUMN IF NOT EXISTS`。
 - **坐标系**：路线、页面、本地日志都是 GCJ-02；App 通道上报（逐点轨迹、车辆位置、技师各步骤、照片）发 WGS-84，在发送处用 `CoordUtil.gcj02ToWgs84` 转一次。
