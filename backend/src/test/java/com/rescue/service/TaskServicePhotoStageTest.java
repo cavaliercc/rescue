@@ -341,6 +341,18 @@ class TaskServicePhotoStageTest {
         verify(files, times(4)).uploadStepPhotosAsync(any(), any(), any());
     }
 
+    /** 完工照片恰好在「先不点完成」和「要不要等照片」两次判断之间传完：下一拍仍要去点完成，不能直接收尾 */
+    @Test
+    void finishPhotosDoneBetweenTheTwoChecksStillLeadToComplete() {
+        java.util.concurrent.Future<?> job = mock(java.util.concurrent.Future.class);
+        when(job.isDone()).thenReturn(false, true);
+        doReturn(job).when(files).uploadStepPhotosAsync(argThat(r -> r != null && r.minStep() == 4), any(), any());
+        start(null, true);
+        runAllTicks();
+        verify(api, times(1)).technicianComplete(anyString(), any(), any());
+        assertEquals(TaskService.TaskState.completed, service.getStatus(taskId).getState());
+    }
+
     @Test
     void stopAfterStartedNeverUploadsFinishPhotos() {
         start("started", true);

@@ -198,6 +198,8 @@ public class TaskService {
         /** 第 1 步照片（到达前）/ 第 4 步起的照片（完成前）是否已发起上传，避免每一拍重复传 */
         private volatile boolean arrivePhotosQueued;
         private volatile boolean finishPhotosQueued;
+        /** 最近一次推进被没传完的照片挡住了：后面还有步骤要点，路线跑完也不能收尾 */
+        private volatile boolean heldByPhotos;
         /** 点「到达」成功时已上报的点数：完工整段轨迹按它切成「签收→到达」「到达→完成」两段（只在内存，缺了按 25% 估） */
         private volatile Integer arriveReportedCount;
         private volatile String photoMessage;
@@ -1178,26 +1180,26 @@ public class TaskService {
     private void advanceTechnicianFlow(TaskContext ctx, double progress) {
         RescueTask entity = ctx.getEntity();
         if (!Boolean.TRUE.equals(entity.getAutoTechnicianFlow()) || ctx.getPoints().isEmpty()) return;
-        if (!photosIdle(ctx)) return;
+        if (heldByPhotos(ctx)) return;
         int limit = stepIndex(entity.getStopAfter());
         if (limit >= 2 && progress >= 0.25 && !Boolean.TRUE.equals(entity.getArrived())) {
             if (!ctx.isArrivePhotosQueued()) {
                 ctx.setArrivePhotosQueued(true);
                 startStepPhotos(ctx, 1, 1, "到达照片");
-                if (!photosIdle(ctx)) return;
+                if (heldByPhotos(ctx)) return;
             }
             triggerArrive(ctx);
-            if (!photosIdle(ctx)) return;
+            if (heldByPhotos(ctx)) return;
         }
         if (limit >= 3 && progress >= 0.50 && Boolean.TRUE.equals(entity.getArrived()) && !Boolean.TRUE.equals(entity.getStarted())) {
             triggerStart(ctx);
-            if (!photosIdle(ctx)) return;
+            if (heldByPhotos(ctx)) return;
         }
         if (limit >= 4 && progress >= 1.00 && Boolean.TRUE.equals(entity.getStarted()) && !Boolean.TRUE.equals(entity.getCompleted())) {
             if (!ctx.isFinishPhotosQueued()) {
                 ctx.setFinishPhotosQueued(true);
                 startStepPhotos(ctx, 4, Integer.MAX_VALUE, "完工照片");
-                if (!photosIdle(ctx)) return;
+                if (heldByPhotos(ctx)) return;
             }
             triggerComplete(ctx);
         }
@@ -1244,6 +1246,13 @@ public class TaskService {
         return job == null || job.isDone();
     }
 
+    /** 照片还没传完，这一拍不往下走 */
+    private static boolean heldByPhotos(TaskContext ctx) {
+        boolean held = !photosIdle(ctx);
+        ctx.setHeldByPhotos(held);
+        return held;
+    }
+
     /** 路线已跑完，但照片还在传（或传完还没来得及点完成）——任务先别结束 */
     private boolean waitingForPhotos(TaskContext ctx) {
         RescueTask entity = ctx.getEntity();
@@ -1255,8 +1264,8 @@ public class TaskService {
             log.warn("[photo] 任务 {} 跑完后等照片/完成超时，按已完成收尾", entity.getTaskId());
             return false;
         }
-        // 照片传完后的那一拍会先 advanceTechnicianFlow 去点开始 / 完成，再来这里判断，所以只需等照片
-        return !photosIdle(ctx);
+        // 不能看此刻照片传没传完：它可能刚好在「先不点完成」之后传完，那样就没有下一拍去点完成，单子停在救援中
+        return ctx.isHeldByPhotos();
     }
 
     private void startStepPhotos(TaskContext ctx, int minStep, int maxStep, String label) {
