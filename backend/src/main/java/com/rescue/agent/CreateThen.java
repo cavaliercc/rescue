@@ -86,7 +86,7 @@ record CreateThen(String action, String company, List<String> technicians, doubl
     }
 
     /**
-     * @param propose 工具名 + 参数 → 预检出的操作（RescueAgentTools 里现成的写工具）
+     * @param propose 工具名 + 参数 → 预检出的操作（现成的写工具，见 {@link CreateTools}）
      * @return 建单结果 + 后一步结果；有 taskId / batchId 就带到顶层，页面据此挂进度卡
      */
     Map<String, Object> run(OrderCreation.Result created, BiFunction<String, Map<String, Object>, PendingActions.Proposal> propose) {

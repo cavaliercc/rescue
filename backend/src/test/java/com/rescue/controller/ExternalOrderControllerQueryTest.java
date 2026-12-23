@@ -1,6 +1,6 @@
 package com.rescue.controller;
 
-import com.rescue.agent.RescueAgentTools;
+import com.rescue.agent.ToolSupport;
 import com.rescue.dto.ApiResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpEntity;
@@ -35,7 +35,7 @@ class ExternalOrderControllerQueryTest {
         ApiResponse<Object> r = whenPlatformSays(Map.of("retCode", 4098, "retMsg", "未查询到满足条件的数据", "list", List.of(),
                 "totalNum", 0, "curRecordNum", 0, "nextStartRow", 0));
         assertEquals(200, r.getCode());
-        assertEquals(List.of(), RescueAgentTools.rowsOf(r.getData()));
+        assertEquals(List.of(), ToolSupport.rowsOf(r.getData()));
         assertEquals(0, ((Map<?, ?>) r.getData()).get("totalNum"));
     }
 

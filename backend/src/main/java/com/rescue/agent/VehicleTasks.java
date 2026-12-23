@@ -62,7 +62,7 @@ public class VehicleTasks {
         Map<String, Object> resp = get("/api/oms/queryBindVehJis/" + orgId);
         if (resp == null) return null;
         List<Binding> out = new ArrayList<>();
-        for (Object o : RescueAgentTools.rowsOf(resp)) {
+        for (Object o : ToolSupport.rowsOf(resp)) {
             if (!(o instanceof Map<?, ?> m) || m.get("vehId") == null || m.get("jisId") == null) continue;
             out.add(new Binding(String.valueOf(m.get("vehId")), OrderSimulation.str(m.get("vehNo")),
                     String.valueOf(m.get("jisId")), OrderSimulation.str(m.get("jisName"))));

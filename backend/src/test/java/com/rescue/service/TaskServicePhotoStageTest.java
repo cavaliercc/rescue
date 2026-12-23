@@ -321,7 +321,7 @@ class TaskServicePhotoStageTest {
         }
         logs.add(logs.get(1)); // 续跑重报同一 seq，只算一次
 
-        TaskService.AppTrack t = TaskService.buildAppTrack(logs, 1, java.time.ZoneOffset.UTC);
+        AppTrack t = AppTrack.of(logs, 1, java.time.ZoneOffset.UTC);
 
         assertEquals(1, t.signToArrive().size());
         assertEquals(2, t.arriveToFinish().size());

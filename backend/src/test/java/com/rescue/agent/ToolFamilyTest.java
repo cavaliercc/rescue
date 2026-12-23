@@ -1,13 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.ProblemReportCfgController;
-import com.rescue.controller.ReportController;
 import com.rescue.dto.ApiResponse;
-import com.rescue.service.ReportSimulationService;
-import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,35 +17,21 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class RescueAgentToolsTest {
+/** 订单号参数：平台单号直接用，外部单号反查成平台单号 */
+class ToolFamilyTest {
 
     private ExternalOrderController orders;
-    private RescueAgentTools tools;
+    private ToolFamily tools;
 
     @BeforeEach
     void setUp() {
         orders = mock(ExternalOrderController.class);
-        tools = new RescueAgentTools(
-                orders,
-                mock(ExternalAuthController.class),
-                mock(TaskService.class),
-                mock(ReportController.class),
-                mock(ProblemReportCfgController.class),
-                mock(ReportSimulationService.class),
-                mock(OrderSimulation.class),
-                mock(OrderCreation.class),
-                mock(BatchSimulation.class),
-                mock(ReportFiling.class),
-                mock(ActionLog.class),
-                mock(OrderResume.class),
-                mock(OrderClosing.class),
-                mock(TechBusy.class),
-                mock(OrderDispatch.class),
-                mock(OrderOperations.class),
-                mock(OrderAudit.class),
-                mock(OrderDuty.class),
-                mock(OrderRespond.class),
-                new ObjectMapper());
+        tools = new ToolFamily(orders) {
+            @Override
+            List<AgentTool> tools() {
+                return List.of();
+            }
+        };
     }
 
     @Test

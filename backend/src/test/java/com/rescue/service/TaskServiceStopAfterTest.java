@@ -246,17 +246,17 @@ class TaskServiceStopAfterTest {
 
     @Test
     void routeLengthIsTheSumOfItsLegs() {
-        double km = TaskService.routeKm(List.of(new TaskService.RoutePoint("118.70", "32.00"),
+        double km = TechnicianFlow.routeKm(List.of(new TaskService.RoutePoint("118.70", "32.00"),
                 new TaskService.RoutePoint("118.70", "32.01"), new TaskService.RoutePoint("x", "y")));
         assertTrue(Math.abs(km - 1.112) < 0.01, "0.01° 纬度约 1.11 km：" + km);
     }
 
     @Test
     void unknownStopValuesMeanRunToTheEnd() {
-        assertEquals(null, TaskService.normalizeStopAfter("completed"));
-        assertEquals(null, TaskService.normalizeStopAfter("乱写"));
-        assertEquals("arrived", TaskService.normalizeStopAfter(" Arrived "));
-        assertEquals(4, TaskService.stepIndex(null));
-        assertEquals(2, TaskService.stepIndex("arrived"));
+        assertEquals(null, TechnicianFlow.normalizeStopAfter("completed"));
+        assertEquals(null, TechnicianFlow.normalizeStopAfter("乱写"));
+        assertEquals("arrived", TechnicianFlow.normalizeStopAfter(" Arrived "));
+        assertEquals(4, TechnicianFlow.stepIndex(null));
+        assertEquals(2, TechnicianFlow.stepIndex("arrived"));
     }
 }

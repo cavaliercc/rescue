@@ -194,7 +194,7 @@ public class TechBusy {
 
     private boolean stillBlocking(String caseId, String jisId) {
         try {
-            for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
+            for (Object t : ToolSupport.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
                 if (t instanceof Map<?, ?> m && jisId.equals(String.valueOf(m.get("dispatchJisId")))) {
                     Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
                     if (st != null && blocking(st)) return true;
@@ -221,13 +221,13 @@ public class TechBusy {
             body.put("maxSize", PAGE);
             ApiResponse<Object> resp = orders.queryOrderManage(body);
             if (resp.getCode() != 200) throw new IllegalStateException("查订单列表失败：" + resp.getMsg());
-            List<Object> rows = RescueAgentTools.rowsOf(resp.getData());
+            List<Object> rows = ToolSupport.rowsOf(resp.getData());
             scanned += rows.size();
             for (Object r : rows) {
                 if (!(r instanceof Map<?, ?> o) || !IN_FLIGHT.contains(String.valueOf(o.get("caseStatus")))) continue;
                 String caseId = String.valueOf(o.get("caseId"));
                 jobs.add(pool.submit(() -> {
-                    for (Object t : RescueAgentTools.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
+                    for (Object t : ToolSupport.rowsOf(orders.queryRescueTaskListByCaseId(caseId).getData())) {
                         if (!(t instanceof Map<?, ?> m) || m.get("dispatchJisId") == null) continue;
                         Integer st = OrderSimulation.intOrNull(m.get("taskStatus"));
                         int s = st == null ? 0 : st;

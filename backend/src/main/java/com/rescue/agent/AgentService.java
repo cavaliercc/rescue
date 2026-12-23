@@ -59,7 +59,7 @@ public class AgentService {
         if (!"simulate_orders".equals(tool)) return false;
         try {
             Map<?, ?> a = mapper.readValue(args == null || args.isBlank() ? "{}" : args, Map.class);
-            return RescueAgentTools.boolArg(toStringKeys(a), "settle", false) || a.get("settleStopAt") != null;
+            return ToolSupport.boolArg(toStringKeys(a), "settle", false) || a.get("settleStopAt") != null;
         } catch (Exception e) {
             return true;
         }

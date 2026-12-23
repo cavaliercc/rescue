@@ -994,7 +994,7 @@ public class OrderSimulation {
     Map<String, Object> firstRescueTask(String caseId) {
         ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
         if (resp.getCode() != 200) return null;
-        for (Object row : RescueAgentTools.rowsOf(resp.getData())) {
+        for (Object row : ToolSupport.rowsOf(resp.getData())) {
             if (!(row instanceof Map<?, ?> m)) continue;
             Integer st = intOrNull(m.get("taskStatus"));
             if (st != null && (st == 40 || st == 44)) continue;

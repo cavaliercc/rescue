@@ -31,7 +31,7 @@ class AgentServiceTest {
     }
 
     private static AgentTool tool(String name, java.util.function.Function<Map<String, Object>, Object> fn) {
-        return new AgentTool(name, "test", RescueAgentTools.schema(Map.of()), false, fn);
+        return new AgentTool(name, "test", ToolSupport.schema(Map.of()), false, fn);
     }
 
     private static Map<String, Object> toolCallAnswer(String id, String name, String args) {
@@ -143,7 +143,7 @@ class AgentServiceTest {
     void aWriteToolOnlyProposesAndRunsAfterTheOwnerConfirms() {
         answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("不该走到第二轮"));
         int[] runs = {0};
-        AgentService svc = service(8, new AgentTool("simulate_order", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(8, new AgentTool("simulate_order", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("模拟订单 1", "会调度胡伟", () -> ++runs[0])));
 
         AgentService.Reply reply = svc.chat(ask("跑一下 1"), "admin");
@@ -213,7 +213,7 @@ class AgentServiceTest {
     void withAutoConfirmAWriteToolRunsRightAwayAndTheModelSeesTheResult() {
         answers(toolCallAnswer("c1", "simulate_order", "{\"caseId\":\"1\"}"), textAnswer("已启动"));
         int[] runs = {0};
-        AgentService svc = service(8, new AgentTool("simulate_order", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(8, new AgentTool("simulate_order", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("模拟订单 1", "会调度胡伟", () -> { runs[0]++; return Map.of("taskId", "TASK_1"); })));
 
         AgentService.Reply reply = svc.chat(ask("跑一下 1"), "admin", true);
@@ -231,7 +231,7 @@ class AgentServiceTest {
     @Test
     void anAutoRunFailureIsReportedNotThrown() {
         answers(toolCallAnswer("c1", "cancel_task", "{}"), textAnswer("撤不回"));
-        AgentService svc = service(8, new AgentTool("cancel_task", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(8, new AgentTool("cancel_task", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("撤回", "s", () -> { throw new IllegalStateException("[已到达->已取消：错误的操作流程]"); })));
 
         AgentService.Reply reply = svc.chat(ask("撤回"), "admin", true);
@@ -249,7 +249,7 @@ class AgentServiceTest {
         replies[max + 1] = textAnswer("好了");
         answers(replies);
         int[] runs = {0};
-        AgentService svc = service(max + 3, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(max + 3, new AgentTool("w", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("写", "s", () -> ++runs[0])));
 
         AgentService.Reply reply = svc.chat(ask("连着做很多次"), "admin", true);
@@ -269,9 +269,9 @@ class AgentServiceTest {
                 textAnswer("都派好了"));
         int[] runs = {0};
         AgentService svc = service(8,
-                new AgentTool("create_orders", "t", RescueAgentTools.schema(Map.of()), true,
+                new AgentTool("create_orders", "t", ToolSupport.schema(Map.of()), true,
                         args -> new PendingActions.Proposal("建单", "s", () -> ++runs[0])),
-                new AgentTool("dispatch_order", "t", RescueAgentTools.schema(Map.of()), true,
+                new AgentTool("dispatch_order", "t", ToolSupport.schema(Map.of()), true,
                         args -> new PendingActions.Proposal("派单", "s", () -> ++runs[0])));
 
         AgentService.Reply reply = svc.chat(ask("建 3 单并派单"), "admin", true);
@@ -291,7 +291,7 @@ class AgentServiceTest {
         twice.put("tool_calls", List.of(((List<Map<String, Object>>) twice.get("tool_calls")).get(0), second));
         answers(twice, textAnswer("已下单"));
         int[] runs = {0};
-        AgentService svc = service(8, new AgentTool("xpeng_create", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(8, new AgentTool("xpeng_create", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("小鹏报案 广州市 拖车 + 换胎", "s", () -> ++runs[0])));
 
         AgentService.Reply reply = svc.chat(ask("新建一单"), "admin", true);
@@ -307,7 +307,7 @@ class AgentServiceTest {
     void differentArgumentsAreNotDuplicates() {
         answers(toolCallAnswer("c1", "w", "{\"caseId\":\"1\"}"), toolCallAnswer("c2", "w", "{\"caseId\":\"2\"}"), textAnswer("好"));
         int[] runs = {0};
-        AgentService svc = service(8, new AgentTool("w", "t", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(8, new AgentTool("w", "t", ToolSupport.schema(Map.of()), true,
                 args -> new PendingActions.Proposal("写", "s", () -> ++runs[0])));
         svc.chat(ask("两单"), "admin", true);
         assertEquals(2, runs[0]);
@@ -356,7 +356,7 @@ class AgentServiceTest {
         in.put("c", List.of());
         in.put("d", Map.of("x", "", "y", 1));
         in.put("e", "keep");
-        assertEquals(Map.of("d", Map.of("y", 1), "e", "keep"), RescueAgentTools.compact(in));
+        assertEquals(Map.of("d", Map.of("y", 1), "e", "keep"), ToolSupport.compact(in));
     }
 
     @Test
@@ -364,7 +364,7 @@ class AgentServiceTest {
         java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
         for (String name : AgentService.ALWAYS_CONFIRM) {
             seen.clear();
-            AgentService svc = service(4, new AgentTool(name, "test", RescueAgentTools.schema(Map.of()), true,
+            AgentService svc = service(4, new AgentTool(name, "test", ToolSupport.schema(Map.of()), true,
                     a -> new PendingActions.Proposal(name, "s", ran::incrementAndGet)));
             answers(toolCallAnswer("c1", name, "{}"), textAnswer("请点确认"));
 
@@ -396,7 +396,7 @@ class AgentServiceTest {
 
     @Test
     void whatWasAlreadyDoneSurvivesAModelFailureLaterInTheTurn() {
-        AgentService svc = service(4, new AgentTool("create_orders", "test", RescueAgentTools.schema(Map.of()), true,
+        AgentService svc = service(4, new AgentTool("create_orders", "test", ToolSupport.schema(Map.of()), true,
                 a -> new PendingActions.Proposal("建单 南京市 2 单", "s", () -> Map.of("caseIds", List.of("2612222700001")))));
         answersThenFails(toolCallAnswer("c1", "create_orders", "{}"));
 

@@ -369,7 +369,7 @@ public class OrderAudit {
         ApiResponse<Object> resp = orders.queryRescueTaskListByCaseId(caseId);
         if (resp == null || resp.getCode() != 200) return null;
         String fallback = null;
-        for (Object item : RescueAgentTools.rowsOf(resp.getData())) {
+        for (Object item : ToolSupport.rowsOf(resp.getData())) {
             if (!(item instanceof Map<?, ?> t)) continue;
             String taskId = OrderSimulation.str(t.get("taskId"));
             if (taskId.isBlank()) continue;
