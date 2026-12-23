@@ -439,10 +439,10 @@ function close(value: boolean) {
 .vf-slot.is-filled { border-style: solid; }
 .vf-slot.is-active { border-style: solid; border-color: var(--rc-primary); box-shadow: var(--rc-ring); }
 .vf-slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.85; }
-.vf-slot-tip { font-size: 11px; }
+.vf-slot-tip { font-size: 12px; }
 .vf-slot-name {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 0;
-  font-size: 11px; text-align: center; background: rgba(15, 23, 42, 0.62); color: #fff;
+  font-size: 12px; text-align: center; background: rgba(15, 23, 42, 0.62); color: #fff;
 }
 
 .vf-preview {
@@ -452,8 +452,8 @@ function close(value: boolean) {
 }
 .vf-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .vf-preview-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--rc-text-3); font-size: 13px; }
-.vf-preview-sub { font-size: 11px; }
+.vf-preview-sub { font-size: 12px; }
 .vf-preview-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
-.vf-file { font-size: 11px; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vf-open { font-size: 11px; color: var(--rc-primary); text-decoration: none; }
+.vf-file { font-size: 12px; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vf-open { font-size: 12px; color: var(--rc-primary); text-decoration: none; }
 </style>

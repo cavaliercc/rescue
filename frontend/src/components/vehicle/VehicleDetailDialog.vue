@@ -226,7 +226,7 @@ function close(value: boolean) {
   border-radius: var(--rc-radius-sm); padding: 10px 12px;
 }
 .vd-remark-k { color: var(--rc-danger); font-weight: 600; }
-.vd-remark-meta { display: block; color: var(--rc-text-3); font-size: 11px; margin-top: 4px; }
+.vd-remark-meta { display: block; color: var(--rc-text-3); font-size: 12px; margin-top: 4px; }
 
 .vd-approve { margin-top: 16px; }
 .vd-approve-k { display: block; font-size: 12px; color: var(--rc-text-3); margin-bottom: 6px; }
@@ -242,12 +242,12 @@ function close(value: boolean) {
 .vd-files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .vd-file {
   display: inline-flex; align-items: center; gap: 4px; width: calc(50% - 4px); max-width: 100%;
-  padding: 4px 8px; font-size: 11px; cursor: pointer;
+  padding: 4px 8px; font-size: 12px; cursor: pointer;
   border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm);
   background: var(--rc-surface); color: var(--rc-text-2); transition: all 0.2s var(--rc-ease);
 }
 .vd-file:hover { border-color: var(--rc-primary); color: var(--rc-primary); }
 .vd-file.is-active { border-color: var(--rc-primary); color: var(--rc-primary); background: var(--rc-primary-soft); }
 .vd-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vd-files-empty { font-size: 11px; color: var(--rc-text-3); }
+.vd-files-empty { font-size: 12px; color: var(--rc-text-3); }
 </style>

@@ -95,9 +95,9 @@
     （线上 2 次都是点名黄万，12-14 那次用户随后自己换成同公司的达达）。
   - 批量：只在这批的技师里换，要同公司、没被批外的单占着，挑剩余单数最少的；停在中途时不会给一位技师叠第二单。每位技师一把锁（`techLocks`），
     换过去的单和他自己队列里的单不会同时跑。`dispatch_order` 只记不换（技师总是点名的）。`xpeng_run_cases` 没接换人。
-- **`list_orders` 按状态筛选 / 计数**（`OrderList`，2026-12-22 起）：平台 `queryOrderManage` **不认状态条件**（带 `caseStatus` / `caseStatusList` 实测和不带一样），
-  认 `caseFromOrgId`；`totalNum` 准确，一页能取 500 条。所以带 `statuses` / `countOnly` 时本地翻完整个日期范围（每页 3~5 秒，4 页并行；最多 5000 单，超了在 `warning` 里写明）
-  再筛，回 `total` / `matched` / `byStatus`；不带就只取那一页。
+- **`list_orders` 按状态筛选 / 计数**（`OrderList`）：用平台的状态区间查（见 external-api.md「订单列表」）。带 `statuses` / `countOnly` 时每个状态各查一次总数，
+  回 `total` / `matched` / `byStatus`（三个月约 1 秒，没有单数上限）；要的状态在状态码上挨着就并成一段查，不挨着的分段查了按报案时间合并。都不带就只取那一页。
+  状态码不在 `STATUSES` 里直接拒绝；平台冒出新状态时，`byStatus` 里会多一行「其他状态」。
 - **建完接着做 `create_orders.then`**（`CreateThen`，2026-12-22 起）：`dispatch` 派单 / `simulate` 启动模拟，和建单合成一张确认卡
   （起因：操作记录里最多的就是「建 N 单 → 派单」「建 2 单 → 批量模拟」）。配套参数 `company` `technicians` `maxRouteKm` `stopAfter`，没填 `then` 却填了它们就拒绝。
   后一步直接调现成的 `dispatch_order`（多单一次）/ `simulate_order`（建成 1 单）/ `simulate_orders`（≥2 单）的 handler，规则不变；

@@ -480,7 +480,7 @@ button.brand:focus-visible { outline-offset: -3px; }
 .brand-title { color: #f1f5f9; font-size: 15px; font-weight: 700; white-space: nowrap; }
 .brand-sub {
   color: #64748b;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.2em;
   background: linear-gradient(90deg, #22d3ee, #60a5fa);
@@ -491,7 +491,7 @@ button.brand:focus-visible { outline-offset: -3px; }
 
 .nav-group-label {
   padding: 14px 10px 6px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.16em;
   color: #475569;
@@ -548,7 +548,7 @@ button.brand:focus-visible { outline-offset: -3px; }
   gap: 8px;
   padding: 14px 20px;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.12em;
   color: #64748b;
@@ -602,7 +602,7 @@ html.dark .topbar {
   border: 1px solid color-mix(in srgb, var(--rc-success) 35%, transparent);
   background: var(--rc-success-soft);
   color: var(--rc-success);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.12em;
 }

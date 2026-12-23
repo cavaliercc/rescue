@@ -741,7 +741,7 @@ onMounted(async () => {
 .pc-scene-name { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--rc-text); }
 .pc-scene-ops { display: flex; align-items: center; }
 
-.pc-sub { font-size: 11px; color: var(--rc-text-3); }
+.pc-sub { font-size: 12px; color: var(--rc-text-3); }
 .pc-hint { margin-left: 10px; font-size: 12px; color: var(--rc-text-3); }
 .pc-tokens { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 </style>

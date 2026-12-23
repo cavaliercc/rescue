@@ -278,7 +278,7 @@ async function onLogin() {
   margin-bottom: 14px;
 }
 .subtitle {
-  font-size: clamp(0.7rem, 2vw, 0.88rem);
+  font-size: clamp(0.75rem, 2vw, 0.88rem);
   font-weight: 600;
   letter-spacing: 0.42em;
   color: transparent;
@@ -430,7 +430,7 @@ async function onLogin() {
   bottom: 22px;
   right: 26px;
   z-index: 1;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   letter-spacing: 0.14em;
   color: rgba(148, 163, 184, 0.8);
   font-family: var(--rc-mono, ui-monospace, monospace);

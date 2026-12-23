@@ -1487,7 +1487,7 @@ async function doDispatch(): Promise<boolean> {
 .tv-collapse :deep(.el-collapse-item__wrap) { background: transparent; }
 .tv-collapse :deep(.el-collapse-item__content) { padding: 12px; }
 .tv-collapse-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding-right: 8px; gap: 8px; }
-.tv-collapse-sub { font-size: 11px; font-weight: 400; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-collapse-sub { font-size: 12px; font-weight: 400; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tv-sticky-ops {
   position: sticky;
   bottom: 0;

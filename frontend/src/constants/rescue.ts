@@ -4,6 +4,22 @@ export const RESCUE_TYPES = [
   { value: 1, label: '1 - 故障' },
 ] as const
 
+/**
+ * 订单状态（caseStatus），用来筛选和给标签上色；列表里的状态文字用平台给的 caseStatusName。
+ * 和后端 `OrderList.STATUSES` 一致
+ */
+export const ORDER_STATUSES = [
+  { value: 0, label: '未派单', type: 'warning' },
+  { value: 10, label: '已派单', type: 'primary' },
+  { value: 20, label: '供应商已签收', type: 'primary' },
+  { value: 22, label: '供应商已调度', type: 'primary' },
+  { value: 25, label: '救援中', type: 'primary' },
+  { value: 35, label: '救援失败', type: 'danger' },
+  { value: 36, label: '已完成', type: 'success' },
+  { value: 38, label: '空驶', type: 'info' },
+  { value: 40, label: '已取消', type: 'info' },
+] as const
+
 /** 救援项目（rescueCategory），与外部 SOS 平台一致 */
 export const RESCUE_CATEGORIES: Array<{ value: number; label: string }> = [
   { value: 1, label: '1 - 拖车' },

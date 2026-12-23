@@ -146,10 +146,10 @@ html.dark .vt { --vt-cell-bg: #0d1524; --vt-cell-bg-striped: #121b2e; }
 .vt-table { flex: 1; }
 .vt-plate { font-weight: 700; color: var(--rc-text); }
 .vt-sup { font-size: 12px; color: var(--rc-text); line-height: 1.4; }
-.vt-sub { font-size: 11px; color: var(--rc-text-3); }
+.vt-sub { font-size: 12px; color: var(--rc-text-3); }
 .vt-svc { font-size: 12px; }
 .vt-tag { margin-left: 6px; }
-.vt-policy { font-size: 11.5px; line-height: 1.7; color: var(--rc-text-2); }
+.vt-policy { font-size: 12px; line-height: 1.7; color: var(--rc-text-2); }
 .vt-policy-k { color: var(--rc-text-3); }
 .vt-policy.is-expired, .is-expired { color: var(--rc-danger); font-weight: 600; }
 .vt-policy.is-soon, .is-soon { color: var(--rc-warning); font-weight: 600; }

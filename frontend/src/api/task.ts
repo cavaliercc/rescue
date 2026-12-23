@@ -65,8 +65,12 @@ export const taskApi = {
   createOrder: (body: CreateOrderRequest, esbToken?: string) =>
     req<unknown>('post', '/api/external/order/create', body,
       esbToken ? { 'X-Esb-Token': esbToken } : undefined),
-  queryOrderManage: (body: Record<string, unknown>) =>
-    req<unknown>('post', '/api/external/order/query', body),
+  /** 平台订单列表。totalNum 是符合条件的总数，不是这一页的条数；失败不弹提示，由页面自己写明原因 */
+  queryOrderManage: async (body: Record<string, unknown>) => {
+    const res = await http.post('/api/external/order/query', body, { silent: true }) as unknown as
+      { data: { list?: Record<string, unknown>[]; totalNum?: number } }
+    return { rows: res.data.list ?? [], total: res.data.totalNum ?? 0 }
+  },
   queryAcctList: (body: Record<string, unknown>) =>
     req<unknown>('post', '/api/external/oms/acct/list', body),
   getRescueSampleImage: (companyId: string | number, rescueCategory: string | number, rescueResult?: string | number) =>

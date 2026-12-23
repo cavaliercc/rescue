@@ -96,6 +96,7 @@ Credentials and App-login device params live under `external.rescue.auth.*` / `e
 | `20` | 供应商已签收（2026-10-09 实测，`supplierDispatch` 在此状态下可调用） |
 | `22` | 供应商已调度（2026-10-09 实测，`supplierDispatch` 成功后） |
 | `25` | 救援中（2026-11-29 在订单列表里看到；2026-11-30 实测技师签收 + 到达后就是 25） |
+| `35` | 救援失败（2026-12-23 在订单列表里看到，三个月只有 1 单） |
 | `36` | 已完成 |
 | `38` | 空驶（2026-11-29 在订单列表里看到） |
 | `40` | 已取消 |
@@ -111,6 +112,26 @@ What the code actually branches on: `TaskView.vue` and `OrderSimulation` treat `
 agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
 sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
 status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
+
+## 订单列表（`queryOrderManage`）
+
+`POST /api/external/order/query` 把请求体原样转给平台的 `/api/order/queryOrderManage`。下面都是 2026-12-23 只读实测，状态那条拿 3 个月 2595 单逐页翻完核对过。
+
+- **返回** `{list, totalNum, curRecordNum, nextStartRow}`，新的在前。总数字段是 **`totalNum`**，没有 `total` / `totalCount`。
+- **分页**：`startRow`（从 0 起的行号）+ `maxSize`。耗时跟着返回的行数走（约 9 ms 一行，500 行 4.5 s，1 行 0.2 s），只要总数就用 `maxSize: 1`。
+- **状态**是一段区间：`beginCaseStatus` ~ `endCaseStatus`，空串 = 不限。`caseStatus` / `caseStatusList` 会被忽略，结果和没带一样。
+- **地区**：`rescueProvinceCode` / `rescueCityCode` / `rescueCountyCode`，填了几级就以最细的那级为准。约四成的单（来源 1208，浙江）只登记到省，按市、区查不到。
+- 还认 `vehNo` `userPhone` `caseId` `caseFromOrgId` `caseToOrgId` `rescueCategory` `rescueType` `malfunctionDesc`。
+- **没有符合条件的**（包括翻过了最后一页）：`retCode 4098` + 空 `list`，`ExternalOrderController` 当成功返回，`totalNum` 是 0。
+- **日期范围太大**：`retCode 99`「请缩小查询时间范围！」，三个月可以，一年不行。
+
+「订单查询」页（`OrderQueryView.vue`）和 AI助手的 `list_orders`（`OrderList`）都按这个查：每个状态的单数各查一次 `maxSize: 1`，不用翻完再数。
+状态表两边各有一份：`OrderList.STATUSES` ↔ `constants/rescue.ts` 的 `ORDER_STATUSES`。
+`TechBusy.scan` 和 `OrderBatchCancel.fromPlatform` 还是取回整个范围再在本地挑，嫌慢时可以改用状态区间。
+
+**省市区编码表** `frontend/src/assets/regions.json` 由平台前端自己的 `https://sos.jsecode.com/static/data/provinces.js`（2025-12-25 行政区变更）转成 el-cascader 的 `{value, label, children}`，和订单里的编码一致。
+
+**要知道某个接口认什么条件，去搜平台网页自己的脚本**（`https://sos.jsecode.com/js/*.chunk.js`，公开），别猜字段名：2026-12-22 猜的是 `caseStatus`，因此误以为平台不能按状态查。
 
 ## Two-Token Pattern (Frontend)
 

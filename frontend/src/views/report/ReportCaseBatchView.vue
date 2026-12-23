@@ -403,5 +403,5 @@ async function download() {
 .rb-bar-fill { height: 100%; border-radius: 999px; }
 .rb-bar-fill.is-danger { background: var(--rc-danger); }
 .rb-bar-fill.is-warn { background: var(--rc-warning); }
-.rb-bar-val { text-align: right; color: var(--rc-text-3); font-size: 11px; }
+.rb-bar-val { text-align: right; color: var(--rc-text-3); font-size: 12px; }
 </style>
