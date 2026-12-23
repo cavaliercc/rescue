@@ -485,7 +485,7 @@ async function onGenerate(opts: GenOptions) {
 .sv-remind.is-danger { border-left-color: var(--rc-danger); }
 .sv-remind.is-active { box-shadow: var(--rc-ring); }
 .sv-remind-title { font-size: 13px; font-weight: 700; color: var(--rc-text); }
-.sv-remind-desc { font-size: 11.5px; color: var(--rc-text-3); margin-top: 4px; }
+.sv-remind-desc { font-size: 12px; color: var(--rc-text-3); margin-top: 4px; }
 .sv-remind-num { display: flex; align-items: baseline; gap: 2px; color: var(--rc-text); }
 .sv-remind-num .rc-mono { font-size: 22px; font-weight: 800; }
 .sv-remind-unit { font-size: 12px; color: var(--rc-text-3); }

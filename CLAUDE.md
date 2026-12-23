@@ -114,7 +114,7 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 
 ### Repo root clutter
 - `fix_*.js` / `patch_*.js` at the root are old one-off string-replace patch scripts (some hard-code `/root/.openclaw/workspace-coding/...`); they are already applied — never run them.
-- `design-system/rescue-console/MASTER.md` holds the UI design tokens / rules for the console pages.
+- `design-system/rescue-console/MASTER.md` holds the UI design tokens / rules for the console pages. No text on screen is smaller than 12px.
 - Most other root files (xlsx, png, `h5/`, `ai-control/`, `Downloads/`) are the user's untracked material — leave them alone and `git add` by path only.
 
 ### 详细文档（`docs/dev/`）

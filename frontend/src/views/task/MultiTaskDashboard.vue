@@ -254,7 +254,7 @@ onUnmounted(() => {
   color: var(--rc-text);
   text-shadow: 0 0 18px rgba(34, 211, 238, 0.2);
 }
-.board-stat-label { font-size: 11px; color: var(--rc-text-3); margin-top: 2px; }
+.board-stat-label { font-size: 12px; color: var(--rc-text-3); margin-top: 2px; }
 
 .board-filters {
   display: flex;
@@ -292,7 +292,7 @@ onUnmounted(() => {
   background: var(--rc-danger-soft);
 }
 .board-pill-cnt {
-  font-size: 11px;
+  font-size: 12px;
   padding: 0 5px;
   border-radius: 999px;
   background: var(--rc-surface-3);

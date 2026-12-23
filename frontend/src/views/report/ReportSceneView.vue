@@ -870,11 +870,11 @@ onMounted(async () => {
 .rs-node { display: flex; align-items: center; gap: 6px; width: 100%; padding-right: 6px; }
 .rs-node-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rs-node-name--l1 { font-weight: 700; }
-.rs-node-count { font-size: 11px; color: var(--rc-text-3); font-family: var(--rc-mono); }
+.rs-node-count { font-size: 12px; color: var(--rc-text-3); font-family: var(--rc-mono); }
 .rs-node-ops { display: none; gap: 0; }
 .rs-node:hover .rs-node-ops { display: inline-flex; }
 
-.rs-sub { font-size: 11px; color: var(--rc-text-3); }
+.rs-sub { font-size: 12px; color: var(--rc-text-3); }
 .rs-hint { margin-left: 10px; font-size: 12px; color: var(--rc-text-3); }
 .rs-tokens { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .rs-expand { display: flex; flex-direction: column; gap: 6px; padding: 6px 12px; font-size: 13px; color: var(--rc-text-2); }
@@ -886,7 +886,7 @@ onMounted(async () => {
   padding: 10px 12px; border-radius: 10px;
   background: var(--rc-surface-2); border: 1px solid var(--rc-border);
 }
-.rs-audit-lbl { font-size: 11px; color: var(--rc-text-3); }
+.rs-audit-lbl { font-size: 12px; color: var(--rc-text-3); }
 .rs-audit-val { font-size: 22px; font-weight: 800; color: var(--rc-text); line-height: 1.2; }
 .rs-audit-val.is-warn { color: var(--rc-warning); }
 .rs-audit-val.is-danger { color: var(--rc-danger); }

@@ -596,7 +596,7 @@ onUnmounted(() => window.removeEventListener(NOTICE_EVENT, onNotice))
 .ag-step-took { color: var(--rc-text-3); margin-left: auto; }
 .ag-step-error { font-size: 12px; color: var(--rc-danger); margin-top: 4px; }
 .ag-step-pre {
-  margin-top: 4px; max-height: 220px; overflow: auto; font-size: 11px; line-height: 1.5;
+  margin-top: 4px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.5;
   background: var(--rc-surface-3); border-radius: 6px; padding: 8px; white-space: pre-wrap; word-break: break-all;
 }
 

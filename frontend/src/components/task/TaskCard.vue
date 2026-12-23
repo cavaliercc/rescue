@@ -40,7 +40,7 @@
 
     <div class="tcard-meta">
       <span class="tcard-taskid rc-mono">{{ task.taskId }}</span>
-      <span v-if="task.autoTechnicianFlow" class="rc-badge rc-badge--info" style="padding:1px 7px; font-size:11px">自动流程</span>
+      <span v-if="task.autoTechnicianFlow" class="rc-badge rc-badge--info" style="padding:1px 7px; font-size:12px">自动流程</span>
       <span v-if="task.uploadPhotos" class="tcard-photo-chip" :title="task.photoMessage || '已开启分步传照片'">
         <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M2 5.5A1.5 1.5 0 013.5 4h1.3l1-1.5h4.4l1 1.5h1.3A1.5 1.5 0 0114 5.5v6A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5v-6z"/>
@@ -228,7 +228,7 @@ function formatTime(seconds: number): string {
 .tcard-chan {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 6px; border-radius: 6px;
-  font-size: 10px; font-weight: 700; font-family: var(--rc-mono);
+  font-size: 12px; font-weight: 700; font-family: var(--rc-mono);
   flex: none;
 }
 .tcard-chan.is-app { background: var(--rc-primary-soft); color: var(--rc-primary); }
@@ -246,11 +246,11 @@ function formatTime(seconds: number): string {
 .tcard-alert-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .tcard-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.tcard-taskid { font-size: 11px; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcard-taskid { font-size: 12px; color: var(--rc-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tcard-photo-chip {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1px 7px; border-radius: 999px;
-  font-size: 11px; color: var(--rc-cyan); background: var(--rc-cyan-soft);
+  font-size: 12px; color: var(--rc-cyan); background: var(--rc-cyan-soft);
   max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -259,7 +259,7 @@ function formatTime(seconds: number): string {
 .tcard-progress { display: flex; flex-direction: column; gap: 7px; }
 .tcard-progress-row { display: flex; align-items: baseline; justify-content: space-between; }
 .tcard-pct { font-size: 15px; font-weight: 700; color: var(--rc-text); }
-.tcard-coords { font-size: 11px; color: var(--rc-text-3); }
+.tcard-coords { font-size: 12px; color: var(--rc-text-3); }
 .tcard-track { height: 8px; border-radius: 999px; background: var(--rc-surface-3); overflow: hidden; }
 .tcard-fill {
   height: 100%; border-radius: 999px; background: var(--rc-border-strong);
@@ -294,12 +294,12 @@ function formatTime(seconds: number): string {
   padding-top: 10px; border-top: 1px solid var(--rc-border);
 }
 .tcard-info-item { display: flex; align-items: baseline; gap: 6px; }
-.tcard-info-label { font-size: 11px; color: var(--rc-text-3); }
+.tcard-info-label { font-size: 12px; color: var(--rc-text-3); }
 .tcard-info-val { font-size: 12px; font-weight: 600; color: var(--rc-text-2); }
 
 .tcard-steps { display: flex; gap: 6px; }
 .tstep {
-  font-size: 11px; padding: 2px 8px; border-radius: 6px;
+  font-size: 12px; padding: 2px 8px; border-radius: 6px;
   color: var(--rc-text-3); background: var(--rc-surface-3);
   border: 1px solid var(--rc-border);
   transition: all 0.25s var(--rc-ease);

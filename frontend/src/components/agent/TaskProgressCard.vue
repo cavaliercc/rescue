@@ -136,7 +136,7 @@ onActivated(() => {
 .tp-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--rc-text-2); }
 .tp-photo { color: var(--rc-text); }
 .tp-node--skip { opacity: 0.45; }
-.tp-skip { margin-left: 3px; font-size: 11px; }
+.tp-skip { margin-left: 3px; font-size: 12px; }
 .tp-note { font-size: 12px; color: var(--rc-text-2); }
 .tp-error { font-size: 12px; color: var(--rc-danger); }
 </style>

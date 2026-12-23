@@ -475,7 +475,7 @@ watch(
   gap: 4px;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: #fff;
   white-space: nowrap;

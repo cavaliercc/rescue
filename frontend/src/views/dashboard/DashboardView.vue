@@ -472,7 +472,7 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 .db-sig.is-warn .db-sig-shape { background: var(--rc-warning); border-radius: 2px; }
 .db-sig.is-danger { border-color: color-mix(in srgb, var(--rc-danger) 45%, var(--rc-border)); background: var(--rc-danger-soft); }
 .db-sig.is-danger .db-sig-shape { background: var(--rc-danger); transform: rotate(45deg); border-radius: 1px; }
-.db-sig-lbl { color: var(--rc-text-3); font-size: 11px; }
+.db-sig-lbl { color: var(--rc-text-3); font-size: 12px; }
 .db-sig-val { font-weight: 700; color: var(--rc-text); }
 .db-sig.is-danger .db-sig-val { color: var(--rc-danger); }
 
@@ -514,7 +514,7 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 .db-kpi-unit { font-size: 12px; color: var(--rc-text-3); }
 .db-kpi-foot {
   display: flex; align-items: center; justify-content: space-between;
-  font-size: 11px; color: var(--rc-text-3);
+  font-size: 12px; color: var(--rc-text-3);
   padding-top: 8px; border-top: 1px dashed var(--rc-border);
 }
 .db-kpi-arrow { transition: transform 0.2s var(--rc-ease); }
@@ -554,7 +554,7 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 }
 .db-task-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .db-chan-chip {
-  font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
+  font-size: 12px; font-weight: 700; padding: 1px 6px; border-radius: 5px;
   font-family: var(--rc-mono);
 }
 .db-chan-chip.is-app { background: var(--rc-primary-soft); color: var(--rc-primary); }
@@ -563,10 +563,10 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 .db-task-mid { display: flex; align-items: center; gap: 8px; flex: 1; max-width: 170px; }
 .db-mini-track { flex: 1; height: 6px; border-radius: 999px; background: var(--rc-surface-3); overflow: hidden; }
 .db-mini-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--rc-primary), var(--rc-cyan)); }
-.db-task-pct { font-size: 11px; color: var(--rc-text-2); width: 34px; text-align: right; }
+.db-task-pct { font-size: 12px; color: var(--rc-text-2); width: 34px; text-align: right; }
 .db-task-steps { display: flex; gap: 4px; }
 .db-dot {
-  font-size: 10px; padding: 1px 5px; border-radius: 4px;
+  font-size: 12px; padding: 1px 5px; border-radius: 4px;
   background: var(--rc-surface-3); color: var(--rc-text-3);
   border: 1px solid var(--rc-border);
 }
@@ -586,13 +586,13 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 .db-rem.is-info { background: var(--rc-primary-soft); border-color: color-mix(in srgb, var(--rc-primary) 35%, var(--rc-border)); }
 .db-rem-info { min-width: 0; }
 .db-rem-title { font-size: 13px; font-weight: 700; color: var(--rc-text); }
-.db-rem-desc { font-size: 11px; color: var(--rc-text-2); margin-top: 2px; }
+.db-rem-desc { font-size: 12px; color: var(--rc-text-2); margin-top: 2px; text-wrap: balance; }
 .db-rem-num { display: flex; align-items: baseline; gap: 2px; flex: none; font-size: 22px; font-weight: 800; color: var(--rc-text); }
 .db-rem.is-warning .db-rem-num { color: var(--rc-warning); }
 .db-rem.is-danger .db-rem-num { color: var(--rc-danger); }
 .db-rem.is-info .db-rem-num { color: var(--rc-primary); }
 .db-rem.is-zero .db-rem-num { color: var(--rc-text-3); }
-.db-rem-num small { font-size: 11px; font-weight: 500; color: var(--rc-text-3); }
+.db-rem-num small { font-size: 12px; font-weight: 500; color: var(--rc-text-3); }
 
 /* ── 快捷入口 ───────────────────────────────────────── */
 .db-quick-grid {
@@ -619,7 +619,7 @@ button.db-sig:hover { border-color: var(--rc-primary); }
 }
 .db-quick-body { min-width: 0; }
 .db-quick-title { font-size: 13px; font-weight: 700; color: var(--rc-text); }
-.db-quick-desc { font-size: 11px; color: var(--rc-text-3); margin-top: 3px; line-height: 1.45; }
+.db-quick-desc { font-size: 12px; color: var(--rc-text-3); margin-top: 3px; line-height: 1.45; }
 
 @media (max-width: 1100px) {
   .db-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
