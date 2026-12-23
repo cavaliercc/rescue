@@ -627,7 +627,9 @@ button.db-sig:hover { border-color: var(--rc-primary); }
   .db-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .db-kpis, .db-rem-grid, .db-quick-grid { grid-template-columns: 1fr; }
+  .db-kpis, .db-quick-grid { gap: 10px; }
+  .db-quick { align-items: center; gap: 10px; padding: 10px; }
+  .db-quick-desc { display: none; }
   .db-apex-sub { margin-left: 0; }
   .db-task-row { flex-wrap: wrap; }
 }

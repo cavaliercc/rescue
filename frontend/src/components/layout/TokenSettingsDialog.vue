@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     :model-value="modelValue" title="外部平台令牌（esb-token）" width="640px"
-    append-to-body class="token-dialog" @update:model-value="emit('update:modelValue', $event)" @open="onOpen"
+    append-to-body @update:model-value="emit('update:modelValue', $event)" @open="onOpen"
   >
     <p class="td-intro">
       自动登录拿不到令牌时，在这里贴一个从平台网页复制的 <code>esb-token</code>。
@@ -187,8 +187,4 @@ async function clear(role: ManualTokenRole) {
 .td-result.is-bad { color: var(--rc-danger); }
 .td-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .td-actions .el-button + .el-button { margin-left: 0; }
-
-@media (max-width: 768px) {
-  :global(.token-dialog) { width: calc(100vw - 32px) !important; }
-}
 </style>

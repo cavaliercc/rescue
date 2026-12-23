@@ -126,7 +126,7 @@
 
     <!-- Upload Dialog -->
     <el-dialog v-model="uploadVisible" title="附件上传 - 照片模板" width="820px" destroy-on-close append-to-body>
-      <div v-if="uploadRow" class="mb-3 text-xs text-gray-500 dark:text-gray-400">
+      <div v-if="uploadRow" class="mb-3 text-xs text-rc-3">
         案例: {{ uploadRow.caseId }} | companyId: {{ uploadRow.companyId ?? '-' }} |
         rescueCategory: {{ uploadRow.rescueCategory ?? '-' }} |
         rescueResult: {{ uploadRow.rescueResult ?? '-' }}
@@ -148,11 +148,11 @@
               fit="cover"
               style="width:80px;height:60px;border-radius:4px"
             />
-            <span v-else class="text-gray-400 text-xs">无</span>
+            <span v-else class="text-rc-3 text-xs">无</span>
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="!sampleLoading && sampleImages.length === 0" class="text-center text-gray-400 dark:text-gray-500 dark:text-gray-400 text-sm py-6">
+      <div v-if="!sampleLoading && sampleImages.length === 0" class="text-center text-rc-3 text-sm py-6">
         暂无模板
       </div>
     </el-dialog>
@@ -444,7 +444,7 @@ async function showUpload(row: any) {
 .oq-chip:hover { border-color: var(--rc-primary); color: var(--rc-primary); }
 .oq-chip:focus-visible { outline: none; box-shadow: var(--rc-ring); }
 .oq-chip.is-none { color: var(--rc-text-3); border-color: var(--rc-border); }
-.oq-chip.is-on { background: var(--rc-primary); border-color: var(--rc-primary); color: var(--rc-on-accent); font-weight: 600; }
+.oq-chip.is-on { background: var(--rc-primary-fill); border-color: var(--rc-primary-fill); color: var(--rc-on-accent); font-weight: 600; }
 .oq-table-card :deep(.el-table) { flex: 1; }
 .oq-pager { display: flex; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--rc-border); }
 

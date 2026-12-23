@@ -2,7 +2,7 @@ import type { App } from 'vue'
 import {
   ArrowRight, Cellphone, ChatDotSquare, ChatLineRound, CircleCheckFilled, CircleCloseFilled, CirclePlus,
   CopyDocument, DataBoard, Document, DocumentAdd, Expand, Fold, Key, Loading, LocationInformation, MagicStick,
-  Moon, Odometer, Plus, Refresh, Search, Setting, Share, Stamp, Sunny, Tickets, UploadFilled, User, Van,
+  Moon, Odometer, Plus, Refresh, Search, Setting, Share, Stamp, Sunny, SwitchButton, Tickets, UploadFilled, User, Van,
   VideoPlay, Warning, WarningFilled,
 } from '@element-plus/icons-vue'
 
@@ -13,7 +13,7 @@ import {
 const ICONS = {
   ArrowRight, Cellphone, ChatDotSquare, ChatLineRound, CircleCheckFilled, CircleCloseFilled, CirclePlus,
   CopyDocument, DataBoard, Document, DocumentAdd, Expand, Fold, Key, Loading, LocationInformation, MagicStick,
-  Moon, Odometer, Plus, Refresh, Search, Setting, Share, Stamp, Sunny, Tickets, UploadFilled, User, Van,
+  Moon, Odometer, Plus, Refresh, Search, Setting, Share, Stamp, Sunny, SwitchButton, Tickets, UploadFilled, User, Van,
   VideoPlay, Warning, WarningFilled,
 }
 

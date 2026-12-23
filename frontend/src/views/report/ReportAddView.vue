@@ -251,14 +251,14 @@ async function copy(text: string) {
 .ra-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .ra-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
 .ra-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.ra-hint { font-size: 12px; color: var(--rc-text-dim, #888); line-height: 1.7; }
+.ra-hint { font-size: 12px; color: var(--rc-text-3); line-height: 1.7; }
 .ra-form :deep(.el-form-item) { margin-bottom: 14px; }
-.ra-sub { margin-left: 10px; font-size: 12px; color: var(--rc-text-dim, #888); }
+.ra-sub { margin-left: 10px; font-size: 12px; color: var(--rc-text-3); }
 .ra-error { width: 100%; font-size: 12px; color: var(--el-color-danger); }
 .ra-run-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ra-run-title { font-weight: 700; color: var(--rc-text); }
 .ra-run-actions { margin-left: auto; display: flex; gap: 8px; }
 .ra-run-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .ra-case { font-family: monospace; font-size: 13px; }
-.ra-create { font-size: 13px; color: var(--rc-text-dim, #888); }
+.ra-create { font-size: 13px; color: var(--rc-text-3); }
 </style>

@@ -6,7 +6,7 @@
         <span class="font-semibold">订单发起</span>
       </template>
 
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="140px" size="default">
+      <el-form :model="form" :rules="rules" ref="formRef" class="rc-form-dense" label-width="140px" size="default">
         <el-form-item label="ESB Token" prop="esbToken">
           <div class="flex items-center gap-2 w-full">
             <el-tag v-if="autoToken" type="success" class="shrink-0">
@@ -15,7 +15,7 @@
             </el-tag>
             <el-tag v-else-if="tokenLoading" type="info" class="shrink-0">获取中…</el-tag>
             <el-tag v-else type="danger" class="shrink-0">未获取</el-tag>
-            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate flex-1">{{ tokenHint }}</span>
+            <span class="text-xs text-rc-3 truncate flex-1">{{ tokenHint }}</span>
             <el-button size="small" :disabled="!autoToken" @click="copyAutoToken">复制</el-button>
             <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
           </div>
@@ -30,13 +30,13 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="车辆识别号">
-              <el-input v-model="form.vehIdentiNum" placeholder="VIN码（选填）" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
             <el-form-item label="车型代码">
               <el-input v-model="form.carKindCode" placeholder="例：A" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12" class="rc-wide">
+            <el-form-item label="车辆识别号">
+              <el-input v-model="form.vehIdentiNum" placeholder="VIN码（选填）" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -71,7 +71,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="呼入手机">
-              <el-input v-model="form.callInPhone" placeholder="同用户手机（选填）" />
+              <el-input v-model="form.callInPhone" placeholder="选填，同用户手机" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -94,11 +94,6 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="故障描述">
-              <el-input v-model="form.malfunctionDesc" placeholder="例：启动不了" />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
             <el-form-item label="附加单标志">
               <el-input-number v-model="form.additionalOrderFlag" :min="0" controls-position="right" class="w-full" />
             </el-form-item>
@@ -108,7 +103,12 @@
               <el-input-number v-model="form.isDragFloor" :min="0" :max="1" controls-position="right" class="w-full" />
             </el-form-item>
           </el-col>
-          <el-col :span="12">
+          <el-col :span="12" class="rc-wide">
+            <el-form-item label="故障描述">
+              <el-input v-model="form.malfunctionDesc" placeholder="例：启动不了" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12" class="rc-wide">
             <el-form-item label="备注">
               <el-input v-model="form.remark" placeholder="备注（选填）" />
             </el-form-item>
@@ -136,8 +136,8 @@
               </el-input>
             </el-form-item>
             <div v-if="form.rescueLon && form.rescueLat" class="flex items-center gap-1 -mt-3 mb-3 ml-36">
-              <el-icon class="text-green-500"><CircleCheck /></el-icon>
-              <span class="text-xs text-gray-500 dark:text-gray-400">{{ form.rescueLon }}, {{ form.rescueLat }}</span>
+              <el-icon class="text-rc-success"><CircleCheck /></el-icon>
+              <span class="text-xs text-rc-3">{{ form.rescueLon }}, {{ form.rescueLat }}</span>
               <el-button link size="small" @click="form.rescueLon = ''; form.rescueLat = ''">清除</el-button>
             </div>
           </el-col>
@@ -174,8 +174,8 @@
               </el-input>
             </el-form-item>
             <div v-if="form.expdestLon && form.expdestLat" class="flex items-center gap-1 -mt-3 mb-3 ml-36">
-              <el-icon class="text-green-500"><CircleCheck /></el-icon>
-              <span class="text-xs text-gray-500 dark:text-gray-400">{{ form.expdestLon }}, {{ form.expdestLat }}</span>
+              <el-icon class="text-rc-success"><CircleCheck /></el-icon>
+              <span class="text-xs text-rc-3">{{ form.expdestLon }}, {{ form.expdestLat }}</span>
               <el-button link size="small" @click="form.expdestLon = ''; form.expdestLat = ''">清除</el-button>
             </div>
           </el-col>
@@ -206,7 +206,7 @@
           </el-col>
         </el-row>
 
-        <el-form-item>
+        <el-form-item class="rc-form-ops">
           <el-button type="primary" :loading="loading" @click="submit">发起订单</el-button>
           <el-button @click="reset">重置</el-button>
         </el-form-item>
@@ -221,7 +221,7 @@
 
       <!-- History -->
       <div v-if="history.length" class="mb-3">
-        <div class="text-xs font-semibold text-gray-400 dark:text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">最近 {{ history.length }} 条记录（点击带入）</div>
+        <div class="text-xs font-semibold text-rc-3 uppercase tracking-wide mb-2">最近 {{ history.length }} 条记录（点击带入）</div>
         <div
           v-for="(h, i) in history"
           :key="i"
@@ -229,11 +229,11 @@
           @click="applyHistory(h)"
         >
           <div class="flex justify-between items-center gap-1">
-            <span class="font-medium text-sm text-gray-800 dark:text-gray-100 truncate">{{ (h.data.vehNo as string) || '(无车牌)' }}</span>
-            <span class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 shrink-0">{{ formatTime(h.time) }}</span>
+            <span class="font-medium text-sm text-rc-1 truncate">{{ (h.data.vehNo as string) || '(无车牌)' }}</span>
+            <span class="text-xs text-rc-3 shrink-0">{{ formatTime(h.time) }}</span>
           </div>
-          <div class="text-xs text-gray-600 dark:text-gray-300 truncate">{{ h.data.userName }} · {{ h.data.userPhone }}</div>
-          <div class="text-xs text-gray-400 dark:text-gray-500 dark:text-gray-400 truncate mt-0.5">{{ h.data.rescueAddress }}</div>
+          <div class="text-xs text-rc-2 truncate">{{ h.data.userName }} · {{ h.data.userPhone }}</div>
+          <div class="text-xs text-rc-3 truncate mt-0.5">{{ h.data.rescueAddress }}</div>
         </div>
         <el-divider class="my-3" />
       </div>

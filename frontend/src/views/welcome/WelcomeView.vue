@@ -410,13 +410,13 @@ async function onLogin() {
   cursor: pointer;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 45%, #0891b2 100%);
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 45%, #0e7490 100%);
   box-shadow: 0 12px 32px -10px rgba(37, 99, 235, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s, filter 0.2s;
 }
 .enter-btn:hover:not(:disabled) {
   transform: translateY(-2px) scale(1.01);
-  filter: brightness(1.08);
+  filter: brightness(1.05);
   box-shadow: 0 18px 42px -10px rgba(37, 99, 235, 0.95), 0 0 28px -8px rgba(34, 211, 238, 0.55);
 }
 .enter-btn:active:not(:disabled) { transform: translateY(0) scale(0.98); }

@@ -175,6 +175,7 @@ async function doQuery() {
 .co-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
 .co-filter { padding: 18px 20px; }
 .co-filter :deep(.el-form-item) { margin-bottom: 0; margin-right: 18px; }
+@media (max-width: 768px) { .co-filter :deep(.el-form-item:not(:last-child)) { margin: 0 0 12px; } }
 @media (max-width: 768px) {
   .co-filter :deep(.el-input) { width: 100% !important; }
 }

@@ -400,9 +400,10 @@ async function download() {
 .rb-title { font-size: 20px; font-weight: 800; color: var(--rc-text); margin-top: 4px; }
 .rb-head-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .rb-card { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-.rb-hint { font-size: 12px; color: var(--rc-text-dim, #888); line-height: 1.7; }
+.rb-hint { font-size: 12px; color: var(--rc-text-3); line-height: 1.7; }
 .rb-form :deep(.el-form-item) { margin-bottom: 0; }
-.rb-file { margin-left: 8px; font-size: 12px; color: var(--rc-text-dim, #888); }
+@media (max-width: 768px) { .rb-form :deep(.el-form-item:not(:last-child)) { margin-bottom: 12px; } }
+.rb-file { margin-left: 8px; font-size: 12px; color: var(--rc-text-3); }
 .rb-history { width: 380px; min-width: 0; }
 .rb-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; }
 .rb-actions :deep(.el-button + .el-button) { margin-left: 0; }
