@@ -116,8 +116,21 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
     try {
       const result = await taskApi.start(params)
       changes++
-      // 先记下任务编号，轮询才查得到这个任务
-      status.value = { taskId: result.taskId } as TaskStatus
+      // 第一次查到进度前（5 秒）先显示已知的：还没上报、停在起点
+      status.value = {
+        taskId: result.taskId,
+        caseId: params.caseId,
+        state: 'running',
+        reportedCount: 0,
+        totalPoints: result.totalPoints,
+        progress: 0,
+        remainingTime: result.estimatedDuration,
+        currentPosition: { lon: params.origin.lon, lat: params.origin.lat },
+        lastReportTime: '',
+        lastReportSuccess: false,
+        autoTechnicianFlow: params.autoTechnicianFlow,
+        uploadPhotos: params.uploadPhotos,
+      }
       state.value = 'running'
       ElMessage.success(`任务已启动，共 ${result.totalPoints} 个采样点，预计 ${formatDuration(result.estimatedDuration)}`)
       startPolling()
@@ -131,7 +144,6 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
 
   async function control(action: () => Promise<void>) {
     controlling.value = true
-    changes++
     try {
       await action()
     } catch (e) {

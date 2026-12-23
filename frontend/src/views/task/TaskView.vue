@@ -97,10 +97,10 @@
           <!-- 速度 -->
           <el-form-item label="行驶速度 (km/h)" prop="speed">
             <el-radio-group v-model="form.speedPreset" class="mb-2" :disabled="!run.isIdle" @change="onSpeedPresetChange">
-              <el-radio-button label="40">40</el-radio-button>
-              <el-radio-button label="60">60</el-radio-button>
-              <el-radio-button label="80">80</el-radio-button>
-              <el-radio-button label="custom">自定义</el-radio-button>
+              <el-radio-button value="40">40</el-radio-button>
+              <el-radio-button value="60">60</el-radio-button>
+              <el-radio-button value="80">80</el-radio-button>
+              <el-radio-button value="custom">自定义</el-radio-button>
             </el-radio-group>
             <el-input-number
               v-if="form.speedPreset === 'custom'"
@@ -117,9 +117,9 @@
           <!-- 上报频率 -->
           <el-form-item label="上报频率" prop="interval">
             <el-radio-group v-model="form.interval" :disabled="!run.isIdle">
-              <el-radio-button :label="10">10秒（默认）</el-radio-button>
-              <el-radio-button :label="20">20秒</el-radio-button>
-              <el-radio-button :label="30">30秒</el-radio-button>
+              <el-radio-button :value="10">10秒（默认）</el-radio-button>
+              <el-radio-button :value="20">20秒</el-radio-button>
+              <el-radio-button :value="30">30秒</el-radio-button>
             </el-radio-group>
           </el-form-item>
 

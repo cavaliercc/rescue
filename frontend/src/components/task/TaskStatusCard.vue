@@ -30,8 +30,10 @@
       <div class="stat-item">
         <span class="stat-label">上次上报</span>
         <span class="stat-value">
-          <el-icon v-if="status.lastReportSuccess" class="text-rc-success"><SuccessFilled /></el-icon>
-          <el-icon v-else class="text-rc-danger"><CircleCloseFilled /></el-icon>
+          <template v-if="status.lastReportTime">
+            <el-icon v-if="status.lastReportSuccess" class="text-rc-success"><SuccessFilled /></el-icon>
+            <el-icon v-else class="text-rc-danger"><CircleCloseFilled /></el-icon>
+          </template>
           {{ status.lastReportTime?.slice(11) || '-' }}
         </span>
       </div>
