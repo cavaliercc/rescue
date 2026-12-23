@@ -29,7 +29,9 @@ docker run --rm -v "$PWD":/w -v /root/.m2:/root/.m2 -w /w maven:3.9-eclipse-temu
 ```bash
 cd frontend
 npm run dev      # Start Vite dev server on :5173
-npm run build    # Type-check + build to dist/
+npm test         # Vitest, all tests (~190, no network, no backend)
+npx vitest run src/utils/amap.test.ts   # Run a single test file
+npm run build    # Type-check (tests included) + build to dist/
 npm run preview  # Preview production build
 ```
 
@@ -43,10 +45,13 @@ Cloudflare tunnel (`cloudflared` on the host → `localhost:5173`). The compose 
 outside Docker needs its own Postgres on `localhost:5432`.
 The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypoint-initdb.d` and auto-applied (alphabetical order) only on a **fresh** Postgres volume; existing DBs must run the `ALTER ... IF NOT EXISTS` migrations (`rescue_h5.sql`, `rescue_report.sql`) by hand.
 
-The frontend has no test runner or linter configured; `npm run build` (vue-tsc) is the only type check.
+The frontend has no linter; `npm run build` (vue-tsc) is the type check. Tests sit next to the code as `*.test.ts`. `src/test/setup.ts`
+replaces `ElMessage` / `ElMessageBox` with recording fakes and makes un-stubbed `fetch` calls fail; a test that needs the real components
+calls `vi.unmock('element-plus')` (see `views/task/taskPages.test.ts`). `src/test/backendSync.test.ts` reads the backend sources and fails
+when a table that exists on both sides (statuses, rescue categories, plate prefixes, AMap parameters, notice titles) was changed on one side only.
 
 **CI**: `.github/workflows/ci.yml` runs on every PR and on pushes to `main` — backend `mvn -B test` (JDK 17, unit tests only,
-no database) and frontend `npm ci && npm run build` (Node 22). Pushing changes under `.github/workflows/` needs a GitHub
+no database) and frontend `npm ci && npm test && npm run build` (Node 22). Pushing changes under `.github/workflows/` needs a GitHub
 token with the `workflow` scope (`gh auth refresh -h github.com -s workflow`).
 
 **Merging**: merge a PR only after both checks (`Backend tests`, `Frontend build`) pass on its latest commit — wait with
@@ -97,7 +102,8 @@ src/router/     → index.ts is the page list: every path, its Chinese title and
 src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar menu is maintained separately from the router
 src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
 src/icons.ts    → global icon registry: an icon used as a tag or by string name must be listed here, or it renders blank
-src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useReportRuns (server-side report runs), useOrderGenerator, useReportOptions
+src/composables/ → page logic without UI: useMultiOrderList (server-synced list), useReportRuns (server-side report runs), useOrderGenerator, useReportOptions;
+              the single-task page is split into useTaskForm / useTaskTokens / useTaskRoute / useSavedRoutes / useTaskOrder / useTaskRun
 src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages; ORDER_STATUSES)
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```

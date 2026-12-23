@@ -85,6 +85,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Location } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
+import { uploadTaskPhotos } from '@/utils/taskPhotos'
 import type { TaskStatus } from '@/types/task'
 import TaskCard from '@/components/task/TaskCard.vue'
 import TaskLogsModal from './TaskLogsModal.vue'
@@ -181,24 +182,9 @@ function viewLogs(taskId: string) {
   logsVisible.value = true
 }
 
-async function triggerAutoUpload(taskId: string, caseId: string): Promise<void> {
-  let token = localStorage.getItem('token_source') === 'hu' ? localStorage.getItem('tech_token') :
-              localStorage.getItem('token_source') === 'chen' ? localStorage.getItem('chen_token') :
-              localStorage.getItem('esb_token');
-  if (!token) {
-    try {
-      const res = await taskApi.autoLogin();
-      token = res.token;
-    } catch (e) {
-      console.warn('Failed to auto-login', e);
-    }
-  }
-  await taskApi.autoUpload(caseId, taskId, token || undefined);
-}
-
 async function handleAutoUpload(taskId: string, caseId: string, done: () => void) {
   try {
-    await triggerAutoUpload(taskId, caseId);
+    await uploadTaskPhotos(caseId, taskId)
     ElMessage.success('照片上传触发成功');
   } catch (e: any) {
     ElMessage.error(e.message || '照片上传失败');
