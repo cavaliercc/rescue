@@ -111,7 +111,9 @@
             <span class="topbar-avatar">{{ (authStore.username || '?').slice(0, 1).toUpperCase() }}</span>
             <span class="topbar-username">{{ authStore.username }}</span>
           </button>
-          <el-button class="topbar-logout" link @click="handleLogout">退出登录</el-button>
+          <el-button class="topbar-logout" link title="退出登录" aria-label="退出登录" @click="handleLogout">
+            <el-icon class="topbar-logout-icon"><SwitchButton /></el-icon><span class="topbar-logout-text">退出登录</span>
+          </el-button>
         </div>
       </el-header>
 
@@ -494,7 +496,7 @@ button.brand:focus-visible { outline-offset: -3px; }
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.16em;
-  color: #475569;
+  color: #8494ad;
   text-transform: uppercase;
   user-select: none;
 }
@@ -529,7 +531,7 @@ button.brand:focus-visible { outline-offset: -3px; }
   font-weight: 500;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.console-menu :deep(.el-menu-item .el-icon) { color: #64748b; transition: color 0.2s; }
+.console-menu :deep(.el-menu-item .el-icon) { color: #8494ad; transition: color 0.2s; }
 .console-menu :deep(.el-menu-item:hover) {
   background: rgba(255, 255, 255, 0.05);
   color: #e2e8f0;
@@ -551,7 +553,7 @@ button.brand:focus-visible { outline-offset: -3px; }
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.12em;
-  color: #64748b;
+  color: #8494ad;
 }
 
 /* ── 顶栏 · 玻璃 ────────────────────────────────────── */
@@ -675,6 +677,7 @@ html.dark .topbar {
 }
 .topbar-username { font-size: 13px; font-weight: 600; color: var(--rc-text); }
 .topbar-logout { font-weight: 600; }
+.topbar-logout-icon { display: none; font-size: 18px; }
 
 /* ── 标签栏 ─────────────────────────────────────────── */
 .tabs-bar {
@@ -762,7 +765,9 @@ html.dark .tabs-bar {
     white-space: nowrap;
   }
   .topbar-right { gap: 8px; flex: none; }
-  .topbar-status, .topbar-username, .topbar-token-text, .topbar-cover { display: none; }
+  .topbar-status, .topbar-username, .topbar-token-text, .topbar-cover, .topbar-logout-text { display: none; }
+  .topbar-logout { width: 40px; height: 44px; }
+  .topbar-logout-icon { display: inline-flex; }
   .topbar-toggle, .topbar-icon-btn { width: 44px; height: 44px; }
   .topbar-token { height: 44px; padding: 0 12px; }
   .tabs-bar {

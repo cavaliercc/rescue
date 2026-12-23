@@ -12,20 +12,26 @@
   src: local('JetBrains Mono'), local('SF Mono'), local('Menlo'), local('Consolas');
 }
 
-/* ---------- 令牌：浅色 ---------- */
+/* ---------- 令牌：浅色 ----------
+   文字用的颜色（text*、primary、success…）在本主题最深的面板底色 surface-3 上也要到 4.5:1；
+   上面放白字的实心底色用 *-fill；勾选框、单选、开关的边框用 control（3:1），输入框的用 field。 */
 :root {
   --rc-primary: #2563eb;
+  --rc-primary-fill: #2563eb;
+  --rc-success-fill: #157a3a;
+  --rc-warning-fill: #ae5008;
+  --rc-danger-fill: #cf2020;
   --rc-primary-strong: #1d4ed8;
   --rc-primary-soft: #eff4ff;
-  --rc-cyan: #0891b2;
+  --rc-cyan: #0e7490;
   --rc-cyan-soft: rgba(8, 145, 178, 0.12);
-  --rc-danger: #dc2626;
+  --rc-danger: #cf2020;
   --rc-danger-soft: #fef2f2;
-  --rc-success: #16a34a;
+  --rc-success: #157a3a;
   --rc-success-soft: #ecfdf5;
-  --rc-warning: #d97706;
+  --rc-warning: #ae5008;
   --rc-warning-soft: #fffbeb;
-  --rc-info: #0891b2;
+  --rc-info: #0e7490;
   --rc-accent: #7c3aed;
 
   --rc-bg: #f0f4fb;
@@ -37,11 +43,13 @@
   --rc-table-solid: #ffffff;
   --rc-border: #dfe5ef;
   --rc-border-strong: #c7d0de;
+  --rc-control: #8391a7;
+  --rc-field: #b4bfcf;
   --rc-border-glow: rgba(37, 99, 235, 0.35);
 
   --rc-text: #0f172a;
   --rc-text-2: #475569;
-  --rc-text-3: #94a3b8;
+  --rc-text-3: #5b6a81;
   --rc-on-accent: #ffffff;
 
   --rc-radius: 14px;
@@ -72,6 +80,7 @@
   --el-color-danger: var(--rc-danger);
   --el-color-success: var(--rc-success);
   --el-color-warning: var(--rc-warning);
+  --el-color-info: var(--rc-text-3);
 
   --el-bg-color: var(--rc-surface);
   --el-bg-color-page: var(--rc-bg);
@@ -102,8 +111,12 @@
 html.dark {
   color-scheme: dark;
 
-  --rc-primary: #3b82f6;
-  --rc-primary-strong: #60a5fa;
+  --rc-primary: #60a5fa;
+  --rc-primary-strong: #93c5fd;
+  --rc-primary-fill: #2563eb;
+  --rc-success-fill: #15803d;
+  --rc-warning-fill: #b45309;
+  --rc-danger-fill: #dc2626;
   --rc-primary-soft: rgba(59, 130, 246, 0.14);
   --rc-cyan: #22d3ee;
   --rc-cyan-soft: rgba(34, 211, 238, 0.12);
@@ -126,11 +139,13 @@ html.dark {
   --rc-table-solid: #0e1524;
   --rc-border: rgba(255, 255, 255, 0.08);
   --rc-border-strong: rgba(255, 255, 255, 0.14);
+  --rc-control: #6b7b98;
+  --rc-field: rgba(255, 255, 255, 0.2);
   --rc-border-glow: rgba(34, 211, 238, 0.35);
 
   --rc-text: #e8eefc;
   --rc-text-2: #9fb0cc;
-  --rc-text-3: #667794;
+  --rc-text-3: #8a9ab5;
   --rc-on-accent: #ffffff;
 
   --rc-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px -12px rgba(0, 0, 0, 0.65);
@@ -420,6 +435,21 @@ html.dark .rc-eyebrow {
 .rc-kv > dt { flex: none; width: 92px; color: var(--rc-text-3); font-size: 12px; }
 .rc-kv > dd { color: var(--rc-text); font-size: 13px; word-break: break-all; }
 
+/* 长表单的提交按钮贴在底边，不用滑到最后。bottom 要抵掉滚动区自己的内边距 */
+.rc-form-ops {
+  position: sticky;
+  bottom: -20px;
+  z-index: 5;
+  margin: 0 -20px -20px !important;
+  padding: 12px 20px 14px;
+  background: var(--rc-table-solid);
+  border-top: 1px solid var(--rc-border);
+}
+
+/* 输入框后面跟单位 */
+.rc-unit { display: flex; align-items: center; gap: 8px; width: 100%; }
+.rc-unit > span { flex: none; font-size: 14px; color: var(--rc-text-3); }
+
 .rc-section-head {
   display: flex;
   align-items: center;
@@ -485,10 +515,49 @@ html.dark .rc-eyebrow {
   box-shadow: 0 8px 20px -8px rgba(37, 99, 235, 0.65);
 }
 html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
-  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
   border-color: transparent;
   box-shadow: var(--rc-glow-primary);
 }
+/* 白字放在 *-fill 上才看得清：深色主题的主色、成功、警告、危险色是给文字用的亮色，
+   而 Element Plus 默认悬停时又把底色变浅（light-3）。实心按钮和朴素按钮的悬停都固定用 fill，悬停只调亮度 */
+.el-button--primary { --rc-fill: var(--rc-primary-fill); }
+.el-button--success { --rc-fill: var(--rc-success-fill); }
+.el-button--warning { --rc-fill: var(--rc-warning-fill); }
+.el-button--danger { --rc-fill: var(--rc-danger-fill); }
+:is(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger):not(.is-link):not(.is-text) {
+  --el-button-hover-bg-color: var(--rc-fill);
+  --el-button-hover-border-color: var(--rc-fill);
+  --el-button-active-bg-color: var(--rc-fill);
+  --el-button-active-border-color: var(--rc-fill);
+}
+:is(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger):not(.is-link):not(.is-text):not(.is-plain) {
+  --el-button-bg-color: var(--rc-fill);
+  --el-button-border-color: var(--rc-fill);
+}
+html:not(.dark) :is(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger):not(.is-link):not(.is-text):not(.is-plain):not(:disabled):hover {
+  filter: brightness(0.92);
+}
+html.dark .el-tag--dark.el-tag--primary { --el-tag-bg-color: var(--rc-primary-fill); --el-tag-border-color: var(--rc-primary-fill); }
+html.dark .el-tag--dark.el-tag--success { --el-tag-bg-color: var(--rc-success-fill); --el-tag-border-color: var(--rc-success-fill); }
+html.dark .el-tag--dark.el-tag--warning { --el-tag-bg-color: var(--rc-warning-fill); --el-tag-border-color: var(--rc-warning-fill); }
+html.dark .el-tag--dark.el-tag--danger { --el-tag-bg-color: var(--rc-danger-fill); --el-tag-border-color: var(--rc-danger-fill); }
+.el-radio-button { --el-radio-button-checked-bg-color: var(--rc-primary-fill); --el-radio-button-checked-border-color: var(--rc-primary-fill); }
+.el-pagination.is-background .el-pager li.is-active { background-color: var(--rc-primary-fill); }
+.el-date-picker, .el-date-range-picker { --el-datepicker-active-color: var(--rc-primary-fill); }
+
+.el-input, .el-textarea, .el-date-editor { --el-input-border-color: var(--rc-field); }
+.el-select { --el-border-color: var(--rc-field); }
+
+/* 勾选框、单选、开关只靠边框认，边框要看得见 */
+.el-checkbox {
+  --el-checkbox-input-border: 1px solid var(--rc-control);
+  --el-checkbox-disabled-border-color: var(--rc-border-strong);
+  --el-checkbox-checked-bg-color: var(--rc-primary-fill);
+}
+.el-radio { --el-radio-input-border: 1px solid var(--rc-control); --el-radio-input-border-color: var(--rc-control); }
+.el-radio__input.is-checked .el-radio__inner { background: var(--rc-primary-fill); }
+.el-switch { --el-switch-on-color: var(--rc-primary-fill); --el-switch-off-color: var(--rc-control); }
 html.dark .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover {
   filter: brightness(1.08);
 }
@@ -568,6 +637,30 @@ html.dark .el-message-box {
 
   .el-radio-group { display: flex; flex-wrap: wrap; gap: 6px 12px; }
 
+  /* 字段多的表单（加 rc-form-dense）：短字段两个一行，长的（单号、地址…）在 el-col 上加 rc-wide 占整行 */
+  .rc-form-dense .el-col-12:not(.rc-wide),
+  .rc-form-dense .el-col-8:not(.rc-wide) {
+    max-width: 50%;
+    flex: 0 0 50%;
+  }
+  .rc-form-dense .el-divider { margin: 18px 0 14px; }
+
+  /* 手机上是整页滚动：卡片和它的内容区都不能裁切，否则 sticky 贴不到屏幕底 */
+  .rc-form-ops {
+    bottom: calc(-12px - env(safe-area-inset-bottom));
+    margin: 0 -14px -14px !important;
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom));
+    border-radius: 0 0 var(--rc-radius) var(--rc-radius);
+  }
+  .el-card:has(.rc-form-ops),
+  .el-card:has(.rc-form-ops) > .el-card__body { overflow: visible !important; }
+  .el-card:has(.rc-form-ops) > .el-card__header,
+  .el-card:has(.rc-form-ops) > .el-card__body { padding: 14px !important; }
+
+  /* 数字框 + 单位（分钟、km/h）留在同一行；滑块右边的数字框不能占满整行，会把滑块挤没 */
+  .el-form .rc-unit .el-input-number { flex: 1; width: auto !important; }
+  .el-form .el-slider .el-input-number { flex: none; width: 110px !important; }
+
   /* 手机上弹层铺满可视区域：标题和关闭按钮固定，正文单独滚动。不用 100vw，避免关闭按钮落到屏幕外。 */
   .el-overlay-dialog {
     display: flex !important;
@@ -576,7 +669,10 @@ html.dark .el-message-box {
     padding: 0 !important;
     overflow: hidden !important;
   }
+  /* 铺满整屏就不要半透明了，底下的字会透上来 */
   html.dark .el-dialog {
+    --el-dialog-bg-color: #0c1220;
+    background: var(--el-dialog-bg-color) !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }

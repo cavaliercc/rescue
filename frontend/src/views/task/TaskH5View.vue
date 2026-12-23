@@ -315,9 +315,9 @@ const nodes = computed(() => {
 </script>
 
 <template>
-  <div class="p-4 max-w-3xl mx-auto">
+  <div class="p-0 md:p-4 max-w-3xl mx-auto">
     <h2 class="text-lg font-semibold mb-1">H5 模拟</h2>
-    <p class="text-sm text-gray-500 mb-4">
+    <p class="text-sm text-rc-3 mb-4">
       和单任务模拟一样跑完整个救援流程，但技师端全部走 H5 页面接口（链接 id + 设备号 + 短信验证码），不用技师 App 令牌。
       签收需要真实短信验证码，其余步骤自动完成。
     </p>
@@ -326,7 +326,7 @@ const nodes = computed(() => {
     <el-card class="mb-3" shadow="never">
       <div class="flex items-center justify-between">
         <span class="text-sm">坐席令牌：{{ esbToken ? '已就绪' : '未获取' }}
-          <span class="text-gray-400">（{{ tokenHint }}）</span></span>
+          <span class="text-rc-3">（{{ tokenHint }}）</span></span>
         <el-button size="small" :loading="tokenLoading" @click="fetchToken(true)">重新获取</el-button>
       </div>
     </el-card>
@@ -344,9 +344,9 @@ const nodes = computed(() => {
         <el-form-item v-if="order" label="订单信息">
           <div class="text-sm leading-6">
             <div>{{ order.rescueAddress }}</div>
-            <div class="text-gray-500">
+            <div class="text-rc-3">
               {{ order.rescueCategoryName }} · 来源 {{ order.caseFromOrgId }} · 状态 {{ order.caseStatusName }}
-              <span v-if="!orderHasDest" class="text-orange-500">· 无目的地（搭电/换胎等，预览时就近随机终点）</span>
+              <span v-if="!orderHasDest" class="text-rc-warning">· 无目的地（搭电/换胎等，预览时就近随机终点）</span>
             </div>
           </div>
         </el-form-item>
@@ -356,28 +356,42 @@ const nodes = computed(() => {
     <!-- 2. 技师 + 准备 -->
     <el-card class="mb-3" shadow="never">
       <template #header><span class="font-medium">2 · 技师信息 & 准备</span></template>
-      <el-form label-width="96px" size="default">
-        <el-form-item label="救援机构ID">
-          <el-input v-model="form.rescueOrgId" placeholder="如：1057" @change="persist" />
-        </el-form-item>
-        <el-form-item label="技师姓名">
-          <el-input v-model="form.jisName" @change="persist" />
-        </el-form-item>
-        <el-form-item label="技师手机号">
-          <el-input v-model="form.jisPhone" placeholder="能收短信验证码的号码" @change="persist" />
-        </el-form-item>
-        <el-form-item label="车牌">
-          <el-input v-model="form.vehNo" @change="persist" />
-        </el-form-item>
-        <el-form-item label="预计到达">
-          <el-input-number v-model="form.estArrDur" :min="1" :max="120" controls-position="right" @change="persist" />
-          <span class="text-gray-400 ml-2 text-sm">分钟</span>
-        </el-form-item>
+      <el-form label-width="96px" size="default" class="rc-form-dense">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="救援机构ID">
+              <el-input v-model="form.rescueOrgId" placeholder="如：1057" @change="persist" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="技师姓名">
+              <el-input v-model="form.jisName" @change="persist" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="技师手机号">
+              <el-input v-model="form.jisPhone" placeholder="能收短信验证码的号码" @change="persist" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="车牌">
+              <el-input v-model="form.vehNo" @change="persist" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="预计到达">
+              <div class="rc-unit">
+                <el-input-number v-model="form.estArrDur" :min="1" :max="120" controls-position="right" @change="persist" />
+                <span>分钟</span>
+              </div>
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item>
           <el-button type="primary" :loading="preparing" :disabled="!order" @click="doPrepare">
             一键准备（派单 → 派线下 → 生成链接）
           </el-button>
-          <span v-if="prepHint" class="text-sm text-gray-500 ml-2">{{ prepHint }}</span>
+          <span v-if="prepHint" class="text-sm text-rc-3 ml-2">{{ prepHint }}</span>
         </el-form-item>
         <el-form-item v-if="h5Id" label="H5 链接">
           <div class="flex gap-2 w-full items-center">
@@ -391,22 +405,36 @@ const nodes = computed(() => {
     <!-- 3. 路线 -->
     <el-card class="mb-3" shadow="never">
       <template #header><span class="font-medium">3 · 路线</span></template>
-      <el-form label-width="96px" size="default" class="flex flex-wrap items-center">
-        <el-form-item label="速度">
-          <el-input-number v-model="form.speed" :min="5" :max="120" controls-position="right" @change="persist" />
-          <span class="text-gray-400 ml-2 text-sm">km/h</span>
-        </el-form-item>
-        <el-form-item label="上报间隔">
-          <el-input-number v-model="form.interval" :min="3" :max="120" controls-position="right" @change="persist" />
-          <span class="text-gray-400 ml-2 text-sm">秒</span>
-        </el-form-item>
-        <el-form-item v-if="order && !orderHasDest" label="随机终点里程">
-          <el-input-number v-model="form.randomDestKm" :min="0.5" :max="100" :step="1" :precision="1" controls-position="right" @change="persist" />
-          <span class="text-gray-400 ml-2 text-sm">km · 无目的地时从救援点随机一个终点跑轨迹</span>
-        </el-form-item>
+      <el-form label-width="96px" size="default" class="rc-form-dense">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="速度">
+              <div class="rc-unit">
+                <el-input-number v-model="form.speed" :min="5" :max="120" controls-position="right" @change="persist" />
+                <span>km/h</span>
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="上报间隔">
+              <div class="rc-unit">
+                <el-input-number v-model="form.interval" :min="3" :max="120" controls-position="right" @change="persist" />
+                <span>秒</span>
+              </div>
+            </el-form-item>
+          </el-col>
+          <el-col v-if="order && !orderHasDest" :span="12">
+            <el-form-item label="随机终点里程" title="订单没有目的地时，从救援点随机一个终点跑轨迹">
+              <div class="rc-unit">
+                <el-input-number v-model="form.randomDestKm" :min="0.5" :max="100" :step="1" :precision="1" controls-position="right" @change="persist" />
+                <span>km</span>
+              </div>
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item>
           <el-button :loading="previewing" :disabled="!originCoord" @click="previewRoute">预览路线</el-button>
-          <span v-if="routeInfo" class="text-sm text-gray-500 ml-2">
+          <span v-if="routeInfo" class="text-sm text-rc-3 ml-2">
             <el-tag v-if="destSimulated" size="small" type="warning" effect="plain" class="mr-1">随机终点</el-tag>
             {{ (routeInfo.distance / 1000).toFixed(1) }} km · {{ routePoints.length }} 点
           </span>
@@ -428,7 +456,7 @@ const nodes = computed(() => {
         </el-form-item>
         <el-form-item label="救援中传照片">
           <el-switch v-model="form.uploadPhotos" :disabled="!workId" @change="persist" />
-          <span class="text-gray-400 ml-2 text-sm">
+          <span class="text-rc-3 ml-2 text-sm">
             {{ workId ? '到达 / 开始后自动按步骤补拍必传照片' : '需先准备拿到救援任务号' }}
           </span>
         </el-form-item>
@@ -446,19 +474,19 @@ const nodes = computed(() => {
       <template #header><span class="font-medium">运行状态</span></template>
       <div class="flex items-center gap-4 mb-3">
         <div v-for="n in nodes" :key="n.label" class="flex items-center gap-1">
-          <span :class="n.on ? 'text-green-600' : 'text-gray-300'">●</span>
-          <span :class="n.on ? 'text-green-700 font-medium' : 'text-gray-400'">{{ n.label }}</span>
+          <span :class="n.on ? 'text-rc-success' : 'text-rc-3'">●</span>
+          <span :class="n.on ? 'text-rc-success font-medium' : 'text-rc-3'">{{ n.label }}</span>
         </div>
       </div>
       <el-progress :percentage="status.progress ?? 0" :status="status.state === 'completed' ? 'success' : undefined" />
-      <div class="text-sm text-gray-500 mt-2">
+      <div class="text-sm text-rc-3 mt-2">
         状态：{{ status.state }} · 已上报 {{ status.reportedCount ?? 0 }}/{{ status.totalPoints ?? 0 }}
         <span v-if="status.lastReportTime"> · 最近上报 {{ status.lastReportTime }}</span>
       </div>
-      <div v-if="status.uploadPhotos" class="text-sm text-gray-500 mt-1">
+      <div v-if="status.uploadPhotos" class="text-sm text-rc-3 mt-1">
         照片：{{ status.photoMessage || '待到达后上传' }}
       </div>
-      <div v-if="status.reportEnabled" class="text-sm text-gray-500 mt-1">
+      <div v-if="status.reportEnabled" class="text-sm text-rc-3 mt-1">
         报备：{{ status.reportDone ? '已提交' : '待触发' }}
         <span v-if="status.reportMessage">· {{ status.reportMessage }}</span>
       </div>

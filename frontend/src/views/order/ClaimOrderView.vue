@@ -20,7 +20,7 @@
         <el-tag v-if="pinging" type="info" size="small">检测中…</el-tag>
         <el-tag v-else-if="ping?.reachable" type="success" size="small">接口可达</el-tag>
         <el-tag v-else type="danger" size="small">接口不可达</el-tag>
-        <span class="text-gray-500 dark:text-gray-400 break-all">{{ ping?.url || '—' }}</span>
+        <span class="text-rc-3 break-all">{{ ping?.url || '—' }}</span>
         <el-button link size="small" :loading="pinging" @click="doPing">重新检测</el-button>
       </div>
       <el-alert
@@ -33,15 +33,15 @@
         description="这个接口只在内网（10.9 网段）。后端要跑在能访问该网段的机器上（加路由或 VPN），或者用环境变量 CLAIM_BASE_URL 改地址后重启后端。表单照样可以填、可以复制报文。"
       />
 
-      <el-form :model="form" :rules="rules" ref="formRef" label-width="120px" size="default">
+      <el-form :model="form" :rules="rules" ref="formRef" class="rc-form-dense" label-width="120px" size="default">
         <el-divider content-position="left">案件 / 保单</el-divider>
         <el-row :gutter="16">
-          <el-col :xs="24" :span="12">
+          <el-col :span="12" class="rc-wide">
             <el-form-item label="报案号" prop="accidentNo">
               <el-input v-model="form.accidentNo" placeholder="accidentNo" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12" class="rc-wide">
             <el-form-item label="报案时间" prop="caseReptTime">
               <el-date-picker
                 v-model="form.caseReptTime"
@@ -51,32 +51,32 @@
               />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12" class="rc-wide">
             <el-form-item label="保单号" prop="policyNo">
               <el-input v-model="form.policyNo" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
-            <el-form-item label="保险机构代码">
-              <el-input v-model="form.insuranceCode" placeholder="insuranceCode" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12" class="rc-wide">
             <el-form-item label="估损单号">
               <el-input v-model="form.estimateNo" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
+            <el-form-item label="保险机构代码">
+              <el-input v-model="form.insuranceCode" placeholder="insuranceCode" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="估损金额">
               <el-input v-model="form.estimateFee" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="案件来源标志">
               <el-input v-model="form.caseFromFlag" placeholder="caseFromFlag" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="案件类型">
               <el-input v-model="form.caseType" placeholder="caseType" />
             </el-form-item>
@@ -85,17 +85,17 @@
 
         <el-divider content-position="left">查勘员</el-divider>
         <el-row :gutter="16">
-          <el-col :xs="24" :span="8">
+          <el-col :span="8">
             <el-form-item label="工号">
               <el-input v-model="form.surveyorCode" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="8">
+          <el-col :span="8">
             <el-form-item label="姓名">
               <el-input v-model="form.surveyorName" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="8">
+          <el-col :span="8">
             <el-form-item label="电话">
               <el-input v-model="form.surveyorPhone" />
             </el-form-item>
@@ -104,42 +104,42 @@
 
         <el-divider content-position="left">车主 / 车辆</el-divider>
         <el-row :gutter="16">
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="车主姓名" prop="userName">
               <el-input v-model="form.userName" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="车主电话" prop="userPhone">
               <el-input v-model="form.userPhone" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="车牌号" prop="vehNo">
               <el-input v-model="form.vehNo" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
-            <el-form-item label="车架号(VIN)">
-              <el-input v-model="form.vehIdentiNum" maxlength="17" />
-            </el-form-item>
-          </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="品牌">
               <el-input v-model="form.vehBrand" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12" class="rc-wide">
+            <el-form-item label="车架号(VIN)">
+              <el-input v-model="form.vehIdentiNum" maxlength="17" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
             <el-form-item label="车辆类型">
               <el-input v-model="form.vehType" placeholder="vehType" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="座位数">
               <el-input v-model="form.seats" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="吨位">
               <el-input v-model="form.tonnage" />
             </el-form-item>
@@ -148,14 +148,14 @@
 
         <el-divider content-position="left">救援</el-divider>
         <el-row :gutter="16">
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="救援类型">
               <el-select v-model="form.rescueType" class="w-full">
                 <el-option v-for="t in RESCUE_TYPES" :key="t.value" :value="t.value" :label="t.label" />
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="主救援项目" prop="rescueCategory">
               <el-select v-model="form.rescueCategory" class="w-full" filterable>
                 <el-option v-for="c in RESCUE_CATEGORIES" :key="c.value" :value="c.value" :label="c.label" />
@@ -169,12 +169,12 @@
               </el-select>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="辅助轮数量">
               <el-input v-model="form.auxiliaryWheelQuantity" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="是否地库">
               <el-select v-model="form.basement" class="w-full">
                 <el-option value="0" label="0 - 否" />
@@ -195,12 +195,12 @@
               </el-input>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="经度" prop="rescueAddrLon">
               <el-input v-model="form.rescueAddrLon" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="纬度" prop="rescueAddrLat">
               <el-input v-model="form.rescueAddrLat" />
             </el-form-item>
@@ -218,27 +218,27 @@
               </el-input>
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="经度">
               <el-input v-model="form.expdestLon" />
             </el-form-item>
           </el-col>
-          <el-col :xs="24" :span="12">
+          <el-col :span="12">
             <el-form-item label="纬度">
               <el-input v-model="form.expdestLat" />
             </el-form-item>
           </el-col>
         </el-row>
 
-        <el-form-item>
+        <pre
+          v-if="previewVisible"
+          class="text-xs bg-gray-50 dark:bg-slate-950 p-2 rounded overflow-auto max-h-96 mb-4 whitespace-pre-wrap break-all"
+        >{{ JSON.stringify(buildPayload(), null, 2) }}</pre>
+        <el-form-item class="rc-form-ops">
           <el-button type="primary" :loading="loading" @click="submit">发起事故订单</el-button>
           <el-button @click="copyPayload">复制报文</el-button>
           <el-button @click="previewVisible = !previewVisible">{{ previewVisible ? '收起报文' : '查看报文' }}</el-button>
         </el-form-item>
-        <pre
-          v-if="previewVisible"
-          class="text-xs bg-gray-50 dark:bg-slate-950 p-2 rounded overflow-auto max-h-96 whitespace-pre-wrap break-all"
-        >{{ JSON.stringify(buildPayload(), null, 2) }}</pre>
       </el-form>
     </el-card>
 
@@ -251,21 +251,21 @@
       <div v-if="result" class="mb-3">
         <div class="flex items-center gap-2 mb-2 flex-wrap">
           <el-tag :type="result.ok ? 'success' : 'danger'">{{ result.ok ? '成功' : '失败' }}</el-tag>
-          <span class="text-xs text-gray-500 dark:text-gray-400">HTTP {{ result.httpStatus }} · {{ result.elapsedMs }} ms</span>
+          <span class="text-xs text-rc-3">HTTP {{ result.httpStatus }} · {{ result.elapsedMs }} ms</span>
         </div>
         <div v-if="result.caseId" class="text-sm mb-1">订单号：<b>{{ result.caseId }}</b></div>
-        <div v-if="result.message" class="text-xs text-gray-600 dark:text-gray-300 mb-2 break-all">{{ result.message }}</div>
+        <div v-if="result.message" class="text-xs text-rc-2 mb-2 break-all">{{ result.message }}</div>
         <pre class="text-xs bg-gray-50 dark:bg-slate-950 p-2 rounded overflow-auto max-h-80 whitespace-pre-wrap break-all">{{ JSON.stringify(result.response, null, 2) }}</pre>
         <el-divider class="my-3" />
       </div>
       <div v-else-if="errorMsg" class="mb-3">
         <el-tag type="danger" class="mb-2">请求失败</el-tag>
-        <div class="text-xs text-gray-600 dark:text-gray-300 break-all">{{ errorMsg }}</div>
+        <div class="text-xs text-rc-2 break-all">{{ errorMsg }}</div>
         <el-divider class="my-3" />
       </div>
 
       <div v-if="history.length">
-        <div class="text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wide mb-2">最近 {{ history.length }} 条（点击带入）</div>
+        <div class="text-xs font-semibold text-rc-3 uppercase tracking-wide mb-2">最近 {{ history.length }} 条（点击带入）</div>
         <div
           v-for="(h, i) in history"
           :key="i"
@@ -276,8 +276,8 @@
             <span class="font-medium text-sm truncate">{{ h.form.vehNo || '(无车牌)' }}</span>
             <el-tag v-if="h.ok !== undefined" size="small" :type="h.ok ? 'success' : 'danger'">{{ h.ok ? '成功' : '失败' }}</el-tag>
           </div>
-          <div class="text-xs text-gray-600 dark:text-gray-300 truncate">{{ h.form.accidentNo }}</div>
-          <div class="text-xs text-gray-400 truncate mt-0.5">{{ formatTime(h.time) }} · {{ h.form.rescueAddress }}</div>
+          <div class="text-xs text-rc-2 truncate">{{ h.form.accidentNo }}</div>
+          <div class="text-xs text-rc-3 truncate mt-0.5">{{ formatTime(h.time) }} · {{ h.form.rescueAddress }}</div>
         </div>
       </div>
       <el-empty v-if="!result && !errorMsg && !history.length" description="暂无记录" :image-size="60" />

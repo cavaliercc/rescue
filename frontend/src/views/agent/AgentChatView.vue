@@ -554,7 +554,7 @@ onUnmounted(() => window.removeEventListener(NOTICE_EVENT, onNotice))
   padding: 10px 14px; border-radius: var(--rc-radius-sm); color: var(--rc-text);
   background: var(--rc-surface-2); border: 1px solid var(--rc-border);
 }
-.ag-turn--user .ag-bubble { background: var(--rc-primary); border-color: var(--rc-primary); color: #fff; }
+.ag-turn--user .ag-bubble { background: var(--rc-primary-fill); border-color: var(--rc-primary-fill); color: #fff; }
 .ag-bubble--error { background: var(--rc-danger-soft); border-color: var(--rc-danger); color: var(--rc-danger); }
 .ag-bubble--note { border-style: dashed; font-size: 13px; color: var(--rc-text-2); }
 

@@ -635,9 +635,10 @@ onMounted(async () => {
 .mo-item { display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--rc-surface-2); border: 1px solid var(--rc-border); border-radius: var(--rc-radius-sm); }
 .mo-item-head { display: flex; align-items: center; gap: 8px; }
 .mo-item-head .rc-badge { margin-left: auto; }
-.mo-item-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 4px 0 0; }
+.mo-item-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 4px 0 0; }
+.mo-item-grid > div { display: flex; gap: 8px; }
 .mo-item-wide { grid-column: 1 / -1; }
-.mo-item-grid dt { font-size: 12px; color: var(--rc-text-2); }
+.mo-item-grid dt { flex: none; min-width: 48px; font-size: 12px; line-height: 21px; color: var(--rc-text-3); }
 .mo-item-grid dd { margin: 0; font-size: 14px; color: var(--rc-text); word-break: break-word; }
 .mo-item-ops { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .mo-item-ops .el-button { margin: 0; }

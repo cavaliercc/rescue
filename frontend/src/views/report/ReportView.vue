@@ -257,6 +257,7 @@ async function copyText(key: ScenarioKey) {
 .rp-order-summary { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: var(--rc-text-2); }
 
 .rp-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.rp-btns .el-button { margin: 0; }
 
 .rp-field { display: flex; flex-direction: column; gap: 8px; }
 .rp-label { font-size: 13px; font-weight: 600; color: var(--rc-text-2); }

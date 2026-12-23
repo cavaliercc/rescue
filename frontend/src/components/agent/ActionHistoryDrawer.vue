@@ -1,5 +1,5 @@
 <template>
-  <el-drawer :model-value="modelValue" title="操作记录" size="760px" append-to-body
+  <el-drawer :model-value="modelValue" title="操作记录" size="min(760px, 100vw)" append-to-body
              @update:model-value="emit('update:modelValue', $event)" @open="reload">
     <div class="ah">
       <div class="ah-filters">
