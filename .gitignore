@@ -26,3 +26,6 @@ Thumbs.db
 
 # 小鹏测试用例执行器的结果文件（XpengCaseRunner）
 photo/xpeng-runs/
+
+# 数据库备份（deploy/backup.sh）
+backups/

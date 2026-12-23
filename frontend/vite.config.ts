@@ -9,6 +9,17 @@ export default defineConfig({
       '@': resolve(__dirname, 'src'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // 第三方库单独成包：它们很少变，重新部署后浏览器只用下载改过的业务代码
+        manualChunks(id) {
+          if (/node_modules\/(element-plus|@element-plus|@floating-ui|dayjs|lodash|lodash-es|async-validator|@vueuse)\//.test(id)) return 'element-plus'
+          if (/node_modules\/(vue|@vue|vue-router|pinia|vue-demi)\//.test(id)) return 'vue'
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     allowedHosts: ['rescue.289111.xyz'],

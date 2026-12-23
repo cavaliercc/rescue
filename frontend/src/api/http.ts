@@ -15,6 +15,11 @@ const http = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/** 一个页面同时发好几个请求，后端一断会弹一摞同样的报错；内容相同的合并成一条并计数 */
+function showError(message: string) {
+  ElMessage({ type: 'error', message, grouping: true })
+}
+
 // 除登录和健康检查外，后端接口都要本系统的登录令牌（和外部平台的 X-Esb-Token 是两回事）
 http.interceptors.request.use((config) => {
   const token = authToken()
@@ -26,7 +31,7 @@ http.interceptors.response.use(
   (response) => {
     const data = response.data
     if (data.code !== 200) {
-      if (!response.config.silent) ElMessage.error(data.msg || '请求失败')
+      if (!response.config.silent) showError(data.msg || '请求失败')
       return Promise.reject(new Error(data.msg))
     }
     return data
@@ -37,7 +42,7 @@ http.interceptors.response.use(
       sessionExpired(String(error.config?.headers?.get?.('Authorization') || '').replace(/^Bearer /, ''))
       return Promise.reject(error)
     }
-    if (!error.config?.silent) ElMessage.error(error.response?.data?.msg || '网络错误')
+    if (!error.config?.silent) showError(error.response?.data?.msg || '网络错误')
     return Promise.reject(error)
   },
 )

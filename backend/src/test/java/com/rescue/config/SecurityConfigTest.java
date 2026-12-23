@@ -28,6 +28,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
@@ -65,7 +67,7 @@ class SecurityConfigTest {
     @BeforeEach
     void setUp() {
         reset(users);
-        when(users.exists("admin")).thenReturn(true);
+        when(users.acceptsToken(eq("admin"), anyLong())).thenReturn(true);
         ctx = new AnnotationConfigWebApplicationContext();
         ctx.setServletContext(new MockServletContext());
         ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
@@ -140,7 +142,7 @@ class SecurityConfigTest {
 
     @Test
     void databaseTroubleIsNotReportedAsLoggedOut() throws Exception {
-        when(users.exists("admin")).thenThrow(new IllegalStateException("db down"));
+        when(users.acceptsToken(eq("admin"), anyLong())).thenThrow(new IllegalStateException("db down"));
         assertEquals(503, status("GET /api/task/status/all", token));
         assertEquals(200, status("GET /api/health", token));
         assertEquals(401, status("GET /api/task/status/all", null));

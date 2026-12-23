@@ -104,10 +104,13 @@
           >
             <el-icon><Sunny v-if="theme.isDark" /><Moon v-else /></el-icon>
           </button>
-          <div class="topbar-user" v-if="authStore.username">
-            <div class="topbar-avatar">{{ (authStore.username || '?').slice(0, 1).toUpperCase() }}</div>
+          <button
+            v-if="authStore.username" class="topbar-user" type="button"
+            title="修改登录密码" :aria-label="`${authStore.username}，修改登录密码`" @click="passwordDialog = true"
+          >
+            <span class="topbar-avatar">{{ (authStore.username || '?').slice(0, 1).toUpperCase() }}</span>
             <span class="topbar-username">{{ authStore.username }}</span>
-          </div>
+          </button>
           <el-button class="topbar-logout" link @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
@@ -140,6 +143,7 @@
     </el-container>
 
     <TokenSettingsDialog v-model="tokenDialog" />
+    <PasswordDialog v-model="passwordDialog" />
 
     <!-- 盖在上层而不是跳到 /welcome：跳走会卸载整个主界面，标签页、没填完的表单、页面上跑着的批量都会丢 -->
     <Teleport to="body">
@@ -157,6 +161,7 @@ import type { TabsPaneContext, TabPaneName } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useExternalTokenStore } from '@/stores/externalToken'
+import PasswordDialog from '@/components/layout/PasswordDialog.vue'
 import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
 import WelcomeView from '@/views/welcome/WelcomeView.vue'
 import { loginTransition } from '@/utils/loginTransition'
@@ -220,6 +225,7 @@ const MENU_GROUPS = [
   },
 ] as const
 const tokenDialog = ref(false)
+const passwordDialog = ref(false)
 const TOKEN_LABELS = { auto: '令牌', manual: '手动令牌', ok: '手动令牌', bad: '令牌失效' } as const
 const TOKEN_TITLES = {
   auto: '外部平台令牌：自动登录（点此手动填写 esb-token）',
@@ -653,7 +659,8 @@ html.dark .topbar {
   background: var(--tk-color);
 }
 .topbar-token.is-auto .topbar-token-dot { opacity: 0.5; }
-.topbar-user { display: flex; align-items: center; gap: 9px; padding-left: 4px; }
+.topbar-user { display: flex; align-items: center; gap: 9px; padding: 4px; border: 0; border-radius: 10px; background: none; }
+.topbar-user:hover { background: var(--rc-surface-2); }
 .topbar-avatar {
   width: 32px;
   height: 32px;

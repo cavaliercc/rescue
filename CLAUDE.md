@@ -92,11 +92,12 @@ src/api/        → http.ts (axios instance) + one module per feature
 src/router/     → index.ts is the page list: every path, its Chinese title and view file
 src/layouts/    → MainLayout.vue wraps all pages except /welcome; its sidebar menu is maintained separately from the router
 src/views/      → one folder per area (agent, task, order, vehicle, report, dashboard, welcome)
+src/icons.ts    → global icon registry: an icon used as a tag or by string name must be listed here, or it renders blank
 src/constants/  → rescue.ts (RESCUE_TYPES / RESCUE_CATEGORIES / CATEGORIES_NEED_DEST, shared by both order pages)
 src/utils/      → amap.ts (AMap loader, geocode/regeo/district/driving-route), mock.ts (random plate/name/phone for batch orders)
 ```
 
-**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome?redirect=<original path>` (the cover page, rendered outside `MainLayout`) and sent back there after login; an authenticated visit to `/welcome` jumps to the `redirect` target or `/dashboard`. `utils/loginRedirect.ts` accepts in-site paths only. To show the cover while logged in, `MainLayout` renders `WelcomeView` (`viewing`) as an overlay instead of routing to `/welcome`: leaving `MainLayout` drops its `keep-alive` pages (tabs, half-filled forms, batches running in the page). There is no `/login` route (`LoginView.vue` is unrouted leftover) — any unknown path falls through to the catch-all → `/` → `/welcome`.
+**Router note**: `router/index.ts` has a `beforeEach` guard keyed on `localStorage.token`: unauthenticated visitors are pushed to `/welcome?redirect=<original path>` (the cover page, rendered outside `MainLayout`) and sent back there after login; an authenticated visit to `/welcome` jumps to the `redirect` target or `/dashboard`. `utils/loginRedirect.ts` accepts in-site paths only. To show the cover while logged in, `MainLayout` renders `WelcomeView` (`viewing`) as an overlay instead of routing to `/welcome`: leaving `MainLayout` drops its `keep-alive` pages (tabs, half-filled forms, batches running in the page). There is no `/login` route — any unknown path falls through to the catch-all → `/` → `/welcome`.
 The same file reloads the page when a lazy route chunk fails to load (`router.onError` + `vite:preloadError`, at most once per 10 s): after a frontend redeploy an already-open tab asks for old hashed chunk names, gets 404, and the navigation used to fail silently — the 自然语言控制 page cleared the expired token but never reached `/welcome`, so every later message was a 401.
 
 `http.ts` rejects when `code !== 200` and shows an `ElMessage` (suppress with the per-request `silent: true` option, used by batch pages that log errors per row). It resolves to the whole `ApiResponse` (callers read `.data`). A request interceptor adds the login JWT; an HTTP 401 goes to `utils/session.ts` `sessionExpired()`. Only our own login check answers HTTP 401 — platform 401s come back as other errors — so keep it that way.
@@ -127,6 +128,7 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 | `docs/dev/agent-smoke-test.md` | AI助手真实平台冒烟测试：发版后照着走的步骤（4 张测试单覆盖批量派单、多条报备、跑完核对、H5、续跑、批量取消） |
 | `docs/dev/orders.md` | 多订单发起（批量建单 + 批量模拟 + 轮转技师）、一体化事故订单、多任务预派单 |
 | `docs/dev/report.md` | 模拟报备规则引擎、同步到平台（`problemReport/record/add`）、报备用例批量、新增报备、平台报备配置 |
+| `docs/dev/operations.md` | 运维：数据库备份与恢复、日志、改登录密码 |
 | `docs/dev/vehicle.md` | 供应商车辆管理（`/api/oms/vehicle/manage/*` 代理、multipart 写接口） |
 
 ### 必须记住的规则（细节见上面的文件）
@@ -150,6 +152,7 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 
 ### Auth Flow
 1. `POST /api/auth/login` (from the `/welcome` cover page) → returns JWT. 5 failures per account + IP lock that pair for 5 min (`security/LoginAttempts`, in memory). The client IP comes from `X-Forwarded-For` via `server.tomcat.remoteip`, because nginx sits in front of the backend
+   `POST /api/auth/password` changes the password and sets `users.token_valid_after`, which voids every token issued earlier; it returns a fresh one
 2. Token stored in `localStorage.token` and the Pinia `authStore`; the router guard only checks that it exists
 3. `api/http.ts` sends it with every request; the agent chat stream uses `fetch` and adds it itself
 4. A 401 → `sessionExpired()` logs out once and goes to `/welcome?expired=1&redirect=…`, which shows 「登录已过期」. It ignores 401s of requests sent with an older token
