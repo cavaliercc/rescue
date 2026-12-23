@@ -100,6 +100,7 @@ class MultiOrderServiceTest {
     private ExternalOrderController orders;
     private ExternalAuthController auth;
     private BatchSimulation batches;
+    private final PreAcceptService accepts = mock(PreAcceptService.class);
     /** 车牌 → 平台怎么答；没写的一律成功，单号按顺序给 */
     private final Map<String, ApiResponse<Object>> answers = new ConcurrentHashMap<>();
     private final List<String> sent = new CopyOnWriteArrayList<>();
@@ -124,7 +125,26 @@ class MultiOrderServiceTest {
     }
 
     private MultiOrderService service() {
-        return new MultiOrderService(store, new OrderSubmitter(orders, auth, 1, 1), batches);
+        return new MultiOrderService(store, new OrderSubmitter(orders, auth, 1, 1), batches, accepts);
+    }
+
+    @Test
+    void onlyThePreDispatchPageCarriesTheAcceptProgress() {
+        when(accepts.view(ME)).thenReturn(Map.of("accept", "进度", "pre", Map.of("900001", "结果")));
+        MultiOrderService s = service();
+        assertEquals("进度", s.view(ME, "predispatch", null).get("accept"));
+        assertFalse(s.view(ME, "order", null).containsKey("accept"));
+    }
+
+    @Test
+    void acceptsOnlyForOrdersOnTheList() {
+        MultiOrderService s = service();
+        Map<String, Object> created = new LinkedHashMap<>(rows("A").get(0));
+        created.put("caseId", "900001");
+        s.save(ME, "predispatch", 0, List.of(created, rows("B").get(0)));
+        List<PreAcceptService.Entry> entries = List.of(new PreAcceptService.Entry());
+        s.accept(ME, entries, 500);
+        verify(accepts).start(ME, entries, 500, java.util.Set.of("900001"));
     }
 
     private static List<Map<String, Object>> rows(String... plates) {

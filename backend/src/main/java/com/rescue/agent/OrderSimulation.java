@@ -2,11 +2,11 @@ package com.rescue.agent;
 
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.service.AmapService;
+import com.rescue.service.PreDispatchService;
 import com.rescue.service.RescueCaseService;
 import com.rescue.service.TaskService;
 import lombok.extern.slf4j.Slf4j;
@@ -45,7 +45,7 @@ public class OrderSimulation {
 
     private final ExternalOrderController orders;
     private final ExternalAuthController auth;
-    private final PreDispatchController preDispatch;
+    private final PreDispatchService preDispatch;
     private final RescueCaseService rescueCases;
     /** 确认卡上的提醒，见 TaskService 的自动上下班 */
     static final String AUTO_DUTY_NOTE = "技师没上班的话会自动上班（坐席地图才看得到车在动），模拟结束恢复成未上班；上班期间平台可能派真实订单给他";
@@ -111,7 +111,7 @@ public class OrderSimulation {
     }
 
     public OrderSimulation(ExternalOrderController orders, ExternalAuthController auth,
-                           PreDispatchController preDispatch, RescueCaseService rescueCases,
+                           PreDispatchService preDispatch, RescueCaseService rescueCases,
                            TaskService taskService, AmapService amap,
                            @Value("${agent.simulate.rescue-org-id:1057}") int defaultRescueOrgId,
                            @Value("${agent.simulate.veh-id:}") String defaultVehId,

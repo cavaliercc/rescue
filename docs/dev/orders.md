@@ -84,16 +84,34 @@
 
 就是多订单发起页（`MultiOrderView` 以 `mode="predispatch"` 复用，套一层包装组件是因为 `MainLayout` 的 `<keep-alive>`
 按组件缓存，同一组件挂两个路由会共用实例），列表是单独一份（`page=predispatch`）：建单 / 添加已有订单照旧，「模拟进度」列换成「预派单」，
-「模拟」按钮换成「预派单」→ `components/order/PreDispatchDialog.vue`。接单结果记在行上（`row.pre`），刷新还在；接单这一步仍是弹窗里逐条提交，要开着页面。
+「模拟」按钮换成「预派单」→ `components/order/PreDispatchDialog.vue`。弹窗只管选（按公司统一选，再单独改），**接单在后台做**，关页面、换设备、后端重启都接着报。
 
 平台建单后**自动把订单预派给若干家救援公司**（实测 1069 南京单一次预派 9 家，各有 10 分钟接单窗口），
 名单从 `rms/searchRescuePreAssignInfo` 查；各家调度在截止前**接单**：`rms/modifyRescuePreAssignInfo`
 （`caseId` / `jisId` / `vehId` / `maybeArriveMinutes`），可派的技师 + 车取 `oms/monitorCenter/supplier`
 里 `vehStatus=1` 且绑了技师的车（与平台接单页一致），预计到达时长是字典 `MAYBE_ARRIVE_TIMELEN`（15/30/45/60，70=超过60分钟）。
-后端 `PreDispatchController`（`/api/external/pre-dispatch/accounts|info/{caseId}|vehicles|arrive-options|submit`）。
+平台接口都在 `service/PreDispatchService`（AI助手派单、异常处理也用它的 `callAsSupplier`）。
 
 - **接单只认被预派公司自己的调度账号**（入参里没有公司，公司由 token 决定）：坐席回「您无权操作此订单」；
   每家只能接一次，再报回「已有调度员接单，不可重复接单」（2026-10-22 实测）。截止时间过了平台仍收。
 - 调度账号 = `supplier-auth` 那个报备账号 + `EXTERNAL_RESCUE_SUPPLIER_ACCOUNTS`（`.env`，`账号:密码;账号:密码`），
   **不用写机构编号**：登录返回的 `user.acctOrg.id` 就是所属公司。没账号的公司在对话框里只能看（默认隐藏）。
-- 提交成功后再查一次名单，确认这家的 `jisId` 真的写上了才算成功。
+- **以名单为准**：不管平台怎么回，报完都再查一次名单，这家的 `jisId` 是选的那位才算接上。所以没收到回答但其实接上了的不会误报失败；
+  平台回成功而名单里没有的算没接上。
+
+### 后台接单（`com.rescue.multiorder.PreAcceptService`，表 `pre_accept_run`，每人一行，启动时建）
+
+| 接口 | 做什么 |
+|---|---|
+| `POST /api/multi-order/predispatch/accept/plan` `{caseIds}` | 弹窗要的：`entries`（一单 × 一家）、各家能派的 `vehicles`、`arriveOptions`、`accounts`、没查到的写在 `notes`。4 单一起查，最多等 1 分钟（没查到的写进提示）；平台上已经接过的顺手记下来 |
+| `POST …/accept` `{entries, intervalMs}` | 开始接，立刻返回；只接列表里有的单，一次最多 1000 条，上一次没做完不能再开 |
+| `POST …/accept/stop` | 手上这一条报完就停 |
+| `GET /api/multi-order/predispatch` | 多带 `accept`（进度，和发单的 `job` 一样的字段）和 `pre`（订单号 → 各公司最近一次的结果） |
+
+- 每条先记成 `sending` 落库再报。没收到回答、重启前正在报的，直接再报一次就行：平台每家只收一次，又以名单为准，不会重复。
+- 连续 3 条都没报上去（连不上平台、那家账号登不上）就停，原因写在 `accept.message`；平台明确拒绝的只算那一条，接着报下一条。
+- `state`：`todo` 没报过 / `queued` / `sending` / `ok` / `fail` / `left`（停了没轮到）。没接上的再打开弹窗会带着上次的原因，可以重来。
+- 做完记一条操作记录（工具名 `pre_accept`，「多任务预派单 N 条（后台接单）」），不在这个页面时右上角提醒。
+- 弹窗里一条只显示文字，点「改」才出下拉框：每条都放两个 `el-select` 的话，150 单浏览器要卡 11 s。
+
+测试：`PreAcceptServiceTest`、`PreDispatchServiceTest`。2026-12-23 用假平台 + 临时后端 + 浏览器实测：接单途中 `kill -9` 后端，10 条不多不少；关掉页面照样做完；丢了回答的按名单认回来。

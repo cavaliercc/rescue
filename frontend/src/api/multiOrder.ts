@@ -1,6 +1,5 @@
 import http from './http'
 import type { BatchItem, BatchStatus } from './agent'
-import type { PreDispatchEntry } from './preDispatch'
 import type { CreateOrderRequest } from '@/types/task'
 
 /**
@@ -44,21 +43,58 @@ export interface OrderRow {
   expdestLon: string
   expdestLat: string
   distanceKm: number
-  /** 多任务预派单：各公司最近一次的结果 */
-  pre?: PreDispatchEntry[]
 }
 
-/** 一次后台发单 */
+/** 一次后台发单 / 接单 */
 export interface SendJob {
   state: 'running' | 'stopping' | 'finished'
   total: number
   done: number
   ok: number
   fail: number
-  /** 没发完就停的原因 */
-  message: string | null
+  /** 没做完就停的原因 */
+  message?: string | null
   startedAt: string
-  finishedAt: string | null
+  finishedAt?: string | null
+}
+
+/** 预派单：一单 × 一家被预派的救援公司 */
+export interface PreEntry {
+  caseId: string
+  orgId: number
+  orgName: string
+  /** 平台给的接单截止时间 */
+  deadline: string
+  /** 本系统有没有这家的调度账号；没有的只能看，不能替它接 */
+  hasAccount: boolean
+  jisId: string
+  jisName: string
+  vehId?: number
+  vehNo: string
+  /** 预计到达（分钟） */
+  minutes?: number
+  /** todo = 还没报过；left = 停了，没轮到 */
+  state: 'todo' | 'queued' | 'sending' | 'ok' | 'fail' | 'left'
+  message: string
+}
+
+/** 某家公司现在能派的一组技师 + 车 */
+export interface DispatchableVeh {
+  vehId: number
+  vehNo: string
+  jisId: string
+  jisName: string
+}
+
+/** 打开预派单弹窗要的东西 */
+export interface AcceptPlan {
+  /** 后端配的调度账号及其所属公司；ok=false 登录失败 */
+  accounts: Array<{ loginName: string; ok: boolean; orgId?: number; orgName?: string; realName?: string }>
+  arriveOptions: Array<{ key: string; label: string }>
+  entries: PreEntry[]
+  vehicles: Record<number, DispatchableVeh[]>
+  /** 没查到的单、没查到的公司 */
+  notes: string[]
 }
 
 export type SimBatch = Omit<BatchStatus, 'items'> & {
@@ -85,6 +121,10 @@ export interface OrderListView {
   sim: Record<string, BatchItem>
   simBatch?: SimBatch
   otherBatch?: OtherBatch
+  /** 只有预派单页有：后台接单的进度 */
+  accept?: SendJob
+  /** 只有预派单页有：订单号 → 各公司最近一次的结果 */
+  pre?: Record<string, PreEntry[]>
   /** 列表在别处改过，这次没有写进去 */
   conflict?: boolean
 }
@@ -136,6 +176,12 @@ export const multiOrderApi = {
   stop: (page: OrderPage) => data<OrderListView>(http.post(`${BASE}/${page}/stop`)),
   simulate: (page: OrderPage, body: SimulateRequest) =>
     data<OrderListView>(http.post(`${BASE}/${page}/simulate`, body)),
+  /** 逐单问平台，单多时要十几秒 */
+  acceptPlan: (caseIds: string[]) =>
+    data<AcceptPlan>(http.post(`${BASE}/predispatch/accept/plan`, { caseIds }, { silent: true, timeout: 120_000 })),
+  accept: (entries: PreEntry[], intervalMs: number) =>
+    data<OrderListView>(http.post(`${BASE}/predispatch/accept`, { entries, intervalMs }, { timeout: 20_000 })),
+  stopAccepting: () => data<OrderListView>(http.post(`${BASE}/predispatch/accept/stop`)),
   /** 第一次要登录几个技师账号，可能要几秒 */
   techs: () => data<TechOption[]>(http.get(`${BASE}/techs`, { silent: true, timeout: 60_000 })),
 }

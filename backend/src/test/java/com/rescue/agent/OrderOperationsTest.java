@@ -3,10 +3,10 @@ package com.rescue.agent;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.service.AmapService;
 import com.rescue.service.CaseFileService;
+import com.rescue.service.PreDispatchService;
 import com.rescue.util.PlatformTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +38,7 @@ class OrderOperationsTest {
     private static final String CASE = "2611300000018";
 
     private ExternalOrderController orders;
-    private PreDispatchController preDispatch;
+    private PreDispatchService preDispatch;
     private OrderDispatch dispatch;
     private AmapService amap;
     private OrderOperations ops;
@@ -52,7 +52,7 @@ class OrderOperationsTest {
     void setUp() {
         orders = mock(ExternalOrderController.class);
         caller = mock(ExternalCaller.class);
-        preDispatch = mock(PreDispatchController.class);
+        preDispatch = mock(PreDispatchService.class);
         dispatch = mock(OrderDispatch.class);
         amap = mock(AmapService.class);
         RestTemplate http = mock(RestTemplate.class);

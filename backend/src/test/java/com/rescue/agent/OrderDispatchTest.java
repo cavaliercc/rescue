@@ -2,10 +2,10 @@ package com.rescue.agent;
 
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
-import com.rescue.controller.PreDispatchController;
 import com.rescue.controller.VehicleManageController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.rescue.DispatchTechnicianRequest;
+import com.rescue.service.PreDispatchService;
 import com.rescue.service.RescueCaseService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ class OrderDispatchTest {
 
     private ExternalOrderController orders;
     private RescueCaseService cases;
-    private PreDispatchController preDispatch;
+    private PreDispatchService preDispatch;
     private VehicleManageController companies;
     private OrderDispatch dispatch;
     private OrderClosing closing;
@@ -46,7 +46,7 @@ class OrderDispatchTest {
     void setUp() {
         orders = mock(ExternalOrderController.class);
         cases = mock(RescueCaseService.class);
-        preDispatch = mock(PreDispatchController.class);
+        preDispatch = mock(PreDispatchService.class);
         companies = mock(VehicleManageController.class);
         ExternalAuthController auth = mock(ExternalAuthController.class);
         when(auth.getCachedToken()).thenReturn("op");

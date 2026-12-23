@@ -36,7 +36,8 @@ import java.util.concurrent.Executors;
  *   <li>{@code rev} 每改一次 +1。页面带着手上的版本来存，对不上说明别处改过，不写、把新的回给它；</li>
  *   <li>发单期间行归后端改，页面不能存。每单发出去<b>之前</b>先落库标成 sending，重启后就知道哪单结果不明；</li>
  *   <li>没收到平台结果（超时 / 重启）的单，按车牌到平台查一遍再下结论（{@link OrderSubmitter}），免得重发出重复单；</li>
- *   <li>模拟交给 {@link BatchSimulation#startFromPage}，这里只记批次号，状态现查。</li>
+ *   <li>模拟交给 {@link BatchSimulation#startFromPage}，这里只记批次号，状态现查；</li>
+ *   <li>预派单页的接单在 {@link PreAcceptService}，这里只把进度和结果带给页面。</li>
  * </ul>
  */
 @Slf4j
@@ -44,7 +45,8 @@ import java.util.concurrent.Executors;
 public class MultiOrderService {
 
     /** 页面 → 名字；提醒的标题以它开头，页面据此决定点了去哪 */
-    static final Map<String, String> LABELS = Map.of("order", "多订单发起", "predispatch", "多任务预派单");
+    static final String PRE = "predispatch";
+    static final Map<String, String> LABELS = Map.of("order", "多订单发起", PRE, "多任务预派单");
     static final int MAX_ROWS = 500;
     private static final int KEEP_SIM_BATCHES = 20;
     /** 连着这么多单因为同一个原因失败就停：来源没开通之类的问题，后面的单必然一样，别把平台刷一遍 */
@@ -56,6 +58,7 @@ public class MultiOrderService {
     private final MultiOrderStore store;
     private final OrderSubmitter submitter;
     private final BatchSimulation batches;
+    private final PreAcceptService accepts;
     private ActionLog actionLog = ActionLog.NOOP;
     private final Map<String, Sheet> sheets = new ConcurrentHashMap<>();
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
@@ -64,10 +67,11 @@ public class MultiOrderService {
         return t;
     });
 
-    public MultiOrderService(MultiOrderStore store, OrderSubmitter submitter, BatchSimulation batches) {
+    public MultiOrderService(MultiOrderStore store, OrderSubmitter submitter, BatchSimulation batches, PreAcceptService accepts) {
         this.store = store;
         this.submitter = submitter;
         this.batches = batches;
+        this.accepts = accepts;
     }
 
     @Autowired(required = false)
@@ -188,6 +192,7 @@ public class MultiOrderService {
         Map<String, Object> active = batches.activeSummary();
         // 不是从这个列表发起的批次（AI助手、另一个页面）：同一时间只能跑一批，让人知道是谁占着
         if (active != null && !batchIds.contains(text(active.get("batchId")))) out.put("otherBatch", active);
+        if (PRE.equals(page)) out.putAll(accepts.view(owner));
         return out;
     }
 
@@ -347,7 +352,7 @@ public class MultiOrderService {
         s.rev++;
     }
 
-    /** 列表里已经有的单号：到平台上找没收到结果的单时要排除 */
+    /** 列表里已经有的单号 */
     private static Set<String> known(Sheet s) {
         Set<String> out = new HashSet<>();
         synchronized (s) {
@@ -421,6 +426,18 @@ public class MultiOrderService {
             }
         }
         return view(owner, page, null);
+    }
+
+    // ── 预派单接单 ──────────────────────────────────────────────
+
+    public Map<String, Object> accept(String owner, List<PreAcceptService.Entry> entries, int intervalMs) {
+        accepts.start(owner, entries, intervalMs, known(sheet(owner, PRE)));
+        return view(owner, PRE, null);
+    }
+
+    public Map<String, Object> stopAccepting(String owner) {
+        accepts.stop(owner);
+        return view(owner, PRE, null);
     }
 
     // ── 小工具 ──────────────────────────────────────────────────

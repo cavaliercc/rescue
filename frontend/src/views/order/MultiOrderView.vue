@@ -43,7 +43,7 @@
         <el-button :type="sendable.length ? 'primary' : ''" :loading="sendStarting" :disabled="busy || !sendable.length" @click="submit">提交 {{ sendable.length }} 单</el-button>
         <el-button
           :type="!sendable.length && targets.length ? 'primary' : ''"
-          :disabled="busy || !targets.length || (!isPre && !!simBlock)" :title="isPre ? '' : simBlock"
+          :disabled="busy || !targets.length || !!nextBlock" :title="nextBlock"
           @click="isPre ? openPreDispatch() : (simOpen = true)"
         >
           {{ isPre ? '预派单' : '模拟' }}{{ picked.length ? '选中' : '全部' }} {{ targets.length }} 单
@@ -79,6 +79,19 @@
         <span>{{ job.message }}</span>
         <el-button link size="small" @click="hiddenJob = job.finishedAt">知道了</el-button>
       </div>
+      <div v-if="acceptJob && list.accepting.value" class="mo-bar">
+        <div class="mo-bar-main">
+          <b>{{ acceptJob.state === 'stopping' ? '正在停止，手上这一条报完就停' : '正在后台接单' }}</b>
+          <span class="rc-mono">{{ acceptJob.done }} / {{ acceptJob.total }}</span>
+          <span class="mo-note">关掉页面也会继续</span>
+          <el-button v-if="acceptJob.state === 'running'" class="mo-bar-stop" size="small" type="danger" plain @click="run(list.stopAccepting)">停止接单</el-button>
+        </div>
+        <el-progress :percentage="percent(acceptJob.done, acceptJob.total)" :stroke-width="6" :show-text="false" />
+      </div>
+      <div v-else-if="acceptJob?.message && acceptJob.finishedAt !== hiddenAccept" class="mo-bar mo-bar--warn">
+        <span>{{ acceptJob.message }}</span>
+        <el-button link size="small" @click="hiddenAccept = acceptJob.finishedAt">知道了</el-button>
+      </div>
       <div v-if="simBatch && list.simulating.value" class="mo-bar">
         <div class="mo-bar-main">
           <b>{{ simBatch.state === 'stopping' ? '正在停止，已启动的会跑完' : simBatch.preparing ? '正在检查订单、分配技师' : '正在后台模拟' }}</b>
@@ -106,7 +119,7 @@
           </header>
           <div v-if="row.caseId" class="rc-mono mo-case">{{ row.caseId }}</div>
           <div v-if="row.message" class="mo-msg" :class="{ 'mo-msg--error': row.status === 'fail' }">{{ row.message }}</div>
-          <PreDispatchResult v-if="isPre && row.pre?.length" :entries="row.pre" />
+          <PreDispatchResult v-if="pre[row.caseId]" :entries="pre[row.caseId]" />
           <SimStatusCell v-if="!isPre && sim[row.caseId]" :item="sim[row.caseId]" />
           <dl class="mo-item-grid">
             <div><dt>救援项目</dt><dd>{{ categoryText(row) }}</dd></div>
@@ -146,7 +159,7 @@
           </template>
         </el-table-column>
         <el-table-column v-if="isPre" label="预派单" min-width="210">
-          <template #default="{ row }"><PreDispatchResult :entries="row.pre" /></template>
+          <template #default="{ row }"><PreDispatchResult :entries="pre[row.caseId]" /></template>
         </el-table-column>
         <el-table-column v-else label="模拟进度" min-width="210">
           <template #default="{ row }"><SimStatusCell :item="sim[row.caseId]" /></template>
@@ -181,7 +194,7 @@
 
     <OrderDetailDrawer :row="detailRow" :sim="detailRow ? sim[detailRow.caseId] : undefined" @close="detailKey = ''" />
     <BatchSimDialog v-if="!isPre" v-model="simOpen" :rows="targets" :starting="simStarting" :fallback-org-id="form.caseFromOrgId" @start="simulate" />
-    <PreDispatchDialog v-else v-model="preOpen" :orders="preOrders" @result="onPreResult" />
+    <PreDispatchDialog v-else v-model="preOpen" :orders="preOrders" :starting="preStarting" @loaded="list.poll" @start="acceptOrders" />
   </div>
 </template>
 
@@ -191,8 +204,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { taskApi } from '@/api/task'
-import type { OrderCond, OrderRow, SendJob, SimBatch, SimulateRequest } from '@/api/multiOrder'
-import type { PreDispatchEntry } from '@/api/preDispatch'
+import type { OrderCond, OrderRow, PreEntry, SendJob, SimBatch, SimulateRequest } from '@/api/multiOrder'
 import type { CreateOrderRequest, OrderDetail } from '@/types/task'
 import { RESCUE_CATEGORIES, RESCUE_TYPES } from '@/constants/rescue'
 import { countText } from '@/constants/batch'
@@ -206,7 +218,7 @@ import BatchSimDialog from '@/components/order/BatchSimDialog.vue'
 import PreDispatchDialog from '@/components/order/PreDispatchDialog.vue'
 
 /**
- * 生成一批订单 → 提交到平台 → 批量模拟（或预派单）。待发列表存在服务器上，提交和模拟都在后台跑，
+ * 生成一批订单 → 提交到平台 → 批量模拟（或预派单）。待发列表存在服务器上，提交、模拟、接单都在后台跑，
  * 这个页面只是看和改那份列表：刷新、关掉、换设备都不影响。只有「生成」在浏览器里做（要调高德），边生成边存。
  */
 const props = withDefaults(defineProps<{
@@ -216,8 +228,8 @@ const props = withDefaults(defineProps<{
 const isPre = computed(() => props.mode === 'predispatch')
 const router = useRouter()
 
-const list = useMultiOrderList(props.mode, { sent: onSent, simulated: onSimulated })
-const { rows, job, sim, simBatch, otherBatch } = list
+const list = useMultiOrderList(props.mode, { sent: onSent, accepted: onAccepted, simulated: onSimulated })
+const { rows, job, sim, simBatch, otherBatch, acceptJob, pre } = list
 const { form, ready, cityProps, city, cityLabel, condOf, saveCond, loadCond, buildRow } = useOrderGenerator()
 
 const generating = ref(false)
@@ -400,7 +412,7 @@ watch(() => JSON.stringify(condOf()), () => {
 
 // ── 提交 ─────────────────────────────────────────────────────────
 
-const hiddenJob = ref<string | null>(null)
+const hiddenJob = ref<string | null>()
 
 async function submit() {
   const targetRows = sendable.value
@@ -446,7 +458,7 @@ async function remove(which: OrderRow[]) {
   if (created) {
     try {
       await ElMessageBox.confirm(
-        `${created} 张已建成的订单会从这个列表里移走，之后要按订单号才能再加回来。平台上的订单和正在跑的模拟不受影响。`,
+        `${created} 张已建成的订单会从这个列表里移走，之后要按订单号才能再加回来。平台上的订单和正在跑的${isPre.value ? '接单' : '模拟'}不受影响。`,
         '从列表移走', { confirmButtonText: '移走', cancelButtonText: '取消', type: 'warning' },
       )
     } catch {
@@ -524,9 +536,11 @@ async function importOrders() {
 
 const simOpen = ref(false)
 const simStarting = ref(false)
-/** 现在不能开始模拟的原因 */
-const simBlock = computed(() =>
-  list.simulating.value ? '上一批还在跑，跑完才能再开始' : otherBatch.value ? '有别的批量模拟在跑' : '')
+/** 现在不能开始模拟 / 预派单的原因 */
+const nextBlock = computed(() => {
+  if (isPre.value) return list.accepting.value ? '上一次接单还没做完' : ''
+  return list.simulating.value ? '上一批还在跑，跑完才能再开始' : otherBatch.value ? '有别的批量模拟在跑' : ''
+})
 
 async function simulate(body: SimulateRequest) {
   simStarting.value = true
@@ -562,18 +576,30 @@ function onSimulated(b: SimBatch) {
 // ── 预派单 ────────────────────────────────────────────────────────
 
 const preOpen = ref(false)
+const preStarting = ref(false)
 const preOrders = ref<Array<{ caseId: string; vehNo: string }>>([])
+const hiddenAccept = ref<string | null>()
 
 function openPreDispatch() {
   preOrders.value = targets.value.map((r) => ({ caseId: r.caseId, vehNo: r.vehNo }))
   preOpen.value = true
 }
 
-function onPreResult(entry: PreDispatchEntry) {
-  const row = rows.value.find((r) => r.caseId === entry.caseId)
-  if (!row) return
-  row.pre = [...(row.pre ?? []).filter((e) => e.orgId !== entry.orgId), { ...entry }]
-  list.touch()
+async function acceptOrders(entries: PreEntry[], intervalMs: number) {
+  preStarting.value = true
+  await run(async () => {
+    await list.accept(entries, intervalMs)
+    preOpen.value = false
+    pickedKeys.value = new Set()
+  })
+  preStarting.value = false
+}
+
+function onAccepted(j: SendJob) {
+  const left = j.total - j.done
+  const text = `接单完成：接上 ${j.ok} 条${j.fail ? `，没接上 ${j.fail} 条` : ''}${left > 0 ? `，没提交 ${left} 条` : ''}`
+  if (j.fail || left > 0) ElMessage.warning(text)
+  else ElMessage.success(text)
 }
 
 // ── 打开页面 ──────────────────────────────────────────────────────

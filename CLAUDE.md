@@ -15,7 +15,7 @@ Full-stack rescue case management application. Operators receive dispatch orders
 ```bash
 cd backend
 mvn spring-boot:run             # Start dev server on :8080 (no ./mvnw wrapper in this repo)
-mvn test                              # Run all tests (~490; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
+mvn test                              # Run all tests (~520; most cover com.rescue.agent and TaskService; AgentEvalTest is skipped unless AGENT_EVAL=1)
 mvn test -Dtest=ExternalRetCodeTest   # Run a single test class
 mvn package -DskipTests         # Build JAR
 ```
@@ -82,7 +82,7 @@ controller/  → REST endpoints (see API Routes); ExternalCaller auto-fills the 
 agent/       → AI助手: AgentService (LLM loop + SYSTEM_PROMPT), RescueAgentTools.all() (tool registry),
               one class per tool family (Order*/Batch*/Report*/Vehicle*/Xpeng*), PendingActions (Proposal → confirm),
               TechBusy (technician occupancy), JdbcActionLog (操作记录), BatchSimulation (batch queue, also used by the 多订单发起 page)
-multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent in a background thread (survives restarts);
+multiorder/  → 多订单发起 / 多任务预派单: order list kept on the server, orders sent and pre-dispatches accepted (`PreAcceptService`) in background threads (survive restarts);
               OrderSubmitter = the one safe way to create a platform order (no answer → look it up by plate, never re-send blindly)
 reportrun/   → 报备用例批量 / 新增报备: create + dispatch + report in the background, results kept in report_run, cancel test orders
 ```
