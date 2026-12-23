@@ -20,7 +20,7 @@ Auth 一列是服务端实际的校验：除标 No 的三个，都要带本系�
 | POST | `/api/cases/{caseId}/technician/start` | **JWT** | Technician start (→ jisStart) |
 | POST | `/api/cases/{caseId}/technician/complete` | **JWT** | Technician complete (→ jisComplete) |
 | POST | `/api/callback/order` | No | Inbound webhook from external SOS platform |
-| GET | `/api/external/order/{caseId}` | **JWT** | Proxy query to external SOS (passes `X-Sos-Token` → `esb-token` header) |
+| GET | `/api/external/order/{caseId}` | **JWT** | Proxy query to external SOS with the cached operator token |
 | POST | `/api/external/order/create` | **JWT** | Proxy create order to external SOS (`addOrderForDidi`; auto-supplies cached ESB token, `X-Esb-Token` optional) |
 | GET | `/api/external/ping` | **JWT** | Connectivity check to external SOS base URL |
 | POST | `/api/external/auth/login` \| `/refresh` | **JWT** | Server-side operator auto-login; returns/caches ESB token |

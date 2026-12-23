@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
@@ -19,6 +20,13 @@ export default defineConfig({
         },
       },
     },
+  },
+  test: {
+    environment: 'happy-dom',
+    include: ['src/**/*.test.ts'],
+    setupFiles: ['src/test/setup.ts'],
+    // 测试不发真实请求，也不读 .env 里的密钥
+    env: { VITE_API_BASE_URL: '', VITE_AMAP_KEY: 'test-js-key', VITE_AMAP_SERVICE_KEY: 'test-key' },
   },
   server: {
     port: 5173,

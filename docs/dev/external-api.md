@@ -10,7 +10,7 @@
 
 `supplierDispatch` carries **`realRescueCategory`（实际救援项目）and the platform overwrites the case's
 救援项目 with it**, so it must always be the case's own `rescueCategory` read back from the order
-(`OrderSimulation` reads it off the queried order, `TaskView.resolveRescueCategory` uses
+(`OrderSimulation` reads it off the queried order, `useTaskOrder.rescueCategoryOf` uses
 `orderSummary` and re-queries when the order has not been looked up yet). The batch dialog's 调度项目 select
 (`SimOptions.dispatchCategory`) is the deliberate override: 保持订单原项目 (the default) keeps each order's own
 project, picking a category means intentionally rewriting it on the platform. Both used to send a fixed value — the batch page sent
@@ -108,7 +108,7 @@ have their own codes, but none could be observed — no order sat in one of thos
 (完成 is `36`), so treat the remaining numbers as unknown and read the real value off an in-flight order
 rather than trusting a remembered one.
 
-What the code actually branches on: `TaskView.vue` and `OrderSimulation` treat `< 10` as "needs
+What the code actually branches on: `useTaskOrder.query` and `OrderSimulation` treat `< 10` as "needs
 agent-assign" and `< 22` as "needs dispatch" (it used to be `<= 10`, which skipped dispatch for a case
 sitting at 20 供应商已签收 — every jis* then failed with `[供应商已签收->…：错误的操作流程]`); nothing else keys off a specific numeric status, and every
 status *shown* to the user comes from `caseStatusName`, not from a local lookup table.
@@ -133,13 +133,14 @@ status *shown* to the user comes from `caseStatusName`, not from a local lookup 
 
 **要知道某个接口认什么条件，去搜平台网页自己的脚本**（`https://sos.jsecode.com/js/*.chunk.js`，公开），别猜字段名：2026-12-22 猜的是 `caseStatus`，因此误以为平台不能按状态查。
 
-## Two-Token Pattern (Frontend)
+## Tokens on the single-task page
 
-`TaskView.vue` manages two separate tokens stored in `localStorage`:
-- **SOS Token** (`X-Sos-Token`): used for querying order details from the external platform
-- **ESB Token** (`X-Esb-Token`): used for technician lifecycle actions (sign/arrive/start/complete) AND GPS location uploads (passed as `esbToken` in task start params, stored in `TaskService`, forwarded to `uploadAppCurPosition`)
-
-These are passed as custom headers and forwarded by the backend to the external SOS API. Note that order query/create no longer strictly require the client's ESB token — `ExternalOrderController` falls back to `ExternalAuthController.getCachedToken()` (see External API Integration) when the header is absent or rejected.
+`composables/useTaskTokens.ts` holds the operator token (auto login, or the one typed into 顶栏「令牌」; kept in `localStorage.esb_token`) and
+the two technicians' App tokens (memory only, fetched again after a reload). 身份 picks which one is used (`localStorage.token_source`): it goes
+out as `X-Esb-Token` on assign / dispatch / technician steps and as `esbToken` when a task starts, where `TaskService` keeps it for the App steps and the
+GPS points. Picking a technician also fills in their ID and name, because the platform only lets the dispatched technician sign.
+Order query / create do not depend on it: the backend uses its cached operator token when the header is absent or rejected.
+Uploading photos by hand always uses the operator token (`utils/taskPhotos.ts`).
 
 **GPS upload notes**:
 - First point uploads after first `intervalSeconds` delay (not immediately on task start)
