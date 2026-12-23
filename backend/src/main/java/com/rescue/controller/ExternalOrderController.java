@@ -193,6 +193,9 @@ public class ExternalOrderController {
         }
     }
 
+    /**
+     * 平台订单列表，请求体原样转发。认的条件（日期、状态区间、省市区编码…）和返回字段见 external-api.md「订单列表」。
+     */
     @PostMapping("/order/query")
     public ApiResponse<Object> queryOrderManage(@RequestBody Map<String, Object> body) {
         String url = baseUrl + "/api/order/queryOrderManage";
@@ -217,7 +220,8 @@ public class ExternalOrderController {
         if (respBody instanceof Map) {
             Map<String, Object> respMap = (Map<String, Object>) respBody;
             Object retCode = respMap.get("retCode");
-            if (!isRetCodeSuccess(retCode)) {
+            // 没有符合条件的回 4098，带着空的 list
+            if (!isRetCodeSuccess(retCode) && !isEmptyResult(retCode)) {
                 return ApiResponse.fail(respMap.getOrDefault("retMsg", "查询失败").toString());
             }
             Object detail = respMap.get("detail");
