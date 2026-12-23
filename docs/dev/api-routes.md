@@ -34,7 +34,7 @@ Auth 一列是服务端实际的校验：除标 No 的三个，都要带本系�
 | GET | `/api/routes/list` | **JWT** | List saved routes (in-memory) |
 | POST | `/api/routes/save` | **JWT** | Save route |
 | DELETE | `/api/routes/{routeId}` | **JWT** | Delete route |
-| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/platform-submit` `/records` `/records/{id}` `/records/{id}/handle` | **JWT** | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
+| GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/records` `/records/{id}` `/records/{id}/handle` | **JWT** | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |
 | GET/POST/DELETE | `/api/external/report-cfg/category/*` `/scene/tree` `/detail/*` `/dict` `/app/categories` | **JWT** | 平台报备配置代理（分类/场景/客户分支，见「平台报备配置」） |
 | GET/POST | `/api/external/claim/ping` `/allot-order` | **JWT** | 一体化事故订单：转发到内网 `openApi/claim/allotOrder`（见「一体化事故订单发起」） |
 | POST/GET | `/api/external/order/query` `/order/by-key` `/order/sample-image` `/rms/task-list/{caseId}` `/oms/acct/list` `/caseFile/autoUpload` `/caseFile/uploadImage` | **JWT** | 其余订单/任务/照片代理（`ExternalOrderController`，经 `ExternalCaller` 自动补坐席 token） |
@@ -42,6 +42,9 @@ Auth 一列是服务端实际的校验：除标 No 的三个，都要带本系�
 | GET / PUT | `/api/multi-order/{page}` | **JWT** | 多订单发起（`page=order`）/ 多任务预派单（`predispatch`）的待发列表 + 后台进度（`?since=rev`）；存列表带 `rev`，回 `conflict=true` 表示别处改过、没存 |
 | POST | `/api/multi-order/{page}/send` `/{page}/stop` `/{page}/simulate` | **JWT** | 后台发单、停止发单、批量模拟（见 orders.md「多订单发起」） |
 | GET | `/api/multi-order/techs` | **JWT** | 能选来跑批量模拟的技师 |
+| GET | `/api/report-runs` `/{id}` `/{id}/file` | **JWT** | 报备用例批量（`?kind=cases`）/ 新增报备（`add`）最近 10 次运行；一次的内容（`?since=rev` 只回变过的来源）；上传的原表（base64） |
+| POST | `/api/report-runs/cases` `/add` | **JWT** | 存一张用例表，等着开始；新增报备，立刻开始 |
+| POST | `/api/report-runs/{id}/start` `/{id}/stop` `/{id}/cancel-orders` | **JWT** | 开始 / 继续（`retryFailed` 连建单失败的一起重试）、停止、在平台上取消这一次的测试单（见 report.md） |
 | GET/POST | `/api/external/vehicle/**` | **JWT** | 供应商车辆管理代理（见「供应商车辆管理」） |
 | POST/GET | `/api/external/h5/gen-link` `/offline-dispatch` `/send-code` `/order-info/{h5Id}` | **JWT** | H5 模拟的坐席侧准备代理（见「H5 模拟」） |
 | GET | `/api/health` | No | Health check (returns `{status:UP}`; there is no `/actuator/*`) |

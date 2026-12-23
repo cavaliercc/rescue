@@ -153,6 +153,30 @@ class OrderClosingTest {
         assertTrue(closing.plan(OrderClosing.Kind.RETRACT, CASE, "联系不上", null).summary().contains("还没派技师"));
     }
 
+    /** 报备页面「取消这批测试单」：整批确认过了，不再逐单出确认卡、也不重复查一遍订单 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void cancelNowSendsTheSameRequestWithoutACard() {
+        order(10, "已派单，等待救援");
+        Map<String, Object> order = orders.queryOrder(CASE).getData();
+        order(40, "已取消");
+
+        List<?> done = closing.cancelNow(CASE, order, "报备测试单取消");
+
+        assertEquals(1, posted.size());
+        assertTrue(((String) posted.get(0)[0]).endsWith("/api/rms/agentStaffCancel"));
+        assertEquals("cs-token", posted.get(0)[2]);
+        Map<String, Object> body = (Map<String, Object>) posted.get(0)[1];
+        assertEquals("报备测试单取消", body.get("remark"));
+        assertEquals(5, body.get("handleReason"));
+        String last = String.valueOf(done.get(done.size() - 1));
+        assertTrue(last.startsWith("平台现在是") && last.contains("（40）"), "最后一条是平台现在的状态，报备页面靠它判断取消成没成：" + last);
+
+        order(36, "已完成");
+        assertThrows(IllegalStateException.class, () -> closing.cancelNow(CASE, orders.queryOrder(CASE).getData(), "x"));
+        assertEquals(1, posted.size(), "已经结束的不发");
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void cancellingTheOrderGoesOutWithTheCustomerServiceToken() {

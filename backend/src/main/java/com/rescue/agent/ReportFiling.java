@@ -17,7 +17,7 @@ import java.util.Random;
 
 /**
  * AI助手报备：往平台提交一条<b>真实的</b>问题报备记录（{@code ProblemReportRecordService.submitWithRecord}，
- * 与「新增报备」页的 platform-submit 同一条路，不经本地场景、不写 report_record）。
+ * 与「新增报备」页同一条路，不经本地场景、不写 report_record）。
  * <p>
  * {@link #plan} 只读：查单 → 订单必须已派给报备账号所属的救援公司（平台规则，否则回「订单已改派」）→
  * 在平台按「订单来源客户 + 服务类型」算好的场景树上找场景（精确名优先，其次唯一的包含匹配，多个就列候选让用户挑）→

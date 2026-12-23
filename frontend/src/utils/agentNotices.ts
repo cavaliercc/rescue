@@ -3,7 +3,7 @@ import type { Router } from 'vue-router'
 import { agentApi, AgentAuthError, type AgentNotice } from '@/api/agent'
 
 /**
- * 后台做完的事（后台结算、批量模拟跑完、多订单发完）主动提醒：MainLayout 挂上后每 30 s 拉一次 /api/agent/notices，
+ * 后台做完的事（后台结算、批量模拟跑完、多订单发完、报备跑完）主动提醒：MainLayout 挂上后每 30 s 拉一次 /api/agent/notices，
  * 有新的就在右上角弹一条（点一下去发起它的页面），AI助手发起的同时发 `agent-notice` 事件，AI助手页开着时把它记进对话。
  * 上次拉到的位置和看过的 id 存 localStorage：多开几个标签页也只弹一次，刷新后不会把旧的再弹一遍。
  */
@@ -31,10 +31,12 @@ function claim(id: string): boolean {
   return true
 }
 
-/** 不是 AI助手发起的，标题以页面名开头（后端 MultiOrderService.LABELS） */
+/** 不是 AI助手发起的，标题以页面名开头（后端 MultiOrderService.LABELS、ReportRunService.LABELS） */
 const PAGES: Array<[title: string, path: string]> = [
   ['多订单发起', '/order-multi'],
   ['多任务预派单', '/order-predispatch'],
+  ['报备用例批量', '/report-batch'],
+  ['新增报备', '/report-add'],
 ]
 
 function show(n: AgentNotice, router: Router) {
