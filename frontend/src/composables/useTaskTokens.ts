@@ -38,8 +38,8 @@ export function useTaskTokens(form: Pick<TaskForm, 'jisId' | 'jisName'>) {
       localStorage.setItem('esb_token', res.token)
       tokenHint.value = res.manual ? '使用顶栏「令牌」里手动填写的令牌' : force ? '已重新获取 token' : '自动登录成功'
     } catch (e: unknown) {
+      // http 已经弹了原因，这里写在按钮旁边
       tokenHint.value = e instanceof Error ? e.message : '自动获取失败'
-      ElMessage.error('ESB Token 自动获取失败')
     } finally {
       tokenLoading.value = false
     }
@@ -79,7 +79,6 @@ export function useTaskTokens(form: Pick<TaskForm, 'jisId' | 'jisName'>) {
     } catch (e: unknown) {
       state.token = ''
       state.hint = e instanceof Error ? e.message : '获取失败'
-      ElMessage.error(`${labelOf(key)}技师 Token 获取失败`)
     } finally {
       state.loading = false
     }

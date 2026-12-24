@@ -75,11 +75,10 @@ describe('运行', () => {
     expect(run.status).toMatchObject({ taskId: 'T1', reportedCount: 0, totalPoints: 20, progress: 0, remainingTime: 200, currentPosition: A, autoTechnicianFlow: true })
   })
 
-  it('启动失败：弹出原因，仍是待机', async () => {
+  it('启动失败：仍是待机', async () => {
     const { run } = page()
     api.start.mockRejectedValueOnce(new Error('当前案件已存在运行中的任务'))
     await run.start(PARAMS)
-    expect(ElMessage.error).toHaveBeenCalledWith('当前案件已存在运行中的任务')
     expect(run.isIdle).toBe(true)
     expect(run.starting).toBe(false)
   })
@@ -97,13 +96,12 @@ describe('运行', () => {
     expect(run.isIdle).toBe(true)
   })
 
-  it('停不掉时说明原因，任务还显示在跑', async () => {
+  it('停不掉时任务还显示在跑', async () => {
     const { run } = page()
     await run.start(PARAMS)
     confirm.mockResolvedValueOnce('confirm' as never)
     api.stop.mockRejectedValueOnce(new Error('网络错误'))
     await run.stop()
-    expect(ElMessage.error).toHaveBeenCalledWith('网络错误')
     expect(run.state).toBe('running')
     api.getStatus.mockResolvedValue(status('running', { progress: 70 }))
     await later(5000)
@@ -253,7 +251,7 @@ describe('订单', () => {
     api.queryTaskListByCaseId.mockRejectedValueOnce(new Error('断网'))
     await order.ensureWorkIdMatchesCase('C1')
     expect(form.taskId).toBe('400')
-    expect(ElMessage.warning).toHaveBeenLastCalledWith(expect.stringContaining('未能核对任务号（断网）'))
+    expect(ElMessage.warning).toHaveBeenLastCalledWith(expect.stringContaining('未能核对任务号'))
   })
 
   it.each([

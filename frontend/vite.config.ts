@@ -22,6 +22,7 @@ export default defineConfig({
     },
   },
   test: {
+    testTimeout: 15_000, // 整页测试平时 1～2 秒，机器忙时会超过默认的 5 秒
     environment: 'happy-dom',
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test/setup.ts'],

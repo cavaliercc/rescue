@@ -135,8 +135,8 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
       ElMessage.success(`任务已启动，共 ${result.totalPoints} 个采样点，预计 ${formatDuration(result.estimatedDuration)}`)
       startPolling()
       fetchLogs()
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     } finally {
       starting.value = false
     }
@@ -146,8 +146,8 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
     controlling.value = true
     try {
       await action()
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     } finally {
       changes++
       controlling.value = false
@@ -207,8 +207,8 @@ export function useTaskRun(on: { completed: () => void; reset: () => void }) {
     try {
       await uploadTaskPhotos(caseId, taskId())
       ElMessage.success('照片上传触发成功')
-    } catch (e) {
-      ElMessage.error((e as Error).message || '照片上传失败')
+    } catch {
+      // http 已经弹了原因
     } finally {
       uploading.value = false
     }

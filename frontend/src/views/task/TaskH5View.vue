@@ -82,8 +82,8 @@ async function queryOrder() {
     routeInfo.value = null
     ElMessage.success(`已读取订单：${d.rescueCategoryName ?? ''} / ${d.caseStatusName ?? ''}`)
     persist()
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+  } catch {
+    // http 已经弹了原因
   } finally {
     querying.value = false
   }
@@ -150,9 +150,8 @@ async function doPrepare() {
     workId.value = taskId ?? (await lookupWorkId(caseId)) ?? ''
     prepHint.value = `已就绪，H5 id=${res.id}${workId.value ? '，任务号 ' + workId.value : ''}`
     ElMessage.success('准备完成，可发送验证码并启动模拟')
-  } catch (e) {
-    prepHint.value = ''
-    ElMessage.error((e as Error).message)
+  } catch {
+    prepHint.value = '' // 原因 http 已经弹了
   } finally {
     preparing.value = false
   }
@@ -193,6 +192,7 @@ async function previewRoute() {
       (destSimulated.value ? '（随机终点）' : ''),
     )
   } catch (e) {
+    // 高德不走 http，只有这里会弹
     ElMessage.error((e as Error).message)
   } finally {
     previewing.value = false
@@ -218,8 +218,8 @@ async function sendCode() {
       countdown.value--
       if (countdown.value <= 0 && cdTimer) { clearInterval(cdTimer); cdTimer = null }
     }, 1000)
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+  } catch {
+    // http 已经弹了原因
   } finally {
     sending.value = false
   }
@@ -265,8 +265,8 @@ async function startSim() {
     ElMessage.success(`H5 模拟已启动，共 ${result.totalPoints} 个采样点`)
     startPolling()
     persist()
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+  } catch {
+    // http 已经弹了原因
   } finally {
     starting.value = false
   }
@@ -283,8 +283,8 @@ async function stopSim() {
     stopPolling()
     ElMessage.info('任务已停止')
     status.value = { ...(status.value as any), state: 'stopped' }
-  } catch (e) {
-    ElMessage.error((e as Error).message)
+  } catch {
+    // http 已经弹了原因
   }
 }
 

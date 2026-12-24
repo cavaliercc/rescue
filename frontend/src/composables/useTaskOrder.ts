@@ -50,8 +50,8 @@ export function useTaskOrder(
     let ids: string[]
     try {
       ids = await lookupWorkIds(caseId)
-    } catch (e) {
-      ElMessage.warning(`未能核对任务号（${(e as Error).message}），按表单里的任务号启动`)
+    } catch {
+      ElMessage.warning('未能核对任务号，按表单里的任务号启动')
       return
     }
     const current = form.taskId.trim()
@@ -70,8 +70,8 @@ export function useTaskOrder(
       if (!id) { ElMessage.warning('未查询到任务记录'); return }
       form.taskId = id
       ElMessage.success(`已自动填入任务号: ${id}`)
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     } finally {
       fetchingTaskId.value = false
     }
@@ -119,8 +119,8 @@ export function useTaskOrder(
       } else {
         ElMessage.info(`当前状态「${detail.caseStatusName ?? status}」，无需自动处理`)
       }
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     } finally {
       querying.value = false
     }
