@@ -3,16 +3,39 @@
 ## 数据库备份
 
 `docker-compose.yml` 的 `backup` 服务运行 `deploy/backup.sh`：每天一次 `pg_dump -Fc`，存到 `./backups/rescue-<北京时间>.dump`，保留 14 天。
-写完会用 `pg_restore -l` 校验，通过才算数；失败每小时重试。超过 26 小时没有新备份，`docker compose ps` 里显示 `unhealthy`。
+写完会用 `pg_restore -l` 校验，通过才算数；失败每小时重试。超过 26 小时没有新备份（或配了对象存储却没传上去），`docker compose ps` 里显示 `unhealthy`。
 
-备份里有密码哈希和订单数据，目录不进 git，别外传。它和数据库在同一块磁盘上，**防误删、防改坏，不防磁盘损坏或整机丢失**；要防这个得再同步一份到别处。
+备份里有密码哈希和订单数据，目录不进 git，别外传。本机这份和数据库在同一块磁盘上，**防误删、防改坏，不防磁盘损坏或整机丢失**，所以要配下面的对象存储。
 
 ```bash
-docker compose exec backup sh /backup.sh once      # 立刻备份一次（发版、改表之前）
+docker compose exec backup sh /backup.sh once      # 立刻备份并上传一次（发版、改表之前）
 docker compose logs --tail 5 backup
 ```
 
-恢复：先恢复到新库核对，再决定是否替换。
+### 传到对象存储
+
+`.env` 填四项，再 `docker compose up -d backup`，启动后会马上把本机现有的备份都传上去，以后每次备份完自动传，没传上的每小时重试。
+
+| 键 | 填什么 |
+|---|---|
+| `BACKUP_S3_ENDPOINT` | S3 地址。R2：`https://<账户 ID>.r2.cloudflarestorage.com`；阿里云：`https://oss-cn-hangzhou.aliyuncs.com`；腾讯云：`https://cos.ap-shanghai.myqcloud.com` |
+| `BACKUP_S3_BUCKET` | 桶名，**桶要设成私有** |
+| `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | 只给这一个桶读写权限的密钥 |
+| `BACKUP_S3_REGION` / `BACKUP_S3_PREFIX` | 可选：地区（AWS 要填）、桶里的目录（默认 `rescue`） |
+
+- 脚本**从不删除**对象存储里的文件，本机过期清掉的那边照样留着（每天约 220 KB，一年约 80 MB）。想自动清理，在桶上设生命周期规则。
+- `.env` 不在备份里（里面全是密码）。整机丢了要靠它恢复，**自己另存一份**，比如放密码管理器。照片目录 `photo/` 在 git 里。
+
+```bash
+docker compose exec backup sh /backup.sh list                          # 对象存储里有哪些
+docker compose exec backup sh /backup.sh fetch rescue-XXXX.dump        # 下载一份到 ./backups
+```
+
+换新机器时：拉代码、放好 `.env`，`docker compose up -d postgres backup`，再用 `list` / `fetch` 取回备份，按下面的步骤恢复。新机器上的 `backup` 也会马上备份并上传一次空库，恢复时认准文件名里的日期。
+
+### 恢复
+
+先恢复到新库核对，再决定是否替换。
 
 ```bash
 docker compose exec postgres createdb -U postgres rescue_restore
