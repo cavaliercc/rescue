@@ -69,7 +69,7 @@ protection on a private repo needs GitHub Pro. Changes to `main` go through a PR
   (and the other App client details), `AGENT_MAX_ROUNDS` and a few others exist only in `application.yml`: setting them in `.env` does nothing
   until they are added to compose. `JWT_SECRET` has no compose default and must be set in `.env`
 - Uploaded / auto-generated photos live in `./photo` (mounted to `/app/photo` in Docker)
-- PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin` (README's `admin123` / table DDL are from the original template and are otherwise out of date)
+- PostgreSQL database: `rescue` on port 5432; `db/users.sql` seeds user `admin`; its seed password is not documented, so a fresh install sets one with the command in README「部署」
 
 ## Architecture
 
@@ -125,7 +125,6 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
 - Health check is `/api/health`; there is no `/actuator/*`.
 
 ### Repo root clutter
-- `fix_*.js` / `patch_*.js` at the root are old one-off string-replace patch scripts (some hard-code `/root/.openclaw/workspace-coding/...`); they are already applied — never run them.
 - `design-system/rescue-console/MASTER.md` holds the UI design rules for the console pages; the colour tokens in use are in `frontend/src/assets/console.css`.
   No text on screen is smaller than 12px. Text colours come from `--rc-text*` / `--rc-primary` / `--rc-success`… (Tailwind: `text-rc-1/2/3`), which reach 4.5:1
   in both themes; put white text only on the `--rc-*-fill` colours. Long forms: `rc-form-dense` (two fields per row on phones, `rc-wide` = full row) and
