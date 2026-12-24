@@ -38,8 +38,8 @@ export function useSavedRoutes(form: TaskForm) {
       selectedRouteId.value = ''
       await load()
       ElMessage.success('已删除')
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     }
   }
 
@@ -65,8 +65,8 @@ export function useSavedRoutes(form: TaskForm) {
       saveVisible.value = false
       saveName.value = ''
       await load()
-    } catch (e) {
-      ElMessage.error((e as Error).message)
+    } catch {
+      // http 已经弹了原因
     } finally {
       saving.value = false
     }

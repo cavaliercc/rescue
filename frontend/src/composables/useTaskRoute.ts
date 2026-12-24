@@ -35,6 +35,7 @@ export function useTaskRoute(form: TaskForm) {
       }
       setCoord(side, result)
     } catch (e) {
+      // 高德不走 http，只有这里会弹
       ElMessage.error((e as Error).message)
     } finally {
       geocoding[side] = false
@@ -65,6 +66,7 @@ export function useTaskRoute(form: TaskForm) {
       routeInfo.value = { distance: result.distance, duration: result.duration }
       ElMessage.success(`路线规划成功，全程 ${(result.distance / 1000).toFixed(1)} km`)
     } catch (e) {
+      // 高德不走 http，只有这里会弹
       ElMessage.error((e as Error).message)
     } finally {
       previewing.value = false
