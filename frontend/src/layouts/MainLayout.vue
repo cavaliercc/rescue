@@ -54,6 +54,13 @@
         </template>
       </el-menu>
 
+      <!-- 从桌面图标打开时没有浏览器的刷新按钮，这里补一个 -->
+      <button v-if="installed" class="sidebar-action" type="button" title="刷新页面" @click="reloadPage">
+        <el-icon><Refresh /></el-icon><span v-if="!isCollapsed">刷新页面</span>
+      </button>
+      <button v-else-if="isMobile" class="sidebar-action" type="button" @click="addToHome">
+        <el-icon><Plus /></el-icon><span>添加到手机桌面</span>
+      </button>
       <div v-if="!isCollapsed" class="sidebar-foot">
         <span class="rc-pulse"></span>
         <span>SYSTEM ONLINE</span>
@@ -146,6 +153,7 @@
 
     <TokenSettingsDialog v-model="tokenDialog" />
     <PasswordDialog v-model="passwordDialog" />
+    <InstallDialog v-model="installDialog" />
 
     <!-- 盖在上层而不是跳到 /welcome：跳走会卸载整个主界面，标签页、没填完的表单、页面上跑着的批量都会丢 -->
     <Teleport to="body">
@@ -163,10 +171,12 @@ import type { TabsPaneContext, TabPaneName } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore } from '@/stores/theme'
 import { useExternalTokenStore } from '@/stores/externalToken'
+import InstallDialog from '@/components/layout/InstallDialog.vue'
 import PasswordDialog from '@/components/layout/PasswordDialog.vue'
 import TokenSettingsDialog from '@/components/layout/TokenSettingsDialog.vue'
 import WelcomeView from '@/views/welcome/WelcomeView.vue'
 import { loginTransition } from '@/utils/loginTransition'
+import { installed, promptInstall } from '@/utils/install'
 import { startAgentNotices, stopAgentNotices } from '@/utils/agentNotices'
 
 const route = useRoute()
@@ -228,6 +238,7 @@ const MENU_GROUPS = [
 ] as const
 const tokenDialog = ref(false)
 const passwordDialog = ref(false)
+const installDialog = ref(false)
 const TOKEN_LABELS = { auto: '令牌', manual: '手动令牌', ok: '手动令牌', bad: '令牌失效' } as const
 const TOKEN_TITLES = {
   auto: '外部平台令牌：自动登录（点此手动填写 esb-token）',
@@ -355,6 +366,17 @@ function closeCover(from: HTMLElement | null) {
 
 function onCoverKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && coverOpen.value) closeCover(document.querySelector<HTMLElement>('.cover-layer .enter-btn'))
+}
+
+/** 浏览器支持就直接弹系统的安装框，不支持就显示手动步骤 */
+async function addToHome() {
+  if (await promptInstall()) return
+  navOpen.value = false
+  installDialog.value = true
+}
+
+function reloadPage() {
+  window.location.reload()
 }
 
 function handleLogout() {
@@ -555,6 +577,23 @@ button.brand:focus-visible { outline-offset: -3px; }
   letter-spacing: 0.12em;
   color: #8494ad;
 }
+
+.sidebar-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 8px 12px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-size: 14px;
+  font-weight: 500;
+}
+.sidebar-action:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 
 /* ── 顶栏 · 玻璃 ────────────────────────────────────── */
 .topbar {

@@ -9,6 +9,8 @@ export const useThemeStore = defineStore('theme', () => {
 
   function apply() {
     document.documentElement.classList.toggle('dark', isDark.value)
+    // 手机状态栏的底色跟着主题走，否则浅色主题顶上是一条黑的
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark.value ? '#05080f' : '#ffffff')
   }
 
   function toggle() {
