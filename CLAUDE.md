@@ -29,7 +29,7 @@ docker run --rm -v "$PWD":/w -v /root/.m2:/root/.m2 -w /w maven:3.9-eclipse-temu
 ```bash
 cd frontend
 npm run dev      # Start Vite dev server on :5173
-npm test         # Vitest, all tests (~190, no network, no backend)
+npm test         # Vitest, all tests (~300, no network, no backend; about 1.5 min)
 npx vitest run src/utils/amap.test.ts   # Run a single test file
 npm run build    # Type-check (tests included) + build to dist/
 npm run preview  # Preview production build
@@ -47,7 +47,10 @@ The SQL files in `backend/src/main/resources/db/` are mounted to `docker-entrypo
 
 The frontend has no linter; `npm run build` (vue-tsc) is the type check. Tests sit next to the code as `*.test.ts`. `src/test/setup.ts`
 replaces `ElMessage` / `ElMessageBox` with recording fakes and makes un-stubbed `fetch` calls fail; a test that needs the real components
-calls `vi.unmock('element-plus')` (see `views/task/taskPages.test.ts`). `src/test/backendSync.test.ts` reads the backend sources and fails
+calls `vi.unmock('element-plus')`.
+Whole-page tests mount the real page through `src/test/page.ts`: `backend.on('GET /api/x/:id', reply)` fakes the backend at the axios level, `click` / `type` / `choose` / `answer`
+work by the text on screen, and a request nobody stubbed or any console warning fails the test. `layouts/appPages.test.ts` opens every route with the backend down
+and checks that menu, routes and icons match, so a new page is covered as soon as it is in the router. `src/test/backendSync.test.ts` reads the backend sources and fails
 when a table that exists on both sides (statuses, rescue categories, plate prefixes, AMap parameters, notice titles) was changed on one side only.
 
 **CI**: `.github/workflows/ci.yml` runs on every PR and on pushes to `main` — backend `mvn -B test` (JDK 17, unit tests only,
