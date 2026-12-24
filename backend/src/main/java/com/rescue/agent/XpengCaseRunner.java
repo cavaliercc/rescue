@@ -1,7 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.service.TaskService;
 import com.rescue.service.XpengLink;
@@ -132,7 +132,7 @@ public class XpengCaseRunner {
                 if (in == null) throw new IllegalStateException("缺 " + RESOURCE + "（用 docs/gen_xpeng_split_cases.py 生成）");
                 Map<String, Object> root = mapper.readValue(in, new TypeReference<>() {});
                 cases = mapper.convertValue(root.get("cases"), new TypeReference<List<Case>>() {});
-            } catch (java.io.IOException e) {
+            } catch (java.io.IOException | tools.jackson.core.JacksonException e) {
                 throw new IllegalStateException("读不了 " + RESOURCE + "：" + e.getMessage(), e);
             }
         }

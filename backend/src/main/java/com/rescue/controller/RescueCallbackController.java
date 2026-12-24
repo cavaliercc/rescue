@@ -1,6 +1,6 @@
 package com.rescue.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.dto.ApiResponse;
 import com.rescue.dto.rescue.OrderCallbackDTO;
 import com.rescue.service.RescueCaseService;

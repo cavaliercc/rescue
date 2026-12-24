@@ -1,6 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,7 @@ import static org.mockito.Mockito.when;
 
 class AgentServiceTest {
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = JsonMapper.builderWithJackson2Defaults().build();
     private LlmClient llm;
     private final PendingActions pending = new PendingActions();
     /** 每次调模型时 messages 的快照（AgentService 会继续往同一个 list 里追加） */

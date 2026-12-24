@@ -1,6 +1,7 @@
 package com.rescue.multiorder;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.agent.ActionLog;
 import com.rescue.agent.PendingActions;
 import com.rescue.dto.ApiResponse;
@@ -45,7 +46,7 @@ class PreAcceptServiceTest {
 
     /** 按 JSON 文本存，和真库一样 */
     private static final class MemoryStore extends PreAcceptStore {
-        final ObjectMapper om = new ObjectMapper();
+        final ObjectMapper om = JsonMapper.builderWithJackson2Defaults().build();
         final Map<String, String> json = new ConcurrentHashMap<>();
         volatile boolean broken;
 
@@ -105,7 +106,7 @@ class PreAcceptServiceTest {
     }
 
     private PreAcceptService service() {
-        PreAcceptService s = new PreAcceptService(store, platform, new ObjectMapper());
+        PreAcceptService s = new PreAcceptService(store, platform, JsonMapper.builderWithJackson2Defaults().build());
         ActionLog log = mock(ActionLog.class);
         doAnswer(inv -> {
             PendingActions.Pending p = inv.getArgument(0);
@@ -400,7 +401,7 @@ class PreAcceptServiceTest {
         List<String> ids = new ArrayList<>(List.of("260001"));
         for (int i = 0; i < 12; i++) ids.add("27000" + i);
         long at = System.nanoTime();
-        Map<String, Object> plan = new PreAcceptService(store, platform, new ObjectMapper(), 300).plan(ME, ids);
+        Map<String, Object> plan = new PreAcceptService(store, platform, JsonMapper.builderWithJackson2Defaults().build(), 300).plan(ME, ids);
         long took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - at);
         go.countDown();
         assertTrue(took < 3000, took + " ms");

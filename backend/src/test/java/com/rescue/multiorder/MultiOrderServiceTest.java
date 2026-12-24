@@ -1,6 +1,7 @@
 package com.rescue.multiorder;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.agent.ActionLog;
 import com.rescue.agent.BatchSimulation;
 import com.rescue.agent.PendingActions;
@@ -41,7 +42,7 @@ class MultiOrderServiceTest {
 
     /** 按 JSON 文本存，和真库一样：存进去之后再改内存里的对象不影响它 */
     private static final class MemoryStore extends MultiOrderStore {
-        final ObjectMapper om = new ObjectMapper();
+        final ObjectMapper om = JsonMapper.builderWithJackson2Defaults().build();
         final Map<String, String> json = new ConcurrentHashMap<>();
         final Map<String, Boolean> sending = new ConcurrentHashMap<>();
         volatile boolean broken;

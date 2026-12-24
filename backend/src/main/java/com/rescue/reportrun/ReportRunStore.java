@@ -1,6 +1,6 @@
 package com.rescue.reportrun;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.reportrun.TrialOrder.Attempt;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;

@@ -144,7 +144,7 @@ public class AmapService {
     @SuppressWarnings("unchecked")
     public Route planDriving(Point origin, Point destination) {
         requireKey();
-        URI uri = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/direction/driving")
+        URI uri = UriComponentsBuilder.fromUriString("https://restapi.amap.com/v3/direction/driving")
                 .queryParam("key", key)
                 .queryParam("origin", origin.lon() + "," + origin.lat())
                 .queryParam("destination", destination.lon() + "," + destination.lat())
@@ -184,7 +184,7 @@ public class AmapService {
     @SuppressWarnings("unchecked")
     public Geo regeoDetail(Point p) {
         requireKey();
-        URI uri = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/geocode/regeo")
+        URI uri = UriComponentsBuilder.fromUriString("https://restapi.amap.com/v3/geocode/regeo")
                 .queryParam("key", key)
                 .queryParam("location", p.lon() + "," + p.lat())
                 .queryParam("extensions", "base")
@@ -226,7 +226,7 @@ public class AmapService {
 
     @SuppressWarnings("unchecked")
     private Located geocodeOnce(String address, String city) {
-        UriComponentsBuilder ub = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/geocode/geo")
+        UriComponentsBuilder ub = UriComponentsBuilder.fromUriString("https://restapi.amap.com/v3/geocode/geo")
                 .queryParam("key", key)
                 .queryParam("address", address)
                 .queryParam("output", "JSON");
@@ -255,7 +255,7 @@ public class AmapService {
     @SuppressWarnings("unchecked")
     public City district(String keywords) {
         requireKey();
-        URI uri = UriComponentsBuilder.fromHttpUrl("https://restapi.amap.com/v3/config/district")
+        URI uri = UriComponentsBuilder.fromUriString("https://restapi.amap.com/v3/config/district")
                 .queryParam("key", key)
                 .queryParam("keywords", keywords)
                 .queryParam("subdistrict", 0)

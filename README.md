@@ -7,7 +7,7 @@
 | 层 | 技术 |
 |---|---|
 | 前端 | Vue 3 + TypeScript + Vite + Element Plus + Pinia + Tailwind CSS |
-| 后端 | Java 17 + Spring Boot 3 + Spring Security + JWT + MyBatis-Plus |
+| 后端 | Java 17 + Spring Boot 4 + Spring Security + JWT + MyBatis-Plus |
 | 数据库 | PostgreSQL |
 
 ## 目录结构

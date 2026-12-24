@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Full-stack rescue case management application. Operators receive dispatch orders from the external SOS platform (`sos.jsecode.com`), manage the rescue lifecycle (sign → dispatch technician → technician sign/arrive/start/complete), and run simulated GPS location reporting along a route.
 
-- **Backend**: Spring Boot 3.2 + MyBatis-Plus + PostgreSQL + JWT auth (`backend/`)
+- **Backend**: Spring Boot 4.2 + MyBatis-Plus + PostgreSQL + JWT auth (`backend/`)
 - **Frontend**: Vue 3 + TypeScript + Vite + Element Plus + Pinia + Tailwind (`frontend/`)
 
 ## Commands
@@ -164,6 +164,9 @@ Full route table: `docs/dev/api-routes.md` (update it when adding a route). What
   报车辆位置的接口会连带改技师上班状态，调用前先查 `VehicleDuty`。
 - **平台没给结果的建单不能直接重发**（`createOrder` 回 504）：先按车牌 / 手机查有没有建成，见 orders.md「后台发单」。
 - **高德调用**都走 `AmapService.get` / `utils/amap.ts restGet`（排队 + 超限重试），不要直接 `fetch`。
+- **JSON 用 Jackson 3**（`tools.jackson.*`，注解仍是 `com.fasterxml.jackson.annotation.*`）。类路径上还有 `jjwt` 带的 Jackson 2，别导错包。
+  `spring.jackson.use-jackson2-defaults` 要开着（库里有旧版写的 JSON）；自己建 mapper 用 `JsonMapper.builderWithJackson2Defaults()`。
+  没有无参构造的类要从 JSON 读回来，必须写 `@JsonCreator` + `@JsonProperty`（如 `TaskService.RoutePoint`），否则重启后读不出任务路线。
 - **时间**一律北京时间（`util/PlatformTime`），容器是 UTC。
 
 ### Auth Flow

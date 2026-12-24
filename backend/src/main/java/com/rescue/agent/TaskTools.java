@@ -1,6 +1,6 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.service.TaskService;
 

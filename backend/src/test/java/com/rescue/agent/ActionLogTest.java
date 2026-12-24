@@ -1,6 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -94,7 +95,7 @@ class ActionLogTest {
     void aBrokenLogTableNeverBreaksTheActionItself() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         doThrow(new DataAccessResourceFailureException("db down")).when(jdbc).update(anyString(), any(Object[].class));
-        JdbcActionLog log = new JdbcActionLog(jdbc, new ObjectMapper());
+        JdbcActionLog log = new JdbcActionLog(jdbc, JsonMapper.builderWithJackson2Defaults().build());
         log.init(); // 建表 execute 是 mock 的空操作，ready=true
         PendingActions pending = new PendingActions(log);
 
@@ -104,7 +105,7 @@ class ActionLogTest {
 
     @Test
     void resultsAreStoredAsReadableText() {
-        JdbcActionLog log = new JdbcActionLog(mock(JdbcTemplate.class), new ObjectMapper());
+        JdbcActionLog log = new JdbcActionLog(mock(JdbcTemplate.class), JsonMapper.builderWithJackson2Defaults().build());
         assertEquals("✓ 第 1 单\n成功 1 单", log.resultText(Map.of("done", List.of("✓ 第 1 单", "成功 1 单"))));
         assertEquals("{\"state\":\"paused\"}", log.resultText(Map.of("state", "paused")));
         assertEquals(null, log.resultText(null));

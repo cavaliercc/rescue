@@ -1,8 +1,8 @@
 package com.rescue.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.entity.ReportCategory;
 import com.rescue.entity.ReportScene;
 import com.rescue.mapper.ReportCategoryMapper;
@@ -219,7 +219,7 @@ public class ReportSceneService {
             if (id.equals(c.getParentId())) ids.add(c.getId());
         }
         sceneMapper.delete(new LambdaQueryWrapper<ReportScene>().in(ReportScene::getCategoryId, ids));
-        categoryMapper.deleteBatchIds(ids);
+        categoryMapper.deleteByIds(ids);
     }
 
     public ReportScene saveScene(ReportScene s) {

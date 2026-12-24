@@ -1,6 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.dto.ApiResponse;
 import com.rescue.service.TaskService;
@@ -46,7 +47,7 @@ class XpengCaseRunnerTest {
         closing = mock(OrderClosing.class);
         tasks = mock(TaskService.class);
         orders = mock(ExternalOrderController.class);
-        runner = new XpengCaseRunner(xpeng, link, sim, closing, tasks, orders, new ObjectMapper(), "/tmp/xpeng-test");
+        runner = new XpengCaseRunner(xpeng, link, sim, closing, tasks, orders, JsonMapper.builderWithJackson2Defaults().build(), "/tmp/xpeng-test");
         runner.pollMs = 0;
         runner.settleMs = 0;
         runner.defaultWithinSec = 0;

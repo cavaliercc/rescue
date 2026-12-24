@@ -1,6 +1,6 @@
 package com.rescue.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.util.ExternalRetCode;
 import lombok.RequiredArgsConstructor;
