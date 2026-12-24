@@ -10,11 +10,14 @@ import './assets/console.css'
 import App from './App.vue'
 import router from './router'
 import { registerIcons } from './icons'
+import { watchInstall } from './utils/install'
 
 // 默认深色指挥台；仅 light 时不挂 dark（避免刷新闪白）
 if (localStorage.getItem('theme') !== 'light') {
   document.documentElement.classList.add('dark')
 }
+
+watchInstall()
 
 const app = createApp(App)
 
