@@ -1,5 +1,5 @@
 # ---- Build stage ----
-FROM --platform=linux/arm64 node:20-alpine AS builder
+FROM --platform=linux/arm64 node:22-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci

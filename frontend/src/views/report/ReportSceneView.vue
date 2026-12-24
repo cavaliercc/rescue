@@ -36,7 +36,6 @@
               <el-button size="small" type="primary" plain :icon="Plus" @click="openCategory(null)">一级类型</el-button>
             </div>
             <el-tree
-              ref="treeRef"
               :data="tree"
               node-key="id"
               highlight-current
@@ -501,7 +500,6 @@ const customers = ref<ReportCustomer[]>([])
 const customersLoading = ref(false)
 const currentCategoryId = ref<number | null>(null)
 const sceneKeyword = ref('')
-const treeRef = ref()
 
 interface TreeNode { id: number; label: string; parentId: number | null; children?: TreeNode[] }
 
