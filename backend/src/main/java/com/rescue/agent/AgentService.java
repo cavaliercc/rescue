@@ -1,7 +1,8 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -366,7 +367,7 @@ public class AgentService {
         if (args == null || args.isBlank()) return "{}";
         try {
             Object tree = mapper.readValue(args, Object.class);
-            return mapper.copy().configure(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
+            return mapper.rebuild().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true).build()
                     .writeValueAsString(tree);
         } catch (Exception e) {
             return args.trim();
@@ -476,7 +477,7 @@ public class AgentService {
     private String toJson(Object o) {
         try {
             return mapper.writeValueAsString(o);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return String.valueOf(o);
         }
     }

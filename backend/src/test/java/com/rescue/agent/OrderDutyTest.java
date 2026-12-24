@@ -1,6 +1,7 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalCaller;
 import com.rescue.controller.ExternalOrderController;
@@ -110,7 +111,7 @@ class OrderDutyTest {
             throw new AssertionError("Unexpected URL: " + url);
         });
 
-        duty = new OrderDuty(orders, caller, auth, http, new ObjectMapper(), "https://sos.example");
+        duty = new OrderDuty(orders, caller, auth, http, JsonMapper.builderWithJackson2Defaults().build(), "https://sos.example");
     }
 
     @Test
@@ -171,7 +172,7 @@ class OrderDutyTest {
         assertEquals("3", form.getFirst("remarkType"));
         assertEquals("补贴180元", form.getFirst("remark"));
         String json = String.valueOf(form.getFirst("allowanceDetail"));
-        Map<?, ?> detail = new ObjectMapper().readValue(json, Map.class);
+        Map<?, ?> detail = JsonMapper.builderWithJackson2Defaults().build().readValue(json, Map.class);
         assertEquals(CASE, detail.get("caseId"));
         assertEquals(180, detail.get("totalCost"));
         assertEquals(2, ((List<?>) detail.get("list")).size());

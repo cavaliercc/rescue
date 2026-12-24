@@ -1,6 +1,7 @@
 package com.rescue.reportrun;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.agent.ActionLog;
 import com.rescue.agent.OrderClosing;
 import com.rescue.agent.PendingActions;
@@ -64,7 +65,7 @@ import static org.mockito.Mockito.when;
 class ReportRunServiceTest {
 
     private static final String ME = "admin";
-    private static final ObjectMapper OM = new ObjectMapper();
+    private static final ObjectMapper OM = JsonMapper.builderWithJackson2Defaults().build();
 
     /** 按 JSON 文本存，和真库一样：存进去之后再改内存里的对象不影响它；一条记录一次读完、一次写完 */
     private static final class MemoryStore extends ReportRunStore {
@@ -409,7 +410,7 @@ class ReportRunServiceTest {
         String id = upload(source(1, "", "改地址", "改电话/号码", "改时间"), source(2, "", "改地址"));
         start(id);
         assertTrue(reporting.await(5, TimeUnit.SECONDS));
-        assertEquals("stopping", OM.valueToTree(service.stop(ME, id)).at("/job/state").asText());
+        assertEquals("stopping", OM.valueToTree(service.stop(ME, id)).at("/job/state").asString());
         go.countDown();
         ReportRun r = finished(id);
 
@@ -1000,7 +1001,7 @@ class ReportRunServiceTest {
         var changed = OM.valueToTree(service.view(ME, id, rev)).at("/sources");
         assertEquals(1, changed.size(), "跳过的来源没变过");
         assertEquals(1, changed.get(0).get("orgId").asInt());
-        assertEquals("ok", changed.at("/0/details/0/state").asText());
+        assertEquals("ok", changed.at("/0/details/0/state").asString());
     }
 
     @Test

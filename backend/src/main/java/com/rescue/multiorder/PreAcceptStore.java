@@ -1,6 +1,6 @@
 package com.rescue.multiorder;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.multiorder.PreAcceptService.Run;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;

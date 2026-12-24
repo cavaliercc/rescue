@@ -1,6 +1,7 @@
 package com.rescue.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.entity.RescueTask;
 import com.rescue.mapper.RescueTaskMapper;
@@ -53,7 +54,7 @@ class TaskServiceAutoDutyTest {
         });
         service = new TaskService(api, mock(H5RescueApiService.class), mock(CaseFileService.class),
                 mock(ReportSceneService.class), mock(ReportSimulationService.class), mapper,
-                scheduler, new ObjectMapper().findAndRegisterModules(), mock(JdbcTemplate.class));
+                scheduler, JsonMapper.builderWithJackson2Defaults().build(), mock(JdbcTemplate.class));
         service.setVehicleDuty(duty);
         service.setVehPositionPool(Runnable::run);
         service.setClockOffRetryMs(0, 0);

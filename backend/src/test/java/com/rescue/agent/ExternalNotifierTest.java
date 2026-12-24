@@ -1,7 +1,8 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +43,7 @@ class ExternalNotifierTest {
     void setUp() throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", ex -> {
-            got.add(new Got(ex.getRequestURI().getRawQuery(), new ObjectMapper().readTree(ex.getRequestBody())));
+            got.add(new Got(ex.getRequestURI().getRawQuery(), JsonMapper.builderWithJackson2Defaults().build().readTree(ex.getRequestBody())));
             byte[] b = (replies.isEmpty() ? "{\"code\":0,\"errcode\":0}" : replies.poll()).getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().add("Content-Type", "application/json");
             ex.sendResponseHeaders(200, b.length);
@@ -80,20 +81,20 @@ class ExternalNotifierTest {
     void eachPlatformGetsItsOwnFormatAndSignature() throws Exception {
         notifier("s", ExternalNotifier.Kind.FEISHU).test("admin");
         JsonNode f = got.take().body();
-        assertEquals("text", f.get("msg_type").asText());
-        assertTrue(f.at("/content/text").asText().contains("测试通知"));
-        assertEquals(ExternalNotifier.hmac(f.get("timestamp").asText() + "\ns", ""), f.get("sign").asText());
+        assertEquals("text", f.get("msg_type").asString());
+        assertTrue(f.at("/content/text").asString().contains("测试通知"));
+        assertEquals(ExternalNotifier.hmac(f.get("timestamp").asString() + "\ns", ""), f.get("sign").asString());
 
         notifier("s", ExternalNotifier.Kind.DINGTALK).test("admin");
         Got d = got.take();
-        assertTrue(d.body().at("/text/content").asText().contains("救援辅助系统"));
+        assertTrue(d.body().at("/text/content").asString().contains("救援辅助系统"));
         String ts = d.query().replaceAll(".*&timestamp=(\\d+)&.*", "$1");
         assertEquals(ExternalNotifier.hmac("s", ts + "\ns"),
                 URLDecoder.decode(d.query().replaceAll(".*&sign=", ""), StandardCharsets.UTF_8), "只编码一次");
 
         notifier("", ExternalNotifier.Kind.WECOM).test("admin");
         Got w = got.take();
-        assertEquals("text", w.body().get("msgtype").asText());
+        assertEquals("text", w.body().get("msgtype").asString());
         assertEquals("access_token=t", w.query());
     }
 
@@ -109,7 +110,7 @@ class ExternalNotifierTest {
 
     @Test
     void onlyFinishedBackgroundWorkIsSentAndAFailureIsRetried() throws Exception {
-        JdbcActionLog log = new JdbcActionLog(mock(JdbcTemplate.class), new ObjectMapper());
+        JdbcActionLog log = new JdbcActionLog(mock(JdbcTemplate.class), JsonMapper.builderWithJackson2Defaults().build());
         log.setNotifier(notifier("", ExternalNotifier.Kind.WECOM));
         replies.add("{\"errcode\":45009,\"errmsg\":\"busy\"}");
         finish(log, "1", "模拟一单", "done");
@@ -117,7 +118,7 @@ class ExternalNotifierTest {
         finish(log, "3", "批量模拟 BATCH_1 2 单（后台跑完）", "done");
         assertNotNull(got.poll(5, TimeUnit.SECONDS));
         Got second = got.poll(5, TimeUnit.SECONDS);
-        assertTrue(second.body().at("/text/content").asText().contains("BATCH_1"));
+        assertTrue(second.body().at("/text/content").asString().contains("BATCH_1"));
         assertNull(got.poll(300, TimeUnit.MILLISECONDS), "普通操作和撤销的不发");
     }
 

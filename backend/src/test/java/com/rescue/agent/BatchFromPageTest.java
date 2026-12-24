@@ -1,5 +1,6 @@
 package com.rescue.agent;
 
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.service.TaskService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -226,7 +227,7 @@ class BatchFromPageTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> json(Map<String, Object> m) throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+        tools.jackson.databind.ObjectMapper om = JsonMapper.builderWithJackson2Defaults().build();
         return om.readValue(om.writeValueAsString(m), Map.class);
     }
 

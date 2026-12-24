@@ -7,12 +7,13 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.http.converter.ByteArrayHttpMessageConverter;
-import org.springframework.http.converter.FormHttpMessageConverter;
-import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.ResourceHttpMessageConverter;
 import org.springframework.http.converter.StringHttpMessageConverter;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.http.converter.multipart.MultipartHttpMessageConverter;
 import org.springframework.web.client.RestTemplate;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
@@ -20,11 +21,13 @@ import java.net.Proxy;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 
 @Configuration
 public class RestTemplateConfig {
+
+    private static final JsonMapper JSON = JsonMapper.builderWithJackson2Defaults()
+            .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
     @Value("${http.proxy.host:}")
     private String proxyHost;
@@ -41,20 +44,22 @@ public class RestTemplateConfig {
         if (!proxyHost.isBlank() && proxyPort > 0) {
             factory.setProxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress(proxyHost, proxyPort)));
         }
-        RestTemplate rt = new RestTemplate(factory);
+        RestTemplate rt = withPlatformJson(new RestTemplate(factory));
         // multipart/form-data 中的字符串字段默认走 ISO-8859-1，中文会变乱码；统一改 UTF-8
-        for (HttpMessageConverter<?> c : rt.getMessageConverters()) {
-            if (c instanceof FormHttpMessageConverter form) {
-                form.setCharset(StandardCharsets.UTF_8);
-                form.setMultipartCharset(StandardCharsets.UTF_8);
-                List<HttpMessageConverter<?>> parts = new ArrayList<>();
-                parts.add(new ByteArrayHttpMessageConverter());
-                parts.add(new StringHttpMessageConverter(StandardCharsets.UTF_8));
-                parts.add(new ResourceHttpMessageConverter());
-                parts.add(new MappingJackson2HttpMessageConverter());
-                form.setPartConverters(parts);
-            }
-        }
+        MultipartHttpMessageConverter multipart = new MultipartHttpMessageConverter(List.of(
+                new ByteArrayHttpMessageConverter(),
+                new StringHttpMessageConverter(StandardCharsets.UTF_8),
+                new ResourceHttpMessageConverter(),
+                new JacksonJsonHttpMessageConverter(JSON)));
+        multipart.setCharset(StandardCharsets.UTF_8);
+        multipart.setMultipartCharset(StandardCharsets.UTF_8);
+        rt.getMessageConverters().replaceAll(c -> c instanceof MultipartHttpMessageConverter ? multipart : c);
+        return rt;
+    }
+
+    /** 平台回什么管不了：按 Jackson 2 的宽松规则读，别因为多几个字符就整条报错 */
+    private static RestTemplate withPlatformJson(RestTemplate rt) {
+        rt.getMessageConverters().replaceAll(c -> c instanceof JacksonJsonHttpMessageConverter ? new JacksonJsonHttpMessageConverter(JSON) : c);
         return rt;
     }
 
@@ -72,6 +77,6 @@ public class RestTemplateConfig {
         }
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(client.build());
         factory.setReadTimeout(Duration.ofSeconds(30));
-        return new RestTemplate(factory);
+        return withPlatformJson(new RestTemplate(factory));
     }
 }

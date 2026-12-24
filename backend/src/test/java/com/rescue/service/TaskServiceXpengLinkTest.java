@@ -1,6 +1,7 @@
 package com.rescue.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.mapper.RescueTaskMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,7 +51,7 @@ class TaskServiceXpengLinkTest {
         when(api.reportLocation(anyDouble(), anyDouble(), anyString(), any())).thenReturn(Map.of("code", 200));
         service = new TaskService(api, mock(H5RescueApiService.class), mock(CaseFileService.class),
                 mock(ReportSceneService.class), mock(ReportSimulationService.class), mock(RescueTaskMapper.class),
-                scheduler, new ObjectMapper().findAndRegisterModules(), mock(JdbcTemplate.class));
+                scheduler, JsonMapper.builderWithJackson2Defaults().build(), mock(JdbcTemplate.class));
         link = mock(XpengLink.class);
         service.setXpengLink(link);
     }

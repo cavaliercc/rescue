@@ -1,10 +1,12 @@
 package com.rescue.service;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import com.rescue.dto.task.TaskStartRequest;
 import com.rescue.entity.ReportScene;
 import com.rescue.entity.RescueTask;
@@ -42,6 +44,13 @@ public class TaskService {
     public static class RoutePoint {
         private final String lon;
         private final String lat;
+
+        /** 重启恢复时从 route_points_json 读回来；注解不能省，框架不保证能认出参数名 */
+        @JsonCreator
+        public RoutePoint(@JsonProperty("lon") String lon, @JsonProperty("lat") String lat) {
+            this.lon = lon;
+            this.lat = lat;
+        }
     }
 
     @Data
@@ -330,7 +339,7 @@ public class TaskService {
         try {
             entity.setRoutePointsJson(objectMapper.writeValueAsString(routePoints));
             entity.setLogsJson("[]");
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new RuntimeException("序列化任务数据失败", e);
         }
         

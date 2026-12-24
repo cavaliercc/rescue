@@ -1,8 +1,9 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.SerializationFeature;
 import com.rescue.controller.ExternalAuthController;
 import com.rescue.controller.ExternalOrderController;
 import com.rescue.controller.ProblemReportCfgController;
@@ -60,7 +61,7 @@ import static org.mockito.Mockito.mock;
 @EnabledIfEnvironmentVariable(named = "AGENT_EVAL", matches = "1")
 class AgentEvalTest {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
 
     record Case(String id, String note, String say, List<Map<String, Object>> history, boolean auto,
                 List<String> expect, Map<String, Map<String, Object>> args, boolean allowExtra, List<String> forbid,
@@ -96,7 +97,7 @@ class AgentEvalTest {
         Path out = Path.of("target", "agent-eval");
         Files.createDirectories(out);
         Files.writeString(out.resolve("tools.json"),
-                MAPPER.copy().enable(SerializationFeature.INDENT_OUTPUT).writeValueAsString(registry.openAiTools()));
+                MAPPER.rebuild().enable(SerializationFeature.INDENT_OUTPUT).build().writeValueAsString(registry.openAiTools()));
         checkCasesNameRealTools(cases, registry);
 
         ExecutorService pool = Executors.newFixedThreadPool(Integer.parseInt(env("AGENT_EVAL_THREADS", "4")));
@@ -335,7 +336,7 @@ class AgentEvalTest {
                 mock(OrderAudit.class),
                 mock(OrderDuty.class),
                 mock(OrderRespond.class),
-                new ObjectMapper());
+                JsonMapper.builderWithJackson2Defaults().build());
         tools.setSettlement(mock(OrderSettlement.class));
         tools.setCostAdjust(mock(OrderCostAdjust.class));
         tools.setBatchCancel(mock(OrderBatchCancel.class));
@@ -343,7 +344,7 @@ class AgentEvalTest {
         tools.setXpeng(mock(XpengOrders.class));
         tools.setXpengRunner(mock(XpengCaseRunner.class));
         tools.setInsurer(mock(OrderInsurer.class));
-        return new AgentToolRegistry(tools.all(), new ObjectMapper());
+        return new AgentToolRegistry(tools.all(), JsonMapper.builderWithJackson2Defaults().build());
     }
 
     private static LlmClient llm() {

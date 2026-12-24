@@ -1,8 +1,9 @@
 package com.rescue.agent;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import com.rescue.service.StageHookHandler;
 import com.rescue.service.TaskService;
 import org.springframework.stereotype.Component;
@@ -15,8 +16,8 @@ import org.springframework.stereotype.Component;
 public class ReportStageHook implements StageHookHandler {
 
     public static final String KIND = "report";
-    private static final ObjectMapper JSON = new ObjectMapper()
-            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private static final ObjectMapper JSON = JsonMapper.builderWithJackson2Defaults()
+            .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false).build();
 
     private final ReportFiling reportFiling;
 
@@ -28,7 +29,7 @@ public class ReportStageHook implements StageHookHandler {
     public static String payload(ReportFiling.Plan plan) {
         try {
             return JSON.writeValueAsString(plan);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("报备内容存不下来：" + e.getMessage(), e);
         }
     }
@@ -36,7 +37,7 @@ public class ReportStageHook implements StageHookHandler {
     static ReportFiling.Plan plan(String payload) {
         try {
             return JSON.readValue(payload, ReportFiling.Plan.class);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("报备内容读不出来：" + e.getMessage(), e);
         }
     }
