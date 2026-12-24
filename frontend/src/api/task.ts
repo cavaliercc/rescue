@@ -1,4 +1,5 @@
-import http from './http'
+import axios from 'axios'
+import http, { ApiError } from './http'
 import type { TaskStartParams, TaskStartResult, TaskStatus, LogsResult, OrderDetail, TechnicianActionRequest, CreateOrderRequest, DispatchTechnicianRequest } from '@/types/task'
 
 async function req<T>(method: 'get' | 'post', path: string, payload?: unknown, headers?: Record<string, string>, timeout?: number): Promise<T> {
@@ -10,6 +11,12 @@ async function req<T>(method: 'get' | 'post', path: string, payload?: unknown, h
     ...(method === 'post' ? { data: payload } : { params: payload }),
   })
   return (res as any).data as T
+}
+
+/** 建单没等到结果（后端回 504、网关超时、网断了）：平台上可能已经建成，不能直接再发一次 */
+export function orderMayExist(e: unknown): boolean {
+  if (e instanceof ApiError) return e.code === 504
+  return axios.isAxiosError(e) && e.response?.status !== 401
 }
 
 export const taskApi = {
@@ -62,9 +69,10 @@ export const taskApi = {
   technicianComplete: (caseId: string, body: TechnicianActionRequest, token?: string) =>
     req<null>('post', `/api/cases/${caseId}/technician/complete`, body,
       token ? { 'X-Esb-Token': token } : undefined),
+  /** 后端最多等平台 40 秒，这里要比它长 */
   createOrder: (body: CreateOrderRequest, esbToken?: string) =>
     req<unknown>('post', '/api/external/order/create', body,
-      esbToken ? { 'X-Esb-Token': esbToken } : undefined),
+      esbToken ? { 'X-Esb-Token': esbToken } : undefined, 60_000),
   /** 平台订单列表。totalNum 是符合条件的总数，不是这一页的条数；失败不弹提示，由页面自己写明原因 */
   queryOrderManage: async (body: Record<string, unknown>) => {
     const res = await http.post('/api/external/order/query', body, { silent: true }) as unknown as

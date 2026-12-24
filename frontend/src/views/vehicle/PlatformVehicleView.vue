@@ -230,17 +230,23 @@ function buildQuery(expireType?: string) {
   return q
 }
 
+/** 连着切子页、翻页时，先发的可能后回：只认最后一次。操作按钮是按子页给的，数据不能串 */
+let seq = 0
+
 async function fetchList() {
+  const mine = ++seq
   loading.value = true
   try {
     const res = await vehicleApi.listByManage(buildQuery(filter.expireType))
+    if (mine !== seq) return
     rows.value = (res.list || []).map(toRecord)
     total.value = res.totalNum || 0
   } catch {
+    if (mine !== seq) return
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (mine === seq) loading.value = false
   }
 }
 

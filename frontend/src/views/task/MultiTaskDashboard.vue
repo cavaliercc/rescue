@@ -140,8 +140,8 @@ async function fetchTasks() {
   loading.value = true
   try {
     tasks.value = await taskApi.getAllStatus()
-  } catch (e: any) {
-    ElMessage.error(e.message || '获取任务列表失败')
+  } catch {
+    // http 已经弹了原因
   } finally {
     loading.value = false
   }
@@ -152,8 +152,8 @@ async function handlePause(taskId: string) {
     await taskApi.pause(taskId)
     ElMessage.success('任务已暂停')
     fetchTasks()
-  } catch (e: any) {
-    ElMessage.error(e.message || '暂停失败')
+  } catch {
+    // http 已经弹了原因
   }
 }
 
@@ -162,8 +162,8 @@ async function handleResume(taskId: string) {
     await taskApi.resume(taskId)
     ElMessage.success('任务已继续')
     fetchTasks()
-  } catch (e: any) {
-    ElMessage.error(e.message || '继续失败')
+  } catch {
+    // http 已经弹了原因
   }
 }
 
@@ -172,8 +172,8 @@ async function handleStop(taskId: string) {
     await taskApi.stop(taskId)
     ElMessage.success('任务已停止')
     fetchTasks()
-  } catch (e: any) {
-    ElMessage.error(e.message || '停止失败')
+  } catch {
+    // http 已经弹了原因
   }
 }
 
@@ -185,11 +185,11 @@ function viewLogs(taskId: string) {
 async function handleAutoUpload(taskId: string, caseId: string, done: () => void) {
   try {
     await uploadTaskPhotos(caseId, taskId)
-    ElMessage.success('照片上传触发成功');
-  } catch (e: any) {
-    ElMessage.error(e.message || '照片上传失败');
+    ElMessage.success('照片上传触发成功')
+  } catch {
+    // http 已经弹了原因
   } finally {
-    done();
+    done()
   }
 }
 

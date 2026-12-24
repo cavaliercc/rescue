@@ -135,12 +135,16 @@ function asCard(hit: Record<string, unknown>, detail: Partial<OrderDetail> | nul
   return merged
 }
 
+/** 没等结果又查另一个号时，只认最后一次 */
+let seq = 0
+
 async function doQuery() {
   const key = keyword.value.trim()
   if (!key) {
     ElMessage.warning('请输入客户订单号')
     return
   }
+  const mine = ++seq
   loading.value = true
   searched.value = key
   outcome.value = 'idle'
@@ -158,13 +162,15 @@ async function doQuery() {
         return asCard(hit, null, '订单详情加载失败')
       }
     }))
+    if (mine !== seq) return
     rows.value = cards
     outcome.value = cards.length ? 'hit' : 'empty'
   } catch {
+    if (mine !== seq) return
     rows.value = []
     outcome.value = 'error'
   } finally {
-    loading.value = false
+    if (mine === seq) loading.value = false
   }
 }
 </script>

@@ -25,6 +25,8 @@ export default defineConfig({
     environment: 'happy-dom',
     include: ['src/**/*.test.ts'],
     setupFiles: ['src/test/setup.ts'],
+    // 不经过 Vite 的话，Node 按 CommonJS 加载 async-validator，表单校验会悄悄变成「永远通过」
+    server: { deps: { inline: ['element-plus', 'async-validator'] } },
     // 测试不发真实请求，也不读 .env 里的密钥
     env: { VITE_API_BASE_URL: '', VITE_AMAP_KEY: 'test-js-key', VITE_AMAP_SERVICE_KEY: 'test-key' },
   },

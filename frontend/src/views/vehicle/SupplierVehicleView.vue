@@ -254,27 +254,27 @@ function buildQuery(expireType?: string) {
   return q
 }
 
+/** 连着切子页、翻页、换供应商时，先发的可能后回：只认最后一次 */
+let seq = 0
+
 async function fetchList() {
+  const mine = ++seq
   loading.value = true
   try {
-    if (soonMode.value) {
-      // 临期走平台的专用列表接口（年检 / 保单各一个）
-      const q = { startRow: (page.value - 1) * pageSize.value, maxSize: pageSize.value, companyId: companyId.value }
-      const res = soonMode.value === 'inspection'
-        ? await vehicleApi.expireAnnualInspect(q)
-        : await vehicleApi.expireInsurance(q)
-      rows.value = (res.list || []).map(toRecord)
-      total.value = res.totalNum || 0
-    } else {
-      const res = await vehicleApi.list(buildQuery(filter.expireType))
-      rows.value = (res.list || []).map(toRecord)
-      total.value = res.totalNum || 0
-    }
+    // 临期走平台的专用列表接口（年检 / 保单各一个）
+    const q = { startRow: (page.value - 1) * pageSize.value, maxSize: pageSize.value, companyId: companyId.value }
+    const res = soonMode.value === 'inspection' ? await vehicleApi.expireAnnualInspect(q)
+      : soonMode.value === 'policy' ? await vehicleApi.expireInsurance(q)
+        : await vehicleApi.list(buildQuery(filter.expireType))
+    if (mine !== seq) return
+    rows.value = (res.list || []).map(toRecord)
+    total.value = res.totalNum || 0
   } catch {
+    if (mine !== seq) return
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (mine === seq) loading.value = false
   }
 }
 

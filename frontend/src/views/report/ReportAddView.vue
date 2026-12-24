@@ -164,19 +164,24 @@ function orgNameOf(id: number) {
 }
 
 /** 预览按故障（rescueType=1）拉——建单先试的就是故障；真建成事故单时后端按事故的场景来 */
+let scenesSeq = 0
+
 async function loadScenes() {
+  const mine = ++scenesSeq // 连着换来源时，先选的那家可能后回来
   scenes.value = []
   pickedScenes.value = []
   scenesError.value = ''
+  scenesLoading.value = validOrg.value
   if (!validOrg.value) return
-  scenesLoading.value = true
   try {
-    scenes.value = await platformScenes(orgNum.value, 1)
+    const list = await platformScenes(orgNum.value, 1)
+    if (mine !== scenesSeq) return
+    scenes.value = list
     if (!scenes.value.length) scenesError.value = '平台上没有适用于该来源（故障）的报备场景'
   } catch (e) {
-    scenesError.value = '平台报备场景拉取失败：' + (e as Error).message
+    if (mine === scenesSeq) scenesError.value = '平台报备场景拉取失败：' + (e as Error).message
   } finally {
-    scenesLoading.value = false
+    if (mine === scenesSeq) scenesLoading.value = false
   }
 }
 
