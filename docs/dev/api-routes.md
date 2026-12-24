@@ -31,7 +31,7 @@ Auth 一列是服务端实际的校验：除标 No 的三个，都要带本系�
 | GET | `/api/task/status` | **JWT** | One task's state (`?taskId=`, accepts workId) |
 | GET | `/api/task/status/all` | **JWT** | State of all active tasks |
 | GET | `/api/task/logs` | **JWT** | Report history for a task (paginated) |
-| GET | `/api/routes/list` | **JWT** | List saved routes (in-memory) |
+| GET | `/api/routes/list` | **JWT** | List saved routes（「历史路线」，`saved_route` 表，所有账号共用，新的在前） |
 | POST | `/api/routes/save` | **JWT** | Save route |
 | DELETE | `/api/routes/{routeId}` | **JWT** | Delete route |
 | GET/POST/DELETE | `/api/report/config` `/categories` `/scenes` `/scenes/match` `/config/reset` `/customers` `/simulate` `/records` `/records/{id}` `/records/{id}/handle` | **JWT** | 报备场景配置、客户名录代理、模拟报备记录（见「模拟报备」） |

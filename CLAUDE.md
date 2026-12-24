@@ -118,7 +118,7 @@ The same file reloads the page when a lazy route chunk fails to load (`router.on
 Full route table: `docs/dev/api-routes.md` (update it when adding a route). What the paths don't tell you:
 - Everything needs the login JWT except login, health and the platform callback.
 - `/api/external/**` proxies the SOS platform; most calls go through `ExternalCaller`, which supplies the cached operator token (or the 客服 / admin account's) and handles a 401.
-- `/api/task/*` control and status calls take `?taskId=`, which also accepts a workId. `/api/routes/*` is in-memory only, lost on restart.
+- `/api/task/*` control and status calls take `?taskId=`, which also accepts a workId.
 - Health check is `/api/health`; there is no `/actuator/*`.
 
 ### Repo root clutter

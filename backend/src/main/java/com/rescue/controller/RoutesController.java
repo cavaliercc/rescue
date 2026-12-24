@@ -1,68 +1,49 @@
 package com.rescue.controller;
 
 import com.rescue.dto.ApiResponse;
-import lombok.Data;
+import com.rescue.service.SavedRouteStore;
+import com.rescue.service.SavedRouteStore.Point;
+import com.rescue.service.SavedRouteStore.SavedRoute;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/routes")
 public class RoutesController {
 
-    @Data
-    public static class SavedRoute {
-        private String routeId;
-        private String name;
-        private CoordPoint origin;
-        private CoordPoint destination;
-    }
+    private final SavedRouteStore store;
 
-    @Data
-    public static class CoordPoint {
-        private String address;
-        private String lon;
-        private String lat;
+    public RoutesController(SavedRouteStore store) {
+        this.store = store;
     }
-
-    private final Map<String, SavedRoute> store = new ConcurrentHashMap<>();
 
     @GetMapping("/list")
     public ApiResponse<List<SavedRoute>> list() {
-        return ApiResponse.ok(new ArrayList<>(store.values()));
+        return ApiResponse.ok(store.list());
     }
 
     @PostMapping("/save")
-    public ApiResponse<Map<String, String>> save(@RequestBody Map<String, Object> body) {
+    public ApiResponse<Map<String, String>> save(@RequestBody SavedRoute body) {
+        if (blank(body.name())) return ApiResponse.fail("请输入路线名称");
+        if (noCoord(body.origin()) || noCoord(body.destination())) return ApiResponse.fail("起点和终点都要有坐标");
         String routeId = "R_" + System.currentTimeMillis();
-        SavedRoute route = new SavedRoute();
-        route.setRouteId(routeId);
-        route.setName((String) body.get("name"));
-
-        @SuppressWarnings("unchecked")
-        Map<String, String> orig = (Map<String, String>) body.get("origin");
-        @SuppressWarnings("unchecked")
-        Map<String, String> dest = (Map<String, String>) body.get("destination");
-
-        if (orig != null) {
-            CoordPoint o = new CoordPoint();
-            o.setAddress(orig.get("address")); o.setLon(orig.get("lon")); o.setLat(orig.get("lat"));
-            route.setOrigin(o);
-        }
-        if (dest != null) {
-            CoordPoint d = new CoordPoint();
-            d.setAddress(dest.get("address")); d.setLon(dest.get("lon")); d.setLat(dest.get("lat"));
-            route.setDestination(d);
-        }
-
-        store.put(routeId, route);
+        store.add(new SavedRoute(routeId, body.name().trim(), body.origin(), body.destination()));
         return ApiResponse.ok(Map.of("routeId", routeId));
     }
 
     @DeleteMapping("/{routeId}")
     public ApiResponse<Void> delete(@PathVariable String routeId) {
-        store.remove(routeId);
+        store.delete(routeId);
         return ApiResponse.ok(null);
+    }
+
+    private static boolean noCoord(Point p) {
+        return p == null || blank(p.lon()) || blank(p.lat());
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
     }
 }
