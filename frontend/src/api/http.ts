@@ -15,6 +15,13 @@ const http = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/** 后端回了，但没成功；`code` 是后端给的错误码 */
+export class ApiError extends Error {
+  constructor(message: string, public code: number) {
+    super(message)
+  }
+}
+
 /** 一个页面同时发好几个请求，后端一断会弹一摞同样的报错；内容相同的合并成一条并计数 */
 function showError(message: string) {
   ElMessage({ type: 'error', message, grouping: true })
@@ -32,7 +39,7 @@ http.interceptors.response.use(
     const data = response.data
     if (data.code !== 200) {
       if (!response.config.silent) showError(data.msg || '请求失败')
-      return Promise.reject(new Error(data.msg))
+      return Promise.reject(new ApiError(data.msg, data.code))
     }
     return data
   },

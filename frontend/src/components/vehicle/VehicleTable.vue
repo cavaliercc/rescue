@@ -75,7 +75,7 @@
         :total="total"
         layout="sizes, prev, pager, next, jumper"
         background
-        small
+        size="small"
         @update:current-page="(v: number) => emit('update:page', v)"
         @update:page-size="(v: number) => emit('update:pageSize', v)"
       />

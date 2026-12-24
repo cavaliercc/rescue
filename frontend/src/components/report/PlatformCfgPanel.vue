@@ -28,9 +28,10 @@
           :filter-node-method="filterNode"
           :expand-on-click-node="false"
           highlight-current
+          @node-click="onNodeClick"
         >
           <template #default="{ data }">
-            <div class="pc-node" @click="onNodeClick(data)">
+            <div class="pc-node">
               <span class="pc-node-name">{{ data.categoryName }}</span>
               <span class="pc-node-ops">
                 <el-button link size="small" @click.stop="openRename(data)">改名</el-button>
@@ -297,13 +298,20 @@ async function loadScenes() {
     const list = await reportCfgApi.sceneTree(categoryId)
     // 请求在途时可能已经切走，丢弃过期响应
     if (currentCat.value?.categoryId === categoryId) scenes.value = list
+  } catch {
+    // http 已经弹了原因；上一个分类的场景不能留在这个分类下面
+    if (currentCat.value?.categoryId === categoryId) scenes.value = []
   } finally {
     loadingScenes.value = false
   }
 }
 
 async function reload() {
-  await loadTree()
+  try {
+    await loadTree()
+  } catch {
+    return // http 已经弹了原因，列表保持原样
+  }
   await loadScenes()
 }
 
@@ -706,7 +714,8 @@ async function onGenerate(opts: ReportGenOptions) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadTree(), loadInputTypes(), loadCustomers(), loadLocalConfig()])
+  // 哪个读不出来，http 都已经弹了原因，别的照样要读
+  await Promise.allSettled([loadTree(), loadInputTypes(), loadCustomers(), loadLocalConfig()])
   // 默认落到第一个分类，省得进来是空白
   if (tree.value[0]) {
     currentCat.value = tree.value[0]

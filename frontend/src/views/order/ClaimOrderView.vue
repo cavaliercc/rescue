@@ -453,6 +453,7 @@ async function geocode(which: 'rescue' | 'dest') {
   const m = address.match(LON_LAT_RE)
   if (m) { setLL(m[1], m[2]); return }
   geocoding[which] = true
+  setLL('', '') // 新地址查不到时，不能拿着旧地址的坐标发单
   try {
     const r = await geocodeAddress(address)
     if (!r) { ElMessage.warning('地址未找到，请修改后重试'); return }

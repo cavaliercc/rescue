@@ -22,7 +22,7 @@
     <template v-if="mode === 'supplier'">
       <div class="rc-card oq-filter">
         <div class="rc-panel-title" style="margin-bottom:14px">查询条件 <span class="rc-sub">按供应商ID / 名称检索，留空则查询全部供应商</span></div>
-        <el-form :model="supplierFilter" inline label-width="90px" size="default" @submit.prevent="doQuerySuppliers">
+        <el-form :model="supplierFilter" inline label-width="90px" size="default" @submit.prevent="doQuerySuppliers()">
           <el-form-item label="供应商ID">
             <el-input v-model="supplierFilter.companyId" placeholder="例：1030" style="width:140px" clearable />
           </el-form-item>
@@ -38,7 +38,7 @@
             </el-select>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="supplierLoading" @click="doQuerySuppliers">查询</el-button>
+            <el-button type="primary" :loading="supplierLoading" @click="doQuerySuppliers()">查询</el-button>
             <el-button @click="resetSupplierFilter">重置</el-button>
           </el-form-item>
         </el-form>
@@ -97,7 +97,7 @@
         <div class="rc-panel-title" style="margin-bottom:14px">
           供应商 <span class="rc-sub">{{ selectedSupplier?.companyName }}（ID {{ selectedSupplier?.companyId }}）</span>
         </div>
-        <el-form inline label-width="90px" size="default" @submit.prevent="doQuery">
+        <el-form inline label-width="90px" size="default" @submit.prevent="doQuery()">
           <el-form-item label="每页条数">
             <el-select v-model="filter.maxSize" style="width:90px">
               <el-option :value="10" label="10" />
@@ -107,7 +107,7 @@
             </el-select>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" :loading="loading" @click="doQuery">查询</el-button>
+            <el-button type="primary" :loading="loading" @click="doQuery()">查询</el-button>
             <el-button @click="backToSuppliers">返回供应商列表</el-button>
           </el-form-item>
         </el-form>
@@ -185,7 +185,13 @@ const supplierFilter = reactive({
 
 const supplierIndexOffset = computed(() => (supplierPage.value - 1) * supplierFilter.maxSize + 1)
 
-async function doQuerySuppliers() {
+/** 连着查的时候，先发的可能后回：只认最后一次 */
+let supplierSeq = 0
+
+/** 翻页传页码；点「查询」从第一页开始 */
+async function doQuerySuppliers(to = 1) {
+  const mine = ++supplierSeq
+  supplierPage.value = to
   supplierLoading.value = true
   try {
     const startRow = (supplierPage.value - 1) * supplierFilter.maxSize
@@ -196,12 +202,13 @@ async function doQuerySuppliers() {
       ...(supplierFilter.companyId ? { companyId: Number(supplierFilter.companyId) } : {}),
       ...(supplierFilter.companyName ? { companyName: supplierFilter.companyName } : {}),
     })
+    if (mine !== supplierSeq) return
     supplierRows.value = res?.list ?? []
     supplierTotal.value = res?.totalNum ?? supplierRows.value.length
   } catch {
     // error shown by axios interceptor
   } finally {
-    supplierLoading.value = false
+    if (mine === supplierSeq) supplierLoading.value = false
   }
 }
 
@@ -209,7 +216,6 @@ function resetSupplierFilter() {
   supplierFilter.companyId = ''
   supplierFilter.companyName = ''
   supplierFilter.maxSize = 20
-  supplierPage.value = 1
   doQuerySuppliers()
 }
 
@@ -218,13 +224,13 @@ function selectSupplier(row: Record<string, any>) {
   selectedSupplier.value = { companyId: Number(row.companyId), companyName: String(row.companyName ?? '') }
   mode.value = 'account'
   filter.companyId = String(row.companyId)
-  currentPage.value = 1
   rows.value = []
   total.value = 0
   doQuery()
 }
 
 function backToSuppliers() {
+  seq++
   mode.value = 'supplier'
   selectedSupplier.value = null
   rows.value = []
@@ -247,11 +253,16 @@ const indexOffset = computed(() => (currentPage.value - 1) * filter.maxSize + 1)
 // Columns derived from the first row's keys (exact account fields unknown until first query)
 const columns = computed(() => (rows.value.length ? Object.keys(rows.value[0]) : []))
 
-async function doQuery() {
+/** 换了供应商、返回列表之后，前一家的结果才回来就不要了 */
+let seq = 0
+
+async function doQuery(to = 1) {
   if (!filter.companyId) {
     ElMessage.warning('请先选择供应商')
     return
   }
+  const mine = ++seq
+  currentPage.value = to
   loading.value = true
   try {
     const startRow = (currentPage.value - 1) * filter.maxSize
@@ -261,6 +272,7 @@ async function doQuery() {
       companyId: Number(filter.companyId),
     }
     const data = await taskApi.queryAcctList(body) as any
+    if (mine !== seq) return
     if (Array.isArray(data)) {
       rows.value = data
       total.value = data.length < filter.maxSize
@@ -277,7 +289,7 @@ async function doQuery() {
   } catch {
     // error shown by axios interceptor
   } finally {
-    loading.value = false
+    if (mine === seq) loading.value = false
   }
 }
 

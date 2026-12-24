@@ -53,7 +53,7 @@
         </el-table-column>
       </el-table>
 
-      <el-pagination v-if="(page?.total || 0) > q.size" class="ah-pager" small layout="prev, pager, next, total"
+      <el-pagination v-if="(page?.total || 0) > q.size" class="ah-pager" size="small" layout="prev, pager, next, total"
                      :total="page?.total || 0" :page-size="q.size" v-model:current-page="q.page" @current-change="reload" />
     </div>
   </el-drawer>

@@ -133,17 +133,17 @@
           <div class="rs-card-head">
             <div class="rc-panel-title">模拟报备记录 <span class="rc-sub">供应商提交 → 系统回复 → 报备客户 / 客服介入</span></div>
             <div class="rs-card-actions">
-              <el-input v-model="recordQuery.caseId" size="small" clearable placeholder="订单号" style="width: 180px" @keyup.enter="loadRecords" />
-              <el-select v-model="recordQuery.status" size="small" clearable placeholder="状态" style="width: 130px" @change="loadRecords">
+              <el-input v-model="recordQuery.caseId" size="small" clearable placeholder="订单号" style="width: 180px" @keyup.enter="loadRecords(1)" />
+              <el-select v-model="recordQuery.status" size="small" clearable placeholder="状态" style="width: 130px" @change="loadRecords(1)">
                 <el-option label="已记录" value="recorded" />
                 <el-option label="待客服处理" value="cs_pending" />
                 <el-option label="客服已处理" value="cs_handled" />
               </el-select>
-              <el-select v-model="recordQuery.customer" size="small" clearable placeholder="报备客户" style="width: 130px" @change="loadRecords">
+              <el-select v-model="recordQuery.customer" size="small" clearable placeholder="报备客户" style="width: 130px" @change="loadRecords(1)">
                 <el-option label="触发报备客户" value="yes" />
                 <el-option label="未触发" value="no" />
               </el-select>
-              <el-button size="small" :loading="recordsLoading" @click="loadRecords">查询</el-button>
+              <el-button size="small" :loading="recordsLoading" @click="loadRecords(1)">查询</el-button>
               <el-button size="small" type="primary" @click="openManual">手动模拟报备</el-button>
             </div>
           </div>
@@ -232,7 +232,7 @@
               :page-size="recordQuery.limit"
               :total="recordTotal"
               layout="total, prev, pager, next"
-              small
+              size="small"
               @current-change="loadRecords"
             />
           </div>
@@ -767,7 +767,9 @@ function customerMismatch(row: ReportRecord) {
   return !!row.notifyCustomer !== !!row.customerRecordId
 }
 
-async function loadRecords() {
+/** 翻页传页码；改了条件从第一页开始 */
+async function loadRecords(page = recordQuery.page) {
+  recordQuery.page = page
   recordsLoading.value = true
   try {
     const res = await reportApi.records({
@@ -844,8 +846,8 @@ async function runManual() {
 }
 
 onMounted(async () => {
-  await loadConfig()
-  await loadRecords()
+  // 哪个读不出来，http 都已经弹了原因，别的照样要读
+  await Promise.allSettled([loadConfig(), loadRecords()])
   loadCustomers() // 表格里「适用/排除客户」要按 ID 显示名称
 })
 </script>

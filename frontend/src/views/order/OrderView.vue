@@ -128,10 +128,10 @@
               <el-input
                 v-model="form.rescueAddress"
                 placeholder="输入地址或经纬度（118.79,32.04）后点搜索"
-                @blur="geocodeRescue"
+                @change="geocode('rescue')"
               >
                 <template #append>
-                  <el-button :loading="geocoding.rescue" :icon="Search" @click="geocodeRescue" />
+                  <el-button :loading="geocoding.rescue" :icon="Search" @click="geocode('rescue')" />
                 </template>
               </el-input>
             </el-form-item>
@@ -166,10 +166,10 @@
               <el-input
                 v-model="form.expdestAddress"
                 placeholder="输入地址或经纬度（118.79,32.04）后点搜索"
-                @blur="geocodeDest"
+                @change="geocode('dest')"
               >
                 <template #append>
-                  <el-button :loading="geocoding.dest" :icon="Search" @click="geocodeDest" />
+                  <el-button :loading="geocoding.dest" :icon="Search" @click="geocode('dest')" />
                 </template>
               </el-input>
             </el-form-item>
@@ -255,7 +255,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { Search, CircleCheck } from '@element-plus/icons-vue'
-import { taskApi } from '@/api/task'
+import { orderMayExist, taskApi } from '@/api/task'
 import { onEsbTokenChanged } from '@/stores/externalToken'
 import type { CreateOrderRequest } from '@/types/task'
 import { geocodeAddress } from '@/utils/amap'
@@ -319,39 +319,32 @@ const geocoding = reactive({ rescue: false, dest: false })
 
 const LON_LAT_RE = /^(-?\d+\.?\d*),\s*(-?\d+\.?\d*)$/
 
-async function geocodeRescue() {
-  const address = form.rescueAddress.trim()
-  if (!address) return
-  const m = address.match(LON_LAT_RE)
-  if (m) { form.rescueLon = m[1]; form.rescueLat = m[2]; return }
-  geocoding.rescue = true
+/** 地址改了就重新查坐标。先清掉旧地址的：新地址查不到、或没等查完就提交时，不能拿着旧坐标发单 */
+async function geocode(which: 'rescue' | 'dest') {
+  const [addressKey, lonKey, latKey] = which === 'rescue'
+    ? (['rescueAddress', 'rescueLon', 'rescueLat'] as const)
+    : (['expdestAddress', 'expdestLon', 'expdestLat'] as const)
+  const address = form[addressKey].trim()
+  const typed = address.match(LON_LAT_RE)
+  form[lonKey] = typed?.[1] ?? ''
+  form[latKey] = typed?.[2] ?? ''
+  if (!address || typed) return
+  /** 查的时候又改了地址，这次的结果就不用了 */
+  const changed = () => form[addressKey].trim() !== address
+  geocoding[which] = true
   try {
     const r = await geocodeAddress(address)
-    if (!r) { ElMessage.warning('救援地址未找到，请修改后重试'); return }
-    form.rescueLon = r.lon
-    form.rescueLat = r.lat
+    if (changed()) return
+    if (!r) {
+      ElMessage.warning(`${which === 'rescue' ? '救援地址' : '目的地地址'}未找到，请修改后重试`)
+      return
+    }
+    form[lonKey] = r.lon
+    form[latKey] = r.lat
   } catch (e) {
-    ElMessage.error((e as Error).message)
+    if (!changed()) ElMessage.error((e as Error).message)
   } finally {
-    geocoding.rescue = false
-  }
-}
-
-async function geocodeDest() {
-  const address = form.expdestAddress.trim()
-  if (!address) return
-  const m = address.match(LON_LAT_RE)
-  if (m) { form.expdestLon = m[1]; form.expdestLat = m[2]; return }
-  geocoding.dest = true
-  try {
-    const r = await geocodeAddress(address)
-    if (!r) { ElMessage.warning('目的地地址未找到，请修改后重试'); return }
-    form.expdestLon = r.lon
-    form.expdestLat = r.lat
-  } catch (e) {
-    ElMessage.error((e as Error).message)
-  } finally {
-    geocoding.dest = false
+    if (!changed()) geocoding[which] = false
   }
 }
 const loading = ref(false)
@@ -501,8 +494,14 @@ async function submit() {
       }
     } catch (e: unknown) {
       resultOk.value = false
-      result.value = e instanceof Error ? e.message : String(e)
-      ElMessage.error('订单发起失败')
+      const reason = e instanceof Error ? e.message : String(e)
+      if (orderMayExist(e)) {
+        result.value = `没等到平台的结果，这张单可能已经建成。先到「订单查询」按车牌 ${form.vehNo} 核对，没有再重发。（${reason}）`
+        ElMessage.warning('没等到平台的结果，先去订单查询核对，别直接重发')
+      } else {
+        result.value = reason
+        ElMessage.error('订单发起失败')
+      }
     } finally {
       loading.value = false
     }
