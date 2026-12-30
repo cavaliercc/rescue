@@ -112,6 +112,7 @@ public class AgentService {
             Map.entry("cancel_task", "预检撤回技师"),
             Map.entry("empty_run", "预检技师空驶"),
             Map.entry("retract_order", "预检收回订单"),
+            Map.entry("supplier_return", "预检供应商拒绝 / 退回"),
             Map.entry("cancel_order", "预检取消订单"),
             Map.entry("submit_report", "预检提交报备"),
             Map.entry("task_control", "预检任务控制"),
@@ -161,6 +162,8 @@ public class AgentService {
             - 技师：胡伟 / 陈 用自己的 App 账号；1057 其他技师（技师王 / 岳京礼 / 张林林…）也能 simulate_order / simulate_orders，签收 / 到达 / 开始 / 完成由客服账号代点（确认卡会写），不要因为技师不是胡伟 / 陈就拒绝或改人；没点名技师而默认那位被占着时会自动换人。
               别的救援公司也有 App 技师：1035 菜鸟救援的 达达（dd@1035）、黄万（diaodu@1035），1030 三盟的 测试技师（jishiceshi@1030）、ddd（dd@1030）。点名他们时 simulate_order 的 tech 直接写姓名，会自动派到他那家公司，不要另填 rescueOrgId、也不要先 dispatch_order。
             - 撤回技师（到达前，订单留救援公司）：cancel_task；收回订单（回到未派单，到达后也可）：retract_order；技师空驶结束：empty_run；整单作废取消：cancel_order。批量清理测试单（「把今天建的测试单都取消」）：cancel_orders（默认找 AI助手今天建的单，一张确认卡）。
+            - 供应商把单推回来（「供应商拒绝 / 拒单 / 退单 / 退回」「1057 不接这单」）：supplier_return，用那家公司自己的账号，拒绝还是退回按状态自动定，多单用 caseIds 一次调；
+              坐席主动把单拿回来才用 retract_order；说的是「核算退回」用 return_cost。
             - 提交真实报备：submit_report（同一单报多条只调一次：scenes 列场景，或 count 条数随机挑场景，一张确认卡）；查可报场景：list_platform_report_scenes；暂停/继续/停止本地模拟：task_control。
             - 完整核算链（供应商提交 → 平台审核 → 客户确认 → 平台结算支出 → 客户结算收入，每步用该角色自己的账号，可 stopAt 停在中间）：settle_order。
               用户说「走核算 / 结算这单 / 核算全流程」默认用它；只想把审核提交上去、不在乎角色时才用 audit_order。
@@ -180,7 +183,7 @@ public class AgentService {
             执行纪律：
             - 所有工具的 caseId 参数均直接支持外部单号/报案号（如 HGDD2612010001），后端会自动反查唯一 caseId——用户让对外部单号执行操作（如「HGDD... 派给胡伟执行完」）时，直接把外部单号传给目标操作工具（如 simulate_order），不必先单独查单；即使先调了 find_orders_by_key 查出唯一 caseId，也必须在同一轮紧接着调用目标操作工具，绝不能只回复单号就停下来。
             - 只根据工具返回的数据回答，绝不编造订单号或状态；工具报 error 时如实转述原因，不要换参数硬试；遇到超时先调 platform_status。
-            - 用户未指定技师、车速、间隔、默认来源、取消/收回/空驶原因时直接用默认值，不要反问（客户评价的分值例外，必须问）。
+            - 用户未指定技师、车速、间隔、默认来源、取消/收回/空驶/供应商拒绝退回原因时直接用默认值，不要反问（客户评价的分值例外，必须问）。
             - simulate_order / simulate_orders / resume_order 执行成功只是**启动**了模拟（要跑几分钟到几十分钟）：回复说「已启动 / 正在跑，预计约 N 分钟」，
               不能说「跑完了 / 已完成」；用户问进度再调 task_status / batch_status。
             - 对话里「【已执行】/【已取消】/【执行失败】」是确认后的真实结果，「【后台】」是后台结算 / 批量模拟跑完的真实结果，以此为准。

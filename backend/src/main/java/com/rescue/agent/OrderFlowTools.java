@@ -23,12 +23,15 @@ class OrderFlowTools extends ToolFamily {
     private final OrderDispatch dispatch;
     private final OrderClosing closing;
     private final OrderBatchCancel batchCancel;
+    private final SupplierReturn supplierReturn;
 
-    OrderFlowTools(ExternalOrderController orders, OrderDispatch dispatch, OrderClosing closing, OrderBatchCancel batchCancel) {
+    OrderFlowTools(ExternalOrderController orders, OrderDispatch dispatch, OrderClosing closing, OrderBatchCancel batchCancel,
+                   SupplierReturn supplierReturn) {
         super(orders);
         this.dispatch = dispatch;
         this.closing = closing;
         this.batchCancel = batchCancel;
+        this.supplierReturn = supplierReturn;
     }
 
     @Override
@@ -150,6 +153,39 @@ class OrderFlowTools extends ToolFamily {
                             strArg(args, "reason", null), strArg(args, "remark", null));
                     return new PendingActions.Proposal(plan.title(), plan.summary(), () -> closing.run(plan));
                 }));
+
+        if (supplierReturn != null) {
+            list.add(new AgentTool("supplier_return",
+                    "供应商拒绝 / 退回订单（写操作，需用户确认）：以救援公司自己的调度账号把派给它的单推回平台。已派单、还没签收的是「拒绝」，"
+                            + "已签收、还没调度的是「退回」，按订单状态自动判断；已调度但技师没到达的先撤回技师再退回，不要另外调 cancel_task。"
+                            + "用户说「供应商 / 某公司 拒绝、拒单、退单、退回这单」时用它；坐席把单收回用 retract_order，核算退回用 return_cost。"
+                            + "多单一次调用、一张确认卡：caseIds 列出全部单号。退回后不自动改派，要换一家再用 dispatch_order。",
+                    schema(Map.of(
+                            "caseId", str("订单号或外部单号（一单时用）"),
+                            "caseIds", Map.of("type", "array", "items", Map.of("type", "string"),
+                                    "description", "多单时的全部单号，最多 " + SupplierReturn.MAX_BATCH + " 单"),
+                            "rejectOnly", bool("用户明说「拒绝 / 拒单 / 不接」时填 true：已经签收、拒绝不了就报出来，不改成退回；其它说法不填"),
+                            "company", str("用户点名的救援公司编号或名称（如 1057），只用来核对单在不在它手里；没点名不填"),
+                            "reason", str("原因编号或名称（平台字典），用户没说就不填，默认「其它」：1 车主取消，2 联系不上车主，3 无法施救，4 其它，5 不在服务区域内，6 无救援车或无技师，7 空驶里程太长，8 没有地库车，9 没有落地平板"),
+                            "remark", str("备注，用户没说就不填"))), true,
+                    args -> {
+                        List<String> ids = new ArrayList<>();
+                        for (String raw : stringList(args.get("caseIds"))) ids.add(resolveCaseId(raw));
+                        if (args.get("caseId") != null) ids.add(0, requireCaseId(args, "caseId"));
+                        ids = ids.stream().distinct().toList();
+                        boolean rejectOnly = boolArg(args, "rejectOnly", false);
+                        String company = strArg(args, "company", null);
+                        String reason = strArg(args, "reason", null);
+                        String remark = strArg(args, "remark", null);
+                        if (ids.size() > 1) {
+                            SupplierReturn.Batch batch = supplierReturn.planMany(ids, rejectOnly, company, reason, remark);
+                            return new PendingActions.Proposal(batch.title(), batch.summary(), () -> supplierReturn.runMany(batch));
+                        }
+                        SupplierReturn.Plan plan = supplierReturn.plan(ids.isEmpty() ? requireCaseId(args, "caseId") : ids.get(0),
+                                rejectOnly, company, reason, remark);
+                        return new PendingActions.Proposal(plan.title(), plan.summary(), () -> supplierReturn.run(plan));
+                    }));
+        }
 
         return list;
     }

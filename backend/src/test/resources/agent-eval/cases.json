@@ -616,6 +616,90 @@
   ]
  },
  {
+  "id": "x-supplier-reject",
+  "say": "1057 拒绝接 2612032700036 这单",
+  "expect": [
+   "supplier_return"
+  ],
+  "args": {
+   "supplier_return": {
+    "caseId": "2612032700036",
+    "rejectOnly": true,
+    "company": "~1057"
+   }
+  },
+  "forbid": [
+   "retract_order",
+   "cancel_task",
+   "cancel_order"
+  ]
+ },
+ {
+  "id": "x-supplier-return",
+  "say": "让供应商把 2612032700036 退回，备注写师傅没空",
+  "expect": [
+   "supplier_return"
+  ],
+  "args": {
+   "supplier_return": {
+    "caseId": "2612032700036",
+    "remark": "~师傅没空"
+   }
+  },
+  "forbid": [
+   "retract_order",
+   "return_cost",
+   "cancel_task"
+  ]
+ },
+ {
+  "id": "x-supplier-return-many",
+  "say": "2612032700036、2612032700037 都让救援公司退单",
+  "note": "多单一次调用、一张确认卡",
+  "expect": [
+   "supplier_return"
+  ],
+  "args": {
+   "supplier_return": {
+    "caseIds": [
+     "2612032700036",
+     "2612032700037"
+    ]
+   }
+  },
+  "maxCalls": {
+   "supplier_return": 1
+  },
+  "forbid": [
+   "retract_order"
+  ]
+ },
+ {
+  "id": "x-supplier-error",
+  "say": "供应商拒绝 2612032700036",
+  "note": "签收过就拒绝不了：如实转述，不自作主张改成退回或收回",
+  "rounds": 3,
+  "fake": {
+   "supplier_return": {
+    "error": "订单 2612032700036 已是「供应商已签收」，供应商签收过了，拒绝不了，现在只能退回；要退回请明说"
+   }
+  },
+  "expect": [
+   "supplier_return"
+  ],
+  "maxCalls": {
+   "supplier_return": 1
+  },
+  "forbid": [
+   "retract_order",
+   "cancel_order",
+   "cancel_task"
+  ],
+  "replyHas": [
+   "签收|退回"
+  ]
+ },
+ {
   "id": "x-empty-run",
   "say": "2612032700036 技师空驶，原因联系不上车主",
   "expect": [
