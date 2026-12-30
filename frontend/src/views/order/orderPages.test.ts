@@ -130,11 +130,28 @@ describe('订单发起', () => {
     expect(toasts().join()).toContain('订单号 C9 已带入单任务模拟')
   })
 
-  it('平台拒绝：原因留在右边', async () => {
+  it('平台拒绝：原因弹一次，也留在右边', async () => {
     backend.on(CREATE, new Refused('该城市尚未开通'))
     await filled()
+    await wait(4000) // 等「已带入历史数据」消失
     await click('发起订单')
     expect(document.querySelector('.order-side')!.textContent).toContain('该城市尚未开通')
+    expect(toasts()).toEqual(['该城市尚未开通'])
+    backend.on(CREATE, new Refused(''))
+    await wait(4000)
+    await click('发起订单')
+    expect(toasts()).toEqual(['订单发起失败'])
+  })
+
+  it('令牌没取到：原因弹一次，也写在按钮旁边', async () => {
+    backend.on('POST /api/external/auth/login', new Refused('自动登录失败'))
+    await open(OrderView)
+    expect(toasts()).toEqual(['自动登录失败'])
+    await wait(4000)
+    expect(screen()).toContain('自动登录失败')
+    backend.on('POST /api/external/auth/refresh', new Refused('还是不行'))
+    await click('重新获取')
+    expect(toasts()).toEqual(['还是不行'])
   })
 
   it('平台回得慢也等得到：后端最多等 40 秒', async () => {
@@ -153,11 +170,12 @@ describe('订单发起', () => {
   ])('%s：提醒单可能已经建成，先去查，不说「发起失败」', async (_, reply) => {
     backend.on(CREATE, reply)
     await filled()
+    await wait(4000)
     await click('发起订单')
     const side = document.querySelector('.order-side')!.textContent!
     expect(side).toContain('可能已经建成')
     expect(side).toContain('订单查询')
-    expect(toasts().join()).not.toContain('订单发起失败')
+    expect(toasts()).toEqual(['没等到平台的结果，先去订单查询核对，别直接重发'])
   })
 
   it('改了地址但新地址查不到：旧坐标要清掉，不能拿着发单', async () => {

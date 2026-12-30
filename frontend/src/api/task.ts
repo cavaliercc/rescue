@@ -69,10 +69,13 @@ export const taskApi = {
   technicianComplete: (caseId: string, body: TechnicianActionRequest, token?: string) =>
     req<null>('post', `/api/cases/${caseId}/technician/complete`, body,
       token ? { 'X-Esb-Token': token } : undefined),
-  /** 后端最多等平台 40 秒，这里要比它长 */
-  createOrder: (body: CreateOrderRequest, esbToken?: string) =>
-    req<unknown>('post', '/api/external/order/create', body,
-      esbToken ? { 'X-Esb-Token': esbToken } : undefined, 60_000),
+  /** 后端最多等平台 40 秒，这里要比它长。失败不弹提示：没等到结果时该提醒去核对，由页面自己说 */
+  createOrder: async (body: CreateOrderRequest, esbToken?: string): Promise<unknown> => {
+    const res = await http.post('/api/external/order/create', body, {
+      headers: esbToken ? { 'X-Esb-Token': esbToken } : undefined, timeout: 60_000, silent: true,
+    })
+    return res.data
+  },
   /** 平台订单列表。totalNum 是符合条件的总数，不是这一页的条数；失败不弹提示，由页面自己写明原因 */
   queryOrderManage: async (body: Record<string, unknown>) => {
     const res = await http.post('/api/external/order/query', body, { silent: true }) as unknown as
