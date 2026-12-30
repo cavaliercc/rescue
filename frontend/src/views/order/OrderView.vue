@@ -256,6 +256,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { ElMessage } from 'element-plus'
 import { Search, CircleCheck } from '@element-plus/icons-vue'
 import { orderMayExist, taskApi } from '@/api/task'
+import { ApiError } from '@/api/http'
 import { onEsbTokenChanged } from '@/stores/externalToken'
 import type { CreateOrderRequest } from '@/types/task'
 import { geocodeAddress } from '@/utils/amap'
@@ -372,9 +373,9 @@ async function fetchToken(force = false) {
     tokenManual.value = !!res.manual
     tokenHint.value = res.manual ? '使用顶栏「令牌」里手动填写的令牌' : force ? '已重新获取 token' : '自动登录成功'
   } catch (e: unknown) {
+    // http 已经弹了原因，这里写在按钮旁边
     autoToken.value = ''
     tokenHint.value = e instanceof Error ? e.message : '自动获取失败'
-    ElMessage.error('ESB Token 自动获取失败')
   } finally {
     tokenLoading.value = false
   }
@@ -494,13 +495,14 @@ async function submit() {
       }
     } catch (e: unknown) {
       resultOk.value = false
-      const reason = e instanceof Error ? e.message : String(e)
+      const reason = (e instanceof Error ? e.message : String(e)) || '订单发起失败'
       if (orderMayExist(e)) {
         result.value = `没等到平台的结果，这张单可能已经建成。先到「订单查询」按车牌 ${form.vehNo} 核对，没有再重发。（${reason}）`
         ElMessage.warning('没等到平台的结果，先去订单查询核对，别直接重发')
       } else {
         result.value = reason
-        ElMessage.error('订单发起失败')
+        // 剩下的是登录过期，正在跳去登录页，不用再弹
+        if (e instanceof ApiError) ElMessage.error(reason)
       }
     } finally {
       loading.value = false
