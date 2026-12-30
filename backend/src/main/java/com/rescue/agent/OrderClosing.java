@@ -337,7 +337,13 @@ public class OrderClosing {
     }
 
     List<Option> dict(String dictType) {
-        Map<String, Object> resp = post("/api/oms/getDictItemList", Map.of("dictType", dictType), "查字典 " + dictType);
+        return dict(dictType, null);
+    }
+
+    /** group：字典里的分组（平台的 itemGroup），null = 不分组 */
+    List<Option> dict(String dictType, String group) {
+        Map<String, Object> resp = post("/api/oms/getDictItemList",
+                group == null ? Map.of("dictType", dictType) : Map.of("dictType", dictType, "itemGroup", group), "查字典 " + dictType);
         return options(resp.get("list"));
     }
 

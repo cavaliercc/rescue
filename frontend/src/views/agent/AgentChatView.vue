@@ -203,6 +203,7 @@ const RUNNING_HINT: Record<string, string> = {
   dispatch_order: '派单 / 调度中…',
   empty_run: '提交空驶到平台…',
   retract_order: '收回订单中…',
+  supplier_return: '用救援公司的账号退回中…',
   cancel_order: '整单取消中…',
   task_control: '执行中…',
   cancel_orders: '逐单取消中…',

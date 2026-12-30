@@ -91,6 +91,14 @@ public class RescueAgentTools {
     /** 批量取消测试单；单测里可以不设（不设就不注册 cancel_orders） */
     private OrderBatchCancel batchCancel;
     private OrderSettlement settlement;
+    /** 供应商拒绝 / 退回；单测里可以不设（不设就不注册 supplier_return） */
+    private SupplierReturn supplierReturn;
+
+    @Autowired(required = false)
+    void setSupplierReturn(SupplierReturn supplierReturn) {
+        this.supplierReturn = supplierReturn;
+    }
+
     private OrderCostAdjust costAdjust;
 
     @Autowired(required = false)
@@ -148,7 +156,7 @@ public class RescueAgentTools {
         list.addAll(new SimulationTools(orders, taskService, simulation, reportFiling, resume, techBusy).tools());
         list.addAll(new XpengTools(orders, xpeng, xpengRunner).tools());
         list.addAll(new H5Tools(orders, h5).tools());
-        list.addAll(new OrderFlowTools(orders, dispatch, closing, batchCancel).tools());
+        list.addAll(new OrderFlowTools(orders, dispatch, closing, batchCancel, supplierReturn).tools());
         list.addAll(new TaskTools(orders, taskService, batches, actionLog, techBusy, mapper).tools());
         list.addAll(new ReportTools(orders, reportFiling).tools());
         list.addAll(new CreateTools(orders, taskService, creation, simulation, dispatch, batches, list).tools());

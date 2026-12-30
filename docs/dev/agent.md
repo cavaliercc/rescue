@@ -26,7 +26,7 @@
 - **工具**（一族一个类：`QueryTools`、`SimulationTools`、`OrderFlowTools` …，由 `RescueAgentTools.all()` 按固定顺序拼起来；直接调现有 controller / service 的 Java 方法，坐席 token 自动补齐与页面一致）：
   只读 `platform_status` `query_order`（订单详情 + 救援任务）`find_orders_by_key` `list_orders`（每行只留 14 个字段）
   `task_status` `task_logs` `list_customers` `list_platform_report_scenes` `list_report_records`；
-  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order` `xpeng_check` `xpeng_run_status`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
+  `batch_status` `action_history` `tech_busy` `list_duty_records` `list_abnormals` `check_order` `xpeng_check` `xpeng_run_status`；写 `create_orders` `simulate_order` `simulate_orders` `resume_order` `h5_prepare` `h5_start` `dispatch_order` `cancel_task` `empty_run` `retract_order` `supplier_return` `cancel_order` `submit_report` `task_control`（pause/resume/stop）
   `audit_order` `settle_order` `settle_orders` `query_cost` `return_cost` `skip_cost` `add_duty_record` `respond_order` `update_rescue_category` `arrive_order` `update_book_time` `add_rescue_case` `reorder_case` `update_address`（见下面「订单运营类工具」） `urge_order` `evaluate_order`（见下面「客户催单 / 客户评价」）
   `xpeng_create` `xpeng_update` `xpeng_cancel` `xpeng_urge` `xpeng_run_cases` `xpeng_run_stop`（见下面「小鹏多项目拆单」）。结果先 `compact` 去空字段。
   工具抛异常 → `{error: 原因}` 交还模型，不中断这一轮。`AgentToolRegistry` 与传输无关，以后包 MCP 只换 `openAiTools()`。
@@ -51,7 +51,7 @@
   其中 5 次用户事后又手动让它派了一遍。12 = 一次最多建 10 单 + 建单本身 + 余量。）
   **始终要人点确认的**（2026-12-22 起，`AgentService.ALWAYS_CONFIRM` + `alwaysConfirm`）：取消整单（`cancel_order` `cancel_orders` `xpeng_cancel`）和
   核算（`settle_order(s)` `audit_order` `return_cost` `skip_cost`，以及带 `settle` / `settleStopAt` 的 `simulate_orders`）——恢复不了或步骤不回退。
-  新加这类工具要把名字加进去。`retract_order` / `empty_run` / `cancel_task` 不在内，照常直接执行。
+  新加这类工具要把名字加进去。`retract_order` / `supplier_return` / `empty_run` / `cancel_task` 不在内，照常直接执行。
   流式对话在 `agent-sse` 线程里执行写操作，要用 `DelegatingSecurityContextRunnable` 带上登录用户：2026-12-22 前没带，`currentUser()` 是空，
   免确认下的批量模拟 / 后台结算发起人记成空，「跑完提醒」一直没弹过（线上 10 条「后台跑完」记录全是这样；旧记录不补）。
   预检拒绝的照样拒（技师被占、订单已结束…）。2026-11-30 用真实模型 + 假单号任务验证：开着「暂停任务」直接暂停，关着照常出确认卡。
@@ -179,6 +179,15 @@
     （2611302700023 / 024，接口来自 `ai-control` 清单）——到达后想重来不用空驶。收回的单这次没有被平台再自动派走（等了几分钟仍是 0）。
     `simulate_order` 遇到**别家已签收 / 已调度**（20 / 22 且 `caseToOrgId` 不是要派的机构）的单不再拒，而是 `retractFirst`：
     确认卡写「先收回」，执行时 `OrderClosing.retractForReassign` → agentAssign → 调度（024 被 3497 签收后实测）。
+  - **供应商拒绝 / 退回**（`supplier_return`，`SupplierReturn`，2026-12-30 起）= 救援公司侧订单详情的「拒绝」「退回」。两个按钮是**同一个接口
+    `POST rms/supplierBack {caseId, handleReason(字符串), remark, dataTransMethod:0, cancelType:0}`**，只看状态：10 已派单叫拒绝、20 已签收叫退回；
+    **只能用这家公司自己的调度账号**（`PreDispatchService.callAsSupplier`，没配账号预检就拒）。用户明说「拒绝」而单已签收的不替他改成退回（`rejectOnly`）；
+    自有订单（`policyClauseFlag=32`）平台没有这两个按钮，拒。原因字典 `RESCUE_REJECT_BACK_REASON` + `itemGroup:COMPANY_BACK`：1 车主取消、2 联系不上车主、
+    3 无法施救、4 其它（默认）、5 不在服务区域内、6 无救援车或无技师、7 空驶里程太长、8 没有地库车、9 没有落地平板。
+    22 / 25 且技师没到达的单先 `taskCancel` 撤回技师、等订单回到 20 再退，一张卡；到达后（任务 ≥32）拒。`caseIds` 一次最多 10 单。
+    实测：两种都让订单**回到 0 未派单**、`caseBackFlag=1`、记下 `caseBackTime`；拒绝的 2612302700023 约 50 秒后被平台自动派给 1035
+    （`caseBackFlag` 归 0，`caseBackTime` 留着）；已调度胡伟的 2612302700024 撤回 + 退回约几秒做完。没收到平台回答时不重发，
+    看 `caseBackTime` 有没有变 / 订单还在不在这家手里来判断。
   - **取消订单**（`cancel_order`）= 订单详情「取消订单」弹窗（`cancel-order-modal.vue`）的代理商分支
     **`POST rms/agentStaffCancel {caseId, handleReason, handleSubReason, remark, dataTransMethod:0, cancelType:0}`**，
     **必须用客服账号**（`kefugm@1000`，`external.rescue.cs-auth.*` ← `EXTERNAL_RESCUE_CS_LOGIN_NAME` / `EXTERNAL_RESCUE_CS_PASSWORD`，
